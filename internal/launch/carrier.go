@@ -50,9 +50,12 @@ const (
 	KindKey      = "key"
 	// KindYolo is the profile's yolo setting (spec 007 FR-021): the wrapper adds the
 	// harness's yolo option, which no folder can carry.
-	KindYolo    = "yolo"
-	extraPrefix = "extra:"
-	hookPrefix  = "hook:"
+	KindYolo = "yolo"
+	// KindAuthClearing names the auth-clearing wrapper-only report item (spec 005
+	// FR-005); it is never a Setting.
+	KindAuthClearing = "auth-clearing"
+	extraPrefix      = "extra:"
+	hookPrefix       = "hook:"
 )
 
 // Setting is one launch setting of a profile with its carrier.
