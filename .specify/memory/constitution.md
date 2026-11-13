@@ -1,7 +1,15 @@
 <!--
 Sync Impact Report
 - Version change: (unversioned template) → 1.0.0 → 1.0.1 → 1.0.2 → 1.0.3 → 1.0.4 → 1.1.0 → 1.2.0
-  → 2.0.0 → 2.1.0
+  → 2.0.0 → 2.1.0 → 2.1.1
+- 2.1.1 (PATCH, spec 006-profile-features FR-018): Principle II's launch-entry
+  parenthetical now names feature-placed entries alongside the launch variables, key
+  command and provider `auth` block ("the launch variables, key command, provider
+  `auth` block and feature-placed entries aprofile placed"), mirroring spec 005's
+  precedent for neutralizing entries: the curated capability toggles of the `features`
+  command (spec 006) materialize into the harness's own settings files as recorded,
+  idempotent placed entries. Modified principles: II (title unchanged). Added/removed
+  sections: none. Follow-up: none.
 - 2.1.0 (MINOR, spec 007-profile-flavors FR-026): Principle V covers flavors. Named flavors
   chosen at start with `APROFILE_FLAVOR` are part of a profile's fixed settings, not a one-run
   change; the wrapper consumes `APROFILE_FLAVOR` and never passes it on; the contract variables
@@ -119,8 +127,9 @@ Rationale: a tool that must be edited every time a harness ships a new flag is a
   aprofile creates that file; a one-time copy of the default setup's settings (without the hook
   location) when aprofile creates a profile's own settings; managed hook entries and links to
   hook-set files (only entries aprofile placed, never other hook entries); launch entries in a
-  harness's settings files (the launch variables, key command and provider `auth` block aprofile
-  placed, recorded per profile in aprofile's data directory, never marked inside the harness's
+  harness's settings files (the launch variables, key command, provider `auth` block and
+  feature-placed entries aprofile placed, recorded per profile in aprofile's data directory,
+  never marked inside the harness's
   files; the rest of the file is preserved and the file is re-read immediately before every
   write); credential files an
   explicit `import` brings in (after a backup); on explicit request, replacing a leaking link with
@@ -284,4 +293,4 @@ Rationale: a bug in this tool damages live accounts; tests are the only safe pla
 - Compliance is reviewed at each spex gate and in code review. Violations are either fixed or
   recorded as justified exceptions in the plan's Complexity Tracking section.
 
-**Version**: 2.1.0 | **Ratified**: 2026-11-02 | **Last Amended**: 2026-12-12
+**Version**: 2.1.1 | **Ratified**: 2026-11-02 | **Last Amended**: 2026-12-12
