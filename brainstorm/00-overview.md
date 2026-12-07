@@ -1,6 +1,6 @@
 # Brainstorm Overview
 
-Last updated: 2026-11-13
+Last updated: 2026-12-07
 
 ## Sessions
 
@@ -12,6 +12,7 @@ Last updated: 2026-11-13
 | 005 | 2026-11-10 | companion-tool-files | active | - | - |
 | 006 | 2026-11-10 | neutralize-provider-switches | active | - | - |
 | 007 | 2026-11-13 | profile-features | active | - | - |
+| 008 | 2026-12-07 | corgi-account-inventory | active | - | [tals/corgi#270](https://github.com/tals/corgi/issues/270) |
 
 ## Open Threads
 
@@ -45,6 +46,13 @@ Last updated: 2026-11-13
 - Secret-bearing feature parameters (OTLP headers, auth) and the ref/literal distinction. (from #007)
 - `doctor` warnings for features depending on undocumented, version-dependent mechanisms. (from #007)
 - `features` interaction with `settings pull`. (from #007)
+- Account name key in Corgi's inventory: provider-qualified keys or grouping by provider (asked on tals/corgi#270), and an interim rule for `claude/private` vs `codex/private`. (from #008)
+- Should Corgi's inventory carry the registry's `label`? (from #008)
+- Does an inventory row for the daemon's default `CLAUDE_CONFIG_DIR` folder duplicate Corgi's default account? (from #008)
+- Export all profiles to Corgi, or only those marked for it? (from #008)
+- Hook configuration shape in `settings.yaml`, and whether hooks run on `sync` calls that change nothing. (from #008)
+- Corgi's inventory has no version field and rejects unknown keys: raise forward compatibility with tals? (from #008)
+- Adapter language and install path in corgi-extensions. (from #008)
 
 ## Parked Ideas
 
