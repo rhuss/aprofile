@@ -217,6 +217,10 @@ type Definition struct {
 	// the profile's model; {model:toml} expands to a TOML basic string, {model} to
 	// the raw model (feature 004, FR-002a, FR-016).
 	ModelArg []string `yaml:"model_arg" json:"model_arg,omitempty"`
+	// HistoryLinkPermissions declares the permission rules a history group member
+	// needs so that the harness writes through its history link without asking
+	// (spec 003). doctor reports a member whose settings lack every rule.
+	HistoryLinkPermissions []HistoryLinkPermission `yaml:"history_link_permissions" json:"history_link_permissions,omitempty"`
 
 	// Source records, per field, where the effective value came from:
 	// "builtin" or an absolute file path. Populated by Load's override-merge; for a
@@ -278,6 +282,46 @@ func (k *KeyCommand) File() string { return locFile(k.Location) }
 
 // Key returns the key inside the file of the key command location.
 func (k *KeyCommand) Key() string { return locKey(k.Location) }
+
+// HistoryLinkPermission is a permission rule a harness needs for a history entry
+// that a group member reaches through a link. A harness may check a write where
+// the link leads, and the group store is not the folder it treats as its own, so
+// it asks first (Claude Code's auto memory). Rules are templates: {store} expands
+// to the entry's absolute store path and {store_home} to that path relative to
+// $HOME. Any rendered rule in the string list at Location counts.
+type HistoryLinkPermission struct {
+	Entry    string   `yaml:"entry" json:"entry"`
+	Location string   `yaml:"location" json:"location"`
+	Rules    []string `yaml:"rules" json:"rules"`
+	// Why says what happens without a rule; doctor prints it.
+	Why string `yaml:"why" json:"why"`
+}
+
+// File returns the profile-relative file of the rule location.
+func (h *HistoryLinkPermission) File() string { return locFile(h.Location) }
+
+// Key returns the dotted key path of the rule list inside the file.
+func (h *HistoryLinkPermission) Key() string { return locKey(h.Location) }
+
+// RenderRules expands the rule templates for a store path, in declared order. A
+// template with {store_home} is skipped when the store lies outside home.
+func (h *HistoryLinkPermission) RenderRules(store, home string) []string {
+	homeRel := ""
+	if rel, err := filepath.Rel(home, store); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+		homeRel = filepath.ToSlash(rel)
+	}
+	var out []string
+	for _, r := range h.Rules {
+		if strings.Contains(r, "{store_home}") {
+			if homeRel == "" {
+				continue
+			}
+			r = strings.ReplaceAll(r, "{store_home}", homeRel)
+		}
+		out = append(out, strings.ReplaceAll(r, "{store}", filepath.ToSlash(store)))
+	}
+	return out
+}
 
 // locFile and locKey split a "file#key" location.
 func locFile(loc string) string {

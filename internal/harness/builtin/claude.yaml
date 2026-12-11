@@ -324,3 +324,16 @@ mcp:
 skills_location:
   path: "skills"
   scope: per-profile # ignored since feature 002: skills are content
+
+# Claude Code writes auto memory (projects/<project>/memory/) without asking only
+# when the path is its own memory folder. For a history group member, projects/ is
+# a link: the permission check follows it to the group store, which Claude Code does
+# not recognize, so it asks before every memory write. An allow rule for the store
+# path lifts the prompt; doctor reports a member whose settings lack one.
+history_link_permissions:
+  - entry: "projects/"
+    location: "settings.json#permissions.allow"
+    rules:
+      - "Edit(~/{store_home}/*/memory/**)"
+      - "Edit(/{store}/*/memory/**)"
+    why: "Claude Code asks before each auto-memory write through the history link"

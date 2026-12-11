@@ -311,6 +311,9 @@ func validate(d *Definition) (field, msg string) {
 	if field, msg := validateLaunchFields(d); msg != "" {
 		return field, msg
 	}
+	if msg := validateHistoryLinkPermissions(d); msg != "" {
+		return "history_link_permissions", msg
+	}
 	if d.LoginCommand != nil {
 		for _, a := range d.LoginCommand.Args {
 			if a == "" || strings.ContainsAny(a, "\x00\n\r") {
@@ -403,6 +406,42 @@ func validate(d *Definition) (field, msg string) {
 		return "backends", msg
 	}
 	return "", ""
+}
+
+// validateHistoryLinkPermissions checks that each history_link_permissions item
+// names an entry, a file#key location in a classified file, and at least one rule,
+// each with a {store} or {store_home} placeholder. An entry that an override
+// reclassifies as not history is accepted: doctor skips the item.
+func validateHistoryLinkPermissions(d *Definition) string {
+	classified := func(file string) bool {
+		for _, r := range d.Classification {
+			if !r.IsGlob() && r.Path() == file {
+				return true
+			}
+		}
+		return false
+	}
+	for _, hp := range d.HistoryLinkPermissions {
+		if strings.TrimSuffix(hp.Entry, "/") == "" {
+			return "every item needs an entry"
+		}
+		file, key := hp.File(), hp.Key()
+		if !strings.Contains(hp.Location, "#") || file == "" || key == "" {
+			return fmt.Sprintf("location %q must be file#key", hp.Location)
+		}
+		if !entryPathSafe(file) || !classified(file) {
+			return fmt.Sprintf("location %q: file %s is not a classified file within the profile dir", hp.Location, file)
+		}
+		if len(hp.Rules) == 0 {
+			return fmt.Sprintf("entry %q needs at least one rule", hp.Entry)
+		}
+		for _, r := range hp.Rules {
+			if !strings.Contains(r, "{store}") && !strings.Contains(r, "{store_home}") {
+				return fmt.Sprintf("rule %q needs a {store} or {store_home} placeholder", r)
+			}
+		}
+	}
+	return ""
 }
 
 // validateLaunchFields checks the feature 004 fields (contracts/harness-definition.md):
@@ -755,6 +794,7 @@ var allFieldNames = []string{
 	"config_patches", "mcp", "skills_location", "plugin_mechanism",
 	"capabilities", "exec_hook", "default_locations", "share_policy", "hooks", "home_escapes",
 	"backends", "history_note", "folder_launch", "launch_clear", "model_arg",
+	"history_link_permissions",
 }
 
 func asFieldError(err error) (fieldError, bool) {

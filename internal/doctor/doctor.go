@@ -3,17 +3,21 @@
 // wrapper shadowing, stale/missing wrappers, missing harness binaries, unclassified
 // entries, state/credentials/owned entries that are links, invalid definitions,
 // references that cannot be resolved (FR-028a), declared exec hooks that are not
-// installed or fail, the hook auth-status result, and seeded mixed-file keys that
-// drifted from the default setup (FR-013). It contains no
+// installed or fail, the hook auth-status result, seeded mixed-file keys that
+// drifted from the default setup (FR-013), and history group members whose
+// settings lack the rule that lets the harness write through the history link
+// without asking (history_link_permissions). It contains no
 // harness-name branching: every decision comes from the definition data (Principle I).
 package doctor
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/rhuss/aprofile/internal/config"
@@ -115,6 +119,7 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store) ([]Finding
 		findings = append(findings, fitFindings(def, p)...)
 		findings = append(findings, isolationFindings(def, configDir, p.ID(), p.ShareLevel() != profile.ShareNone, hs)...)
 		findings = append(findings, shareFindings(paths, def, p, lib, configDir, hs)...)
+		findings = append(findings, historyPermissionFindings(def, p.ID(), configDir, hs)...)
 		findings = append(findings, launchFindings(paths, def, p, configDir)...)
 		findings = append(findings, setAsideFindings(paths, p)...)
 		findings = append(findings, binaryFindings(def, p.ID())...)
@@ -617,6 +622,86 @@ func groupFindings(groups *history.Manager, set *harness.Set) []Finding {
 		}
 	}
 	return out
+}
+
+// historyPermissionFindings reports, as information, a history group member whose
+// settings hold none of the rules the definition declares for a linked history
+// entry (history_link_permissions): the harness then asks before each write
+// through the link. Only the rendered rules count, not broader ones that would
+// also cover the store.
+func historyPermissionFindings(def *harness.Definition, id, configDir string, hs layer.HistoryStore) []Finding {
+	if hs == nil || len(def.HistoryLinkPermissions) == 0 {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	var out []Finding
+	for _, hp := range def.HistoryLinkPermissions {
+		if r := layer.Classify(def, hp.Entry); r.Rule == nil || !r.Rule.History {
+			continue // reclassified by an override: the entry is not linked
+		}
+		rules := hp.RenderRules(hs.EntryPath(hp.Entry), home)
+		if len(rules) == 0 {
+			continue
+		}
+		path := filepath.Join(configDir, filepath.FromSlash(hp.File()))
+		present, err := jsonStringList(path, hp.Key())
+		if err != nil {
+			continue // an unreadable or invalid file is not this check's to report
+		}
+		if containsAny(present, rules) {
+			continue
+		}
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			path = real
+		}
+		out = append(out, Finding{Profile: id, Severity: SeverityInfo,
+			Message: fmt.Sprintf("history entry %s links to the history group %s store, and %s has no rule for it: %s", hp.Entry, hs.Name(), hp.Location, hp.Why),
+			Fix:     fmt.Sprintf("add %q to %s in %s", rules[0], hp.Key(), path)})
+	}
+	return out
+}
+
+// jsonStringList returns the strings of the list at a dotted key path of a JSON
+// file. A missing file, key or list yields none.
+func jsonStringList(path, key string) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var v any
+	if err := json.Unmarshal(data, &v); err != nil {
+		return nil, err
+	}
+	for k := range strings.SplitSeq(key, ".") {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil, nil
+		}
+		v = m[k]
+	}
+	list, _ := v.([]any)
+	var out []string
+	for _, e := range list {
+		if s, ok := e.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+func containsAny(have, want []string) bool {
+	for _, w := range want {
+		if slices.Contains(have, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // setAsideFindings lists a profile's set-aside history as information (FR-021).
