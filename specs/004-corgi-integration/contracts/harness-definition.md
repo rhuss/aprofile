@@ -47,8 +47,12 @@ auth_kinds:
 | Form | Writes | Value |
 |---|---|---|
 | (env) | one entry per folder-carried variable in the object at `folder_launch.env` | the literal value; `""` for neutralizing entries |
-| `shell` | a string at `key_command.location` | `k=; IFS= read -r k < '<path>' \|\| [ -n "$k" ]; printf '%s' "$k"` for `file:`; `printf '%s' "${NAME:-}"` for `env:` |
-| `provider-auth` | table `auth` inside `<location>.<selected>` where `<selected>` is the value of top-level `<selector>` | `command = "sh"`, `args = ["-c", 'k=; IFS= read -r k < "$1" \|\| [ -n "$k" ]; printf "%s" "$k"', "aprofile-key", "<path>"]` for `file:`; `args = ["-c", 'printf "%s" "${NAME:-}"']` for `env:` |
+| `shell` | a string at `key_command.location` | for `file:`: `k=; IFS= read -r k < '<path>'; [ -n "$k" ] \|\| { printf '%s\n' 'aprofile: reference file:<path> is missing, unreadable or empty' >&2; exit 1; }; printf '%s' "$k"`; for `env:`: `[ -n "${NAME:-}" ] \|\| { printf '%s\n' 'aprofile: reference env:NAME is unset or empty' >&2; exit 1; }; printf '%s' "$NAME"` |
+| `provider-auth` | table `auth` inside `<location>.<selected>` where `<selected>` is the value of top-level `<selector>` | `command = "sh"`; for `file:` `args = ["-c", <script>, "aprofile-key", "<path>"]` with the script `k=; IFS= read -r k < "$1"; [ -n "$k" ] \|\| { printf 'aprofile: reference file:%s is missing, unreadable or empty\n' "$1" >&2; exit 1; }; printf "%s" "$k"` (the path arrives as `$1`, never in the script text); for `env:` `args = ["-c", <script>]` with the script `[ -n "${NAME:-}" ] \|\| { printf '%s\n' 'aprofile: reference env:NAME is unset or empty' >&2; exit 1; }; printf "%s" "$NAME"` |
+
+Both key command forms fail closed, like the wrapper: a `file:` reference that is missing, unreadable or has an empty first line, or an `env:` variable that is unset or empty, makes the command exit 1 with the message above on standard error, so the harness reports the helper failure with its cause instead of sending an empty key.
+They read the first line with the wrapper's own `IFS= read -r`, so they print exactly the value the wrapper resolves for the same reference.
+The commands hold a path or a variable name, never a key value; a path is single-quoted and a variable name validated, so no value can inject shell code.
 
 `{model:toml}` in `model_arg` expands to the model as a TOML basic string (`"…"` with `\` and `"`
 escaped); `{model}` expands to the raw model. The wrapper shell-quotes each argument.

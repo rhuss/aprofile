@@ -482,6 +482,57 @@ func (r EntryRule) IsDir() bool { return strings.HasSuffix(r.Entry, "/") }
 // Path returns the entry without its trailing slash, in slash form.
 func (r EntryRule) Path() string { return strings.TrimSuffix(r.Entry, "/") }
 
+// RuleForFile returns the classification rule of a profile-relative file: the
+// first non-glob rule whose path is the file, or ok=false when the file has no
+// rule of its own. Load validation, the launch carrier decision and the edit
+// level-change preview all classify files through it, so they cannot disagree.
+func (d *Definition) RuleForFile(file string) (*EntryRule, bool) {
+	for i := range d.Classification {
+		r := &d.Classification[i]
+		if !r.IsGlob() && r.Path() == file {
+			return r, true
+		}
+	}
+	return nil, false
+}
+
+// LinkedAt reports whether a profile-relative file is linked to the default
+// setup at a share level: its rule (RuleForFile) has a borrowable category whose
+// treatment at that level is link. A file without a rule of its own is never
+// linked.
+func (d *Definition) LinkedAt(file, level string) bool {
+	r, ok := d.RuleForFile(file)
+	return ok && r.Layer.Borrowable() && d.Treatment(r.Layer, level) == TreatLink
+}
+
+// FileFormat is the structured format of a settings file, decided by its
+// extension alone. It is the one definition the loader, the launch planner and
+// the layer package share, so they cannot disagree about how a file is parsed.
+type FileFormat string
+
+const (
+	// FormatJSON is a .json file (a JSON object).
+	FormatJSON FileFormat = "json"
+	// FormatTOML is a .toml file.
+	FormatTOML FileFormat = "toml"
+)
+
+// FormatOfExt returns the format a file extension names (case-insensitive):
+// FormatJSON for .json, FormatTOML for .toml, and "" for any other extension.
+func FormatOfExt(ext string) FileFormat {
+	switch {
+	case strings.EqualFold(ext, ".json"):
+		return FormatJSON
+	case strings.EqualFold(ext, ".toml"):
+		return FormatTOML
+	}
+	return ""
+}
+
+// FormatOf returns the format of a file by its extension (FormatOfExt), or ""
+// when the file is neither JSON nor TOML.
+func FormatOf(file string) FileFormat { return FormatOfExt(filepath.Ext(file)) }
+
 // ConfigPatch is a merge-only patch applied to an existing config file (FR-019).
 type ConfigPatch struct {
 	File  string         `yaml:"file" json:"file"`
@@ -631,10 +682,8 @@ func (d *Definition) HookLocationRule() *EntryRule {
 		return nil
 	}
 	file := d.Hooks.File()
-	for _, r := range d.Classification {
-		if !r.IsGlob() && r.Path() == file {
-			return nil
-		}
+	if _, ok := d.RuleForFile(file); ok {
+		return nil
 	}
 	entry := file
 	if d.Hooks.Form == HookFormFiles {
@@ -659,14 +708,8 @@ func (d *Definition) HookFileRule() *EntryRule {
 	if d.Hooks == nil || d.Hooks.Form != HookFormEventGroups {
 		return nil
 	}
-	file := d.Hooks.File()
-	for i := range d.Classification {
-		r := &d.Classification[i]
-		if !r.IsGlob() && r.Path() == file {
-			return r
-		}
-	}
-	return nil
+	r, _ := d.RuleForFile(d.Hooks.File())
+	return r
 }
 
 // AuthKind looks up a declared auth kind by name.

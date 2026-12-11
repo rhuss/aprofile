@@ -74,6 +74,7 @@ Some settings cannot live in the folder. They are named by `show` and `doctor` w
 | A key read from a variable aprofile clears (`env:ANTHROPIC_AUTH_TOKEN`, `env:OPENAI_API_KEY`) | The folder would read an emptied variable |
 | The Codex model | Codex saves `/model` picks into `config.toml`, so the wrapper passes `-c model="..."` instead |
 | A variable from the exec hook's `env` operation | The hook runs at launch time, so only the wrapper has its output |
+| An extra variable named `PATH` (`bootstrap`) | The harness program is looked up with `PATH` before it starts, so a value in its own `settings.json` would come too late |
 | Any setting of an OpenCode or pi profile | These harnesses read no launch settings from their folder |
 | The profile's yolo setting | The wrapper adds the harness's yolo option at launch; aprofile never writes yolo into the harness's settings |
 | Flavors | A start chooses a flavor with `APROFILE_FLAVOR`, which only the wrapper reads |

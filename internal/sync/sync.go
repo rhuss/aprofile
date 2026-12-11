@@ -361,20 +361,34 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store, settings *
 			}
 		}
 
-		// Launch settings the profile folder carries (spec 004 FR-003): placed after
-		// the config dir, hooks and write-config, before the wrapper, which takes the
-		// same carrier decision. A file that cannot take them leaves the wrapper and
-		// registry entry unchanged (FR-009a).
-		if !syncLaunch(paths, def, p, configDir, opts, res, pp, problem, problemOnce, note) {
-			continue
-		}
-
-		content, err := wrapper.Expected(p, def, configDir)
+		// The exec hook's env operation runs once per profile, after write-config:
+		// the folder and the wrapper below take their carrier decision from the
+		// same output (FR-011), and a failure leaves both unchanged.
+		hookEnv, err := harness.RunEnvHook(def, launch.HookContextFor(p, configDir))
 		switch {
 		case errors.Is(err, harness.ErrHookNotFound):
 			problemOnce(def.Name+" env", p.ID(), fmt.Sprintf("harness %s: %v; the wrappers and registry entries of its profiles are left unchanged", def.Name, err))
 			continue
 		case err != nil:
+			problem(p.ID(), fmt.Sprintf("profile %s: %v; wrapper and registry entry left unchanged", p.ID(), err))
+			continue
+		}
+
+		// Launch settings the profile folder carries (spec 004 FR-003): placed after
+		// the config dir, hooks and write-config, before the wrapper, which takes the
+		// same carrier decision. A file that cannot take them leaves the wrapper and
+		// registry entry unchanged (FR-009a). A dry run plans against the files the
+		// preparation above would create (FR-021).
+		launchOpts := launch.ApplyOptions{DryRun: opts.DryRun, HookEnv: hookEnv}
+		if opts.DryRun {
+			launchOpts.Projected = projectedFiles(changes)
+		}
+		if !syncLaunch(paths, def, p, configDir, launchOpts, res, pp, problem, note) {
+			continue
+		}
+
+		content, err := wrapper.ExpectedWith(p, def, configDir, hookEnv)
+		if err != nil {
 			problem(p.ID(), fmt.Sprintf("profile %s: %v", p.ID(), err))
 			continue
 		}
@@ -564,28 +578,24 @@ const (
 )
 
 // syncLaunch places the profile's folder-carried launch settings (spec 004 FR-003 to
-// FR-006a, FR-021). It reports each step by entry name, never a value, and returns
-// false when the profile must keep its wrapper and registry entry unchanged.
-func syncLaunch(paths *config.Paths, def *harness.Definition, p *profile.Profile, configDir string, opts Options, res *Result, pp *ProfilePlan,
-	problem func(id, msg string), problemOnce func(key, id, msg string), note func(id, msg string)) bool {
+// FR-006a, FR-021) with the exec hook's output and dry-run projection in lopts. It
+// reports each step by entry name, never a value, and returns false when the
+// profile must keep its wrapper and registry entry unchanged.
+func syncLaunch(paths *config.Paths, def *harness.Definition, p *profile.Profile, configDir string, lopts launch.ApplyOptions, res *Result, pp *ProfilePlan,
+	problem, note func(id, msg string)) bool {
 	// Called for every definition: one whose folder_launch was removed still has
 	// its placed entries removed (FR-005); without a record it is a no-op.
-	lr, err := launch.Apply(p, def, configDir, paths.ManagedLaunchPath(p.Harness, p.Name), opts.DryRun)
+	lr, err := launch.ApplyWith(p, def, configDir, paths.ManagedLaunchPath(p.Harness, p.Name), lopts)
 	for _, n := range lr.Notes {
 		note(p.ID(), p.ID()+": "+n)
 	}
-	switch {
-	case errors.Is(err, harness.ErrHookNotFound):
-		problemOnce(def.Name+" env", p.ID(), fmt.Sprintf("harness %s: %v; the wrappers and registry entries of its profiles are left unchanged", def.Name, err))
-		return false
-	case err != nil:
+	if err != nil {
 		problem(p.ID(), fmt.Sprintf("%s: %v; wrapper and registry entry left unchanged", p.ID(), err))
 		return false
 	}
 	for _, s := range lr.Steps {
-		line, action := LaunchStepText(s)
-		pp.ConfigDir.Steps = append(pp.ConfigDir.Steps, StepPlan{Action: action, Path: s.File, Note: s.Location, Mutating: true})
-		res.Changes = append(res.Changes, fmt.Sprintf("%s: %s: %s", p.ID(), s.File, line))
+		pp.ConfigDir.Steps = append(pp.ConfigDir.Steps, StepPlan{Action: launchAction(s.Kind), Path: s.File, Note: s.Location, Mutating: true})
+		res.Changes = append(res.Changes, fmt.Sprintf("%s: %s: %s", p.ID(), s.File, s.Text()))
 		res.LaunchChanges++
 	}
 	// A re-encoded TOML file loses its comments on a real sync just as on a dry
@@ -596,26 +606,50 @@ func syncLaunch(paths *config.Paths, def *harness.Definition, p *profile.Profile
 	return true
 }
 
-// LaunchStepText renders a launch step as its text line (without profile and file)
-// and its sync --json action: "set env NAME", "replaced user entry env NAME",
-// "removed apiKeyHelper", "set model_providers.p.auth (replaces env_key)".
-func LaunchStepText(s launch.Step) (line, action string) {
-	what := s.Location
-	if name, ok := strings.CutPrefix(s.Location, "env."); ok {
-		what = "env " + name
+// projectedFiles returns, for a dry run, the content the config-dir preparation
+// would give the files it creates (copied once from the default setup, created
+// or seeded), by profile-relative path, including the files of a directory it
+// copies, so the launch plan previews the replacements the real sync makes in
+// them (spec 004 FR-021).
+func projectedFiles(changes []layer.Change) func(file string) ([]byte, bool) {
+	return func(file string) ([]byte, bool) {
+		for _, c := range changes {
+			s := c.Step
+			if s.Kind != layer.StepCopyOnce && s.Kind != layer.StepCreate && s.Kind != layer.StepSeedMixed {
+				continue
+			}
+			entry := filepath.ToSlash(s.Entry)
+			switch {
+			case entry == file && !s.IsDir:
+				if s.Data != nil {
+					return s.Data, true
+				}
+				if s.Source != "" {
+					if data, err := os.ReadFile(s.Source); err == nil {
+						return data, true
+					}
+				}
+			case s.IsDir && s.Source != "" && strings.HasPrefix(file, entry+"/"):
+				rel := filepath.FromSlash(strings.TrimPrefix(file, entry+"/"))
+				if data, err := os.ReadFile(filepath.Join(s.Source, rel)); err == nil {
+					return data, true
+				}
+			}
+		}
+		return nil, false
 	}
-	switch s.Kind {
+}
+
+// launchAction maps a launch step kind to its sync --json action; the step's text
+// line is launch.Step.Text.
+func launchAction(k launch.StepKind) string {
+	switch k {
 	case launch.StepRemove:
-		line, action = "removed "+what, ActionLaunchRemove
+		return ActionLaunchRemove
 	case launch.StepReplaceUser:
-		line, action = "replaced user entry "+what, ActionLaunchReplaceUser
-	default:
-		line, action = "set "+what, ActionLaunchSet
+		return ActionLaunchReplaceUser
 	}
-	if s.Note != "" {
-		line += " (" + s.Note + ")"
-	}
-	return line, action
+	return ActionLaunchSet
 }
 
 // syncWriteConfig calls the exec hook's write-config operation (FR-011). It is not

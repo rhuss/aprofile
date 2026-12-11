@@ -945,7 +945,7 @@ func TestPlanFeatureDisableRemovesExactly(t *testing.T) {
 	if k := stepKinds(res)["settings.json#env.OTEL_LOGS_EXPORTER"]; k != "replace-user" {
 		t.Errorf("replacing a hand-written exporter: %q", k)
 	}
-	if e, ok := rec.Get("settings.json", "env.OTEL_LOGS_EXPORTER"); !ok || e.Replaced[""] != `"console"` {
+	if e, ok := rec.Get("settings.json", "env.OTEL_LOGS_EXPORTER"); !ok || e.Original != `"console"` || e.Replaced != nil {
 		t.Errorf("replaced hand-written value not recorded: %+v", e)
 	}
 
@@ -1091,7 +1091,7 @@ exporter = { statsig = {} }
 	res := plan(t, p, d, codexDoc(t, src), launch.Record{})
 	rec := res.NewRecord
 	e, _ := rec.Get("config.toml", "otel.exporter")
-	if e.Replaced[""] == "" {
+	if !e.HasOriginal() || e.Replaced != nil {
 		t.Fatalf("replaced hand-written exporter not recorded: %+v", e)
 	}
 	data := res.Writes()["config.toml"]

@@ -12,7 +12,6 @@ import (
 	"github.com/rhuss/aprofile/internal/launch"
 	"github.com/rhuss/aprofile/internal/layer"
 	"github.com/rhuss/aprofile/internal/profile"
-	syncpkg "github.com/rhuss/aprofile/internal/sync"
 )
 
 func newSettingsCmd() *cobra.Command {
@@ -130,11 +129,33 @@ func runSettingsPull(cmd *cobra.Command, ref string, keys []string, f *settingsP
 	if err != nil {
 		return err
 	}
-	applied, _, err := layer.Apply(steps, layer.ApplyOptions{Yes: true, Backup: func(paths []string) (string, error) {
-		return backupPaths(a.paths, h, n, paths, time.Now())
-	}})
+	// Spec 004 FR-010: the pull may have replaced or dropped the profile's placed
+	// launch entries (they live in the same env block); they are placed again
+	// right after it. The exec hook's env output the placement needs is taken
+	// first, so a failing hook changes nothing.
+	hookEnv, err := launch.HookEnv(p, def, configDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("profile %s: %w (nothing changed)", p.ID(), err)
+	}
+	// The pull and the placement run under the profile's launch lock, so a
+	// concurrent sync never plans between them. A value the pull writes or
+	// removes at a feature entry's location becomes what disabling the feature
+	// restores; the snapshots of entries the pull leaves alone stay (spec 006
+	// SC-002).
+	var applied []layer.Step
+	var pullErr error
+	lr, lerr := launch.EditApply(p, def, configDir, a.paths.ManagedLaunchPath(h, n), hookEnv, func(rec *launch.Record) error {
+		before := launch.ReadDocFor(def, configDir, *rec)
+		applied, _, pullErr = layer.Apply(steps, layer.ApplyOptions{Yes: true, Backup: func(paths []string) (string, error) {
+			return backupPaths(a.paths, h, n, paths, time.Now())
+		}})
+		return launch.RefreshOriginals(rec, def, before, launch.ReadDocFor(def, configDir, *rec))
+	})
+	if pullErr != nil {
+		if lerr != nil {
+			return fmt.Errorf("%w (and the launch settings could not be placed again: %v; run: aprofile sync)", pullErr, lerr)
+		}
+		return pullErr
 	}
 	for i, s := range applied {
 		for j := range out.Changes {
@@ -146,12 +167,8 @@ func runSettingsPull(cmd *cobra.Command, ref string, keys []string, f *settingsP
 			fmt.Fprintf(a.out, "backed up to %s\n", s.Backup)
 		}
 	}
-	// Spec 004 FR-010: the pull may have replaced or dropped the profile's placed
-	// launch entries (they live in the same env block); place them again now.
-	lr, lerr := launch.Apply(p, def, configDir, a.paths.ManagedLaunchPath(h, n), false)
 	for _, st := range lr.Steps {
-		line, _ := syncpkg.LaunchStepText(st)
-		out.Launch = append(out.Launch, st.File+": "+line)
+		out.Launch = append(out.Launch, st.File+": "+st.Text())
 	}
 	if f.asJSON {
 		if err := writeJSON(a.out, out); err != nil {

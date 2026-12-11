@@ -2,7 +2,6 @@ package wrapper
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -49,8 +48,9 @@ type model struct {
 	keys []launch.Setting
 	// vars are the wrapper-carried launch variables, in setting order.
 	vars []launch.Setting
-	// setVars names every launch variable the profile supplies; setVarsWrapper is
-	// true when the wrapper (not the folder) exports APROFILE_SET_VARS.
+	// setVars is the profile's APROFILE_SET_VARS list (launch.SetVars: every launch
+	// variable it supplies and every feature env entry its folder places);
+	// setVarsWrapper is true when the wrapper (not the folder) exports it.
 	setVars        []string
 	setVarsWrapper bool
 	// modelArgs are the arguments passed before the caller's for a model the
@@ -169,8 +169,8 @@ const (
 // newModel decides the profile's settings from the definition and the profile
 // folder's current files and derives the wrapper's environment model.
 func newModel(p *profile.Profile, def *harness.Definition, configDir string, hookEnv []harness.EnvVar) model {
-	m := model{settings: launch.DecideWith(p, def, launch.ReadDoc(def, configDir), hookEnv)}
-	folderVar := false
+	doc := launch.ReadDoc(def, configDir)
+	m := model{settings: launch.DecideWith(p, def, doc, hookEnv)}
 	addSource := func(r *secret.Reference) {
 		if r != nil && r.Kind == secret.KindEnv && !slices.Contains(m.sources, r.Value) {
 			m.sources = append(m.sources, r.Value)
@@ -188,12 +188,10 @@ func newModel(p *profile.Profile, def *harness.Definition, configDir string, hoo
 		case s.Kind == launch.KindModel && s.Variable == "":
 			m.modelArgs = def.ExpandModelArg(s.Value)
 		case s.IsVariable():
-			m.setVars = append(m.setVars, s.Variable)
 			if !slices.Contains(clear, s.Variable) {
 				clear = append(clear, s.Variable)
 			}
 			if s.Carrier == launch.CarrierFolder {
-				folderVar = true
 				continue
 			}
 			m.vars = append(m.vars, s)
@@ -220,7 +218,8 @@ func newModel(p *profile.Profile, def *harness.Definition, configDir string, hoo
 	m.flavorProtected = append(append([]string(nil), m.protected...), contractVars...)
 	m.protected = append(m.protected, m.keepSources...)
 	m.protected = append(m.protected, contractVars...)
-	m.setVarsWrapper = !folderVar
+	setVars, folderSetVars := launch.SetVars(p, def, doc, m.settings)
+	m.setVars, m.setVarsWrapper = setVars, !folderSetVars
 	return m
 }
 
@@ -320,7 +319,7 @@ func Environ(p *profile.Profile, def *harness.Definition, configDir string, opts
 			}
 			return "", fmt.Errorf("reference %s is unset or empty", ref.Raw)
 		}
-		return readFirstLine(ref)
+		return secret.ReadFileRef(ref)
 	}
 
 	for _, v := range strings.Fields(env["APROFILE_SET_VARS"]) {
@@ -389,47 +388,22 @@ func Environ(p *profile.Profile, def *harness.Definition, configDir string, opts
 }
 
 // HookContext is the exec-hook input of a profile whose config dir is configDir
-// (FR-011): every operation gets the same harness, profile, config dir, auth kind,
-// model and endpoint.
+// (FR-011). It is launch.HookContextFor, the one constructor the folder planner
+// uses too, so the wrapper and the folder feed the hook the same input.
 func HookContext(p *profile.Profile, configDir string) harness.HookContext {
-	return harness.HookContext{
-		Harness:   p.Harness,
-		Profile:   p.Name,
-		ConfigDir: configDir,
-		AuthKind:  p.AuthKind,
-		Model:     p.Model,
-		Endpoint:  p.Endpoint,
-	}
+	return launch.HookContextFor(p, configDir)
 }
 
-// Expected returns the wrapper sync writes for the profile: it calls the exec hook's
-// env operation when the definition declares it and renders the script with its
-// output (FR-011, FR-026). sync writes it, and list, show and doctor compare it with
-// the wrapper on disk (FR-006b, FR-044). An env-hook failure is returned unchanged
-// (it names the hook and the operation); a render failure is wrapped.
-func Expected(p *profile.Profile, def *harness.Definition, configDir string) (string, error) {
-	hookEnv, err := harness.RunEnvHook(def, HookContext(p, configDir))
-	if err != nil {
-		return "", err
-	}
+// ExpectedWith returns the wrapper sync writes for the profile from the exec
+// hook's env output the caller already has (FR-011, FR-026): sync writes it, and
+// list, show and doctor compare it with the wrapper on disk (FR-006b, FR-044),
+// each passing the output it gave the folder planner too, so the hook runs once
+// per profile and command and the folder and the wrapper decide from the same
+// output. A render failure is wrapped.
+func ExpectedWith(p *profile.Profile, def *harness.Definition, configDir string, hookEnv []harness.EnvVar) (string, error) {
 	content, err := RenderWith(p, def, configDir, RenderOptions{HookEnv: hookEnv})
 	if err != nil {
 		return "", fmt.Errorf("render wrapper: %w", err)
 	}
 	return content, nil
-}
-
-// readFirstLine resolves a file: reference the way the wrapper's `IFS= read -r`
-// does: the first line, without its newline but with a carriage return and
-// surrounding whitespace kept, fail-closed when it is empty.
-func readFirstLine(ref secret.Reference) (string, error) {
-	data, err := os.ReadFile(ref.Value)
-	if err != nil {
-		return "", fmt.Errorf("reference %s is missing, unreadable or empty", ref.Raw)
-	}
-	line, _, _ := strings.Cut(string(data), "\n")
-	if line == "" {
-		return "", fmt.Errorf("reference %s is missing, unreadable or empty", ref.Raw)
-	}
-	return line, nil
 }

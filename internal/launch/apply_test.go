@@ -226,8 +226,8 @@ func TestStatus(t *testing.T) {
 		t.Errorf("after an edit: %s", st.Sync)
 	}
 	_ = os.WriteFile(settings, []byte(`{x`), 0o644)
-	if st, _ = launch.Status(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec); st.Sync != "unknown" || st.Err == nil {
-		t.Errorf("broken file: %+v", st)
+	if st, err = launch.Status(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec); st.Sync != "unknown" || err == nil {
+		t.Errorf("broken file: %+v %v", st, err)
 	}
 }
 
@@ -370,8 +370,8 @@ func TestApplyStatusUseHookEnvForTheKey(t *testing.T) {
 	p := &profile.Profile{Harness: "claude", Name: "work", AuthKind: "api-key", Share: profile.ShareContent,
 		AuthRefs: map[string]secret.Reference{"ANTHROPIC_API_KEY": ref(t, "env:HOOK_KEY")}}
 	st, err := launch.Status(p, &def, e.cfg, e.rec)
-	if err != nil || st.Err != nil {
-		t.Fatalf("status: %v %v", err, st.Err)
+	if err != nil || st.Sync == launch.SyncUnknown {
+		t.Fatalf("status: %v %+v", err, st)
 	}
 	expect(t, st.Settings, launch.KindKey, launch.CarrierWrapper, launch.ReasonClearedSource)
 	if _, err := launch.Apply(p, &def, e.cfg, e.rec, false); err != nil {

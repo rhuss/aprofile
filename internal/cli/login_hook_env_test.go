@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/rhuss/aprofile/internal/config"
 	"github.com/rhuss/aprofile/internal/profile"
 	"github.com/rhuss/aprofile/internal/testutil"
 )
@@ -127,5 +129,63 @@ func TestLoginEnvPassesClearedVariableThrough(t *testing.T) {
 	}
 	if _, has := m["CLAUDE_CODE_USE_VERTEX"]; has {
 		t.Error("a cleared variable the profile does not ask for stays cleared")
+	}
+}
+
+// Constitution V: the login environment leaves out what the profile folder
+// carries, so a login right after add (or an edit) places the folder's launch
+// entries first, as sync does, and the harness starts with the profile's model
+// and endpoint, never missing or stale ones.
+func TestLoginPlacesFolderLaunchSettingsFirst(t *testing.T) {
+	h := testutil.HermeticHome(t)
+	testutil.SeedDefaults(t, h, "claude")
+	loginPath(t, "")
+	paths, err := config.ResolvePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(paths.ProfileConfigDir("claude", "work"), "settings.json")
+	var atLogin map[string]any
+	orig := execLogin
+	execLogin = func(_ string, _, env []string) error {
+		data, err := os.ReadFile(settings)
+		if err != nil {
+			return err
+		}
+		var doc struct {
+			Env map[string]any `json:"env"`
+		}
+		if err := json.Unmarshal(data, &doc); err != nil {
+			return err
+		}
+		atLogin = doc.Env
+		return nil
+	}
+	t.Cleanup(func() { execLogin = orig })
+
+	if out, err := runCLI(t, "add", "claude", "work", "--auth-kind", "oauth-login", "--share", "content",
+		"--model", "opus", "--endpoint", "https://gw.example"); err != nil {
+		t.Fatalf("add: %v\n%s", err, out)
+	}
+	out, err := runCLI(t, "login", "claude/work")
+	if err != nil {
+		t.Fatalf("login: %v\n%s", err, out)
+	}
+	if atLogin["ANTHROPIC_MODEL"] != "opus" || atLogin["ANTHROPIC_BASE_URL"] != "https://gw.example" {
+		t.Errorf("the harness started before the folder carried the profile's settings: env = %v", atLogin)
+	}
+	if !strings.Contains(out, "launch settings: settings.json: set env ANTHROPIC_MODEL") {
+		t.Errorf("login should report the entries it placed:\n%s", out)
+	}
+
+	// An edit is in place for the next login too.
+	if out, err := runCLI(t, "edit", "claude/work", "--model", "sonnet"); err != nil {
+		t.Fatalf("edit: %v\n%s", err, out)
+	}
+	if out, err := runCLI(t, "login", "claude/work"); err != nil {
+		t.Fatalf("login: %v\n%s", err, out)
+	}
+	if atLogin["ANTHROPIC_MODEL"] != "sonnet" {
+		t.Errorf("the harness started with a stale model: env = %v", atLogin)
 	}
 }

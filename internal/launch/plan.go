@@ -87,6 +87,7 @@ func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 	if err := rec.validatePaths(); err != nil {
 		return Result{}, err
 	}
+	rec = rec.migrated()
 	if err := ValidateFeatures(def, p); err != nil {
 		return Result{}, err
 	}
@@ -101,14 +102,14 @@ func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 		// removed them): the placed entries are removed all the same (FR-005).
 		fl = &harness.FolderLaunch{}
 	}
-	want, err := desiredState(def, res.Settings, canCarryEnv(p, def, doc))
+	// Feature-derived desired entries (spec 006): those targeting the folder env
+	// block ride the env placement path (and are listed in APROFILE_SET_VARS); the
+	// rest go to the generic nested paths.
+	featEnv, featRest := envFeatureEntries(fl, featAll)
+	want, err := desiredState(def, res.Settings, canCarryEnv(p, def, doc), featEnv)
 	if err != nil {
 		return res, err
 	}
-
-	// Feature-derived desired entries (spec 006): those targeting the folder env
-	// block ride the env placement path; the rest go to the generic nested paths.
-	featEnv, featRest := envFeatureEntries(fl, def, featAll)
 	featEnvNames := map[string]bool{}
 	supplied := map[string]bool{}
 	for _, s := range res.Settings {
@@ -129,10 +130,7 @@ func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 
 	// Every file the definition names or the record lists.
 	fileSet := map[string]bool{}
-	for _, f := range files(&harness.Definition{FolderLaunch: fl}) {
-		fileSet[f] = true
-	}
-	for _, f := range featureFiles(def) {
+	for _, f := range files(fl, def) {
 		fileSet[f] = true
 	}
 	for _, e := range rec.Entries {
@@ -178,7 +176,7 @@ func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 			}
 			return res, fmt.Errorf("%s: cannot place launch settings: %v (key %s)", f, fd.Err, key)
 		}
-		if isTOML(f) {
+		if harness.FormatOf(f) == harness.FormatTOML {
 			if envHere || (keyHere && kc.Form != harness.KeyFormProviderAuth) {
 				return res, fmt.Errorf("%s: cannot place launch settings: env entries and shell key commands need a JSON file", f)
 			}
@@ -208,25 +206,22 @@ func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 // desiredState computes the desired placed entries from the settings
 // (data-model.md "Desired entries for a profile"). envOK says whether the folder
 // can carry env entries (a folder env location and an env file that is the
-// profile's own, not linked to the default setup).
-func desiredState(def *harness.Definition, settings []Setting, envOK bool) (desired, error) {
+// profile's own, not linked to the default setup). featEnv are the feature env
+// entries the folder places (the caller adds them); they are listed in
+// APROFILE_SET_VARS (setVars), so the folder carries that list whenever it
+// carries any of them.
+func desiredState(def *harness.Definition, settings []Setting, envOK bool, featEnv []envEntry) (desired, error) {
 	var d desired
-	var names []string
-	folderVar := false
 	var key *Setting
 	for i, s := range settings {
-		if s.IsVariable() {
-			names = append(names, s.Variable)
-			if s.Carrier == CarrierFolder {
-				folderVar = true
-				d.env = append(d.env, envEntry{s.Variable, s.Value})
-			}
+		if s.IsVariable() && s.Carrier == CarrierFolder {
+			d.env = append(d.env, envEntry{s.Variable, s.Value})
 		}
 		if s.Kind == KindKey && s.Carrier == CarrierFolder {
 			key = &settings[i]
 		}
 	}
-	if folderVar {
+	if names, folder := setVars(settings, featEnv, envOK); folder {
 		d.env = append(d.env, envEntry{"APROFILE_SET_VARS", strings.Join(names, " ")})
 	}
 	// Spec 004 FR-006a, widened by spec 005 FR-001: whenever the folder can carry
@@ -353,14 +348,15 @@ func planJSON(res *Result, id string, fl *harness.FolderLaunch, f string, fd Fil
 				// A feature entry keeps the original it replaced across syncs, so a
 				// disable restores it (SC-002) however many syncs ran in between.
 				if old, has := rec.Get(f, loc); has {
-					entry.Replaced = old.Replaced
+					entry.Original = old.Original
 				}
-				if exists && !recorded && !jsonEmptyValue(cur) && entry.Replaced == nil {
+				if exists && !recorded && !entry.HasOriginal() {
 					// A feature entry replaces a hand-written value (an equal one
-					// too, so the disable restores it): recorded for restore on
-					// disable, and said so when it differs, naming the variable but
-					// never its value (spec 006 FR-011, T011).
-					entry.Replaced = map[string]string{"": string(bytes.TrimSpace(cur))}
+					// too, and an explicit empty or null one, which can override an
+					// inherited value): recorded for restore on disable, and said so
+					// when it differs, naming the variable but never its value (spec
+					// 006 FR-011, T011, SC-002).
+					entry.Original = string(bytes.TrimSpace(cur))
 					if !jsonStringEqual(cur, e.value) {
 						res.Notes = append(res.Notes, fmt.Sprintf("%s: env %s held a value the feature replaces; it is restored when the feature is disabled", f, e.name))
 					}
@@ -391,11 +387,11 @@ func planJSON(res *Result, id string, fl *harness.FolderLaunch, f string, fd Fil
 			if wantNames[name] {
 				continue
 			}
-			if old, has := e.Replaced[""]; has {
+			if e.HasOriginal() {
 				// A removed feature entry restores the hand-written value it
 				// replaced (T011), so disabling is byte-exact (SC-002). Only
-				// feature entries record a whole-value Replaced in the env block.
-				envObj[name] = json.RawMessage(old)
+				// feature entries record a whole-value Original.
+				envObj[name] = json.RawMessage(e.Original)
 				envChanged = true
 				step(StepRemove, e.Location, "restored the previous value")
 				continue
@@ -469,10 +465,10 @@ func planJSON(res *Result, id string, fl *harness.FolderLaunch, f string, fd Fil
 		// and captured even when it equals the desired value, so a disable
 		// restores it (SC-002).
 		if old, has := rec.Get(f, e.Location); has {
-			entry.Replaced = old.Replaced
+			entry.Original = old.Original
 		}
-		if exists && !recorded && !jsonEmptyValue(cur) && entry.Replaced == nil {
-			entry.Replaced = map[string]string{"": string(bytes.TrimSpace(cur))}
+		if exists && !recorded && !entry.HasOriginal() {
+			entry.Original = string(bytes.TrimSpace(cur))
 			if !jsonStringEqual(cur, value) {
 				res.Notes = append(res.Notes, fmt.Sprintf("%s: %s held a value the feature replaces; it is restored when the feature is disabled", f, e.Location))
 			}
@@ -497,7 +493,8 @@ func planJSON(res *Result, id string, fl *harness.FolderLaunch, f string, fd Fil
 		if handled[e.Location] {
 			continue
 		}
-		if raw, has := e.Replaced[""]; has {
+		if e.HasOriginal() {
+			raw := e.Original
 			// A feature entry that replaced a hand-written value: restore it. A
 			// failed restore must not drop the recovery data: the error propagates
 			// and the record keeps the entry.
@@ -606,14 +603,14 @@ func planTOML(res *Result, fl *harness.FolderLaunch, f string, fd FileDoc, rec R
 		// and captured even when it equals the desired value, so a disable
 		// restores it (SC-002).
 		if old, has := rec.Get(f, e.Location); has {
-			entry.Replaced = old.Replaced
+			entry.Original = old.Original
 		}
-		if exists && !recorded && !tomlEmptyValue(cur) && entry.Replaced == nil {
+		if exists && !recorded && !entry.HasOriginal() {
 			enc, err := encodeTOMLSubtree(cur)
 			if err != nil {
 				return fmt.Errorf("%s: cannot place feature entry %s: %v", f, e.Location, err)
 			}
-			entry.Replaced = map[string]string{"": enc}
+			entry.Original = enc
 			if !tomlEqual(cur, e.Value) {
 				// The replacement is never silent: sync names the key path, never
 				// the value (FR-012).
@@ -635,16 +632,16 @@ func planTOML(res *Result, fl *harness.FolderLaunch, f string, fd FileDoc, rec R
 	// removed it) is removed the same way, like every placed entry (FR-018,
 	// spec 005's mechanism): never left orphaned while sync claims it removed it.
 	for _, e := range recordIn(rec, f) {
-		featureStyle := featLocs[f+"#"+e.Location] || e.Replaced[""] != ""
+		featureStyle := featLocs[f+"#"+e.Location] || e.HasOriginal()
 		if !featureStyle || featWant[e.Location] {
 			continue
 		}
 		path := strings.Split(e.Location, ".")
 		note := ""
-		if raw, has := e.Replaced[""]; has {
+		if e.HasOriginal() {
 			// A failed restore must not drop the recovery data: the error
 			// propagates and the record keeps the entry (CodeRabbit finding).
-			old, err := decodeTOMLSubtree(raw)
+			old, err := decodeTOMLSubtree(e.Original)
 			if err != nil {
 				return fmt.Errorf("%s: cannot restore the value %s replaced: %v", f, e.Location, err)
 			}
@@ -663,7 +660,7 @@ func planTOML(res *Result, fl *harness.FolderLaunch, f string, fd FileDoc, rec R
 
 	// Remove placed auth blocks that are no longer desired, restoring what they replaced.
 	for _, e := range recordIn(rec, f) {
-		if featLocs[f+"#"+e.Location] || e.Replaced[""] != "" {
+		if featLocs[f+"#"+e.Location] || e.HasOriginal() {
 			continue // a feature entry, handled above
 		}
 		if e.Location == desiredLoc {
@@ -951,13 +948,6 @@ func pruneEmptyTOMLParents(m map[string]any, path []string) {
 		}
 		delete(tables[i], path[i])
 	}
-}
-
-// tomlEmptyValue reports whether v is the empty TOML string (a hand-written
-// empty value is replaced without record, like a JSON empty).
-func tomlEmptyValue(v any) bool {
-	s, ok := v.(string)
-	return ok && s == ""
 }
 
 // encodeTOMLSubtree renders a replaced TOML value (scalar or nested table) as

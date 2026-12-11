@@ -2,6 +2,8 @@ package cli
 
 import (
 	"fmt"
+	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -77,7 +79,7 @@ func runFeatures(cmd *cobra.Command, ref string, f *featuresFlags) error {
 	if !ok {
 		return fmt.Errorf("unknown harness %q", h)
 	}
-	paramOwner, _, err := featureParamMutation(cmd, f)
+	paramOwner, paramFlags, err := featureParamMutation(cmd, f)
 	if err != nil {
 		return err
 	}
@@ -90,7 +92,7 @@ func runFeatures(cmd *cobra.Command, ref string, f *featuresFlags) error {
 	if p.ShareLevel() == profile.ShareAll {
 		return fmt.Errorf("profile %s uses share level all, whose settings are linked to the default setup; change it first with: aprofile edit %s --share content", p.ID(), p.ID())
 	}
-	return featuresMutate(a, cmd, p, def, f)
+	return featuresMutate(a, p, def, f, paramOwner, paramFlags)
 }
 
 // featuresStatus prints the bare status: every feature the harness supports,
@@ -236,13 +238,10 @@ func featureParamMutation(cmd *cobra.Command, f *featuresFlags) (string, map[str
 }
 
 // featuresMutate applies --enable/--disable and the per-parameter flags
-// (FR-002), validates everything the spec demands at mutation time, and stores
-// the state with the sync reminder.
-func featuresMutate(a *app, cmd *cobra.Command, p *profile.Profile, def *harness.Definition, f *featuresFlags) error {
-	paramOwner, paramFlags, err := featureParamMutation(cmd, f)
-	if err != nil {
-		return err
-	}
+// (FR-002): paramFlags are the parameter flags given, all owned by paramOwner
+// (featureParamMutation). It validates everything the spec demands at mutation
+// time and stores the state with the sync reminder.
+func featuresMutate(a *app, p *profile.Profile, def *harness.Definition, f *featuresFlags, paramOwner string, paramFlags map[string]string) error {
 	target := f.enable
 	if target == "" && f.disable == "" {
 		target = paramOwner // parameter flags imply enabling their catalog owner
@@ -263,22 +262,17 @@ func featuresMutate(a *app, cmd *cobra.Command, p *profile.Profile, def *harness
 		if !def.SupportsFeature(f.disable) {
 			return fmt.Errorf("harness %q does not support the %s feature (--disable %s)", def.Name, f.disable, f.disable)
 		}
-		kept := p.Features[:0]
-		for _, fs := range p.Features {
-			if fs.Feature != f.disable {
-				kept = append(kept, fs)
-			}
-		}
-		p.Features = kept
+		p.Features = withoutFeature(p.Features, f.disable)
 		changed = featureJSON{ID: f.disable, Params: map[string]string{}}
 	} else {
-		if _, ok := feature.ByID(target); !ok {
+		cat, ok := feature.ByID(target)
+		if !ok {
 			return fmt.Errorf("unknown feature %q (catalog: %s)", target, strings.Join(featureIDs(), ", "))
 		}
 		if !def.SupportsFeature(target) {
-			// FR-007: unsupported is an error naming the harness and the flag,
-			// never a no-op.
-			return fmt.Errorf("harness %q does not support the %s feature (--enable %s)", def.Name, target, target)
+			// FR-007: unsupported is an error naming the harness and the flags
+			// given, never a no-op.
+			return fmt.Errorf("harness %q does not support the %s feature (%s)", def.Name, target, strings.Join(givenFeatureFlags(f.enable, paramFlags), ", "))
 		}
 		// Merge: flags given here override; the rest keeps the stored value of an
 		// enabled feature, or the harness default (signals default to off,
@@ -292,16 +286,24 @@ func featuresMutate(a *app, cmd *cobra.Command, p *profile.Profile, def *harness
 			}
 		}
 		for name, given := range paramFlags {
-			cat, _ := feature.ByID(target)
 			cp, ok := cat.Param(name)
 			if !ok {
 				return fmt.Errorf("feature %q has no parameter --%s", target, name)
 			}
-			if cp.Type == feature.TypeBool && given != "on" && given != "off" {
-				return fmt.Errorf("--%s must be on or off, not %q", name, given)
+			// The enum check waits for ResolveFeatureParams, which knows the
+			// harness's own value list (FR-004).
+			if cp.Type == feature.TypeBool {
+				if err := cp.Check(given); err != nil {
+					return fmt.Errorf("--%s: %w", name, err)
+				}
 			}
 			if given == "" && cp.Type != feature.TypeString {
 				return fmt.Errorf("--%s needs a value", name)
+			}
+			// Constitution IV: a profile never stores a credential. A URL with a
+			// user name or password is refused without echoing it.
+			if cp.Type == feature.TypeString && hasURLCredentials(given) {
+				return fmt.Errorf("--%s: the URL holds a user name or password, which aprofile never stores in a profile; pass the URL without them (nothing changed)", name)
 			}
 			params[name] = given
 		}
@@ -311,7 +313,6 @@ func featuresMutate(a *app, cmd *cobra.Command, p *profile.Profile, def *harness
 		}
 		// Edge cases (spec 006): the catalog's enable-time constraints, checked
 		// through data so the mutation path stays feature-agnostic (FR-006).
-		cat, _ := feature.ByID(target)
 		if err := cat.CheckConstraints(resolved); err != nil {
 			return err
 		}
@@ -321,19 +322,11 @@ func featuresMutate(a *app, cmd *cobra.Command, p *profile.Profile, def *harness
 		// profile file it lives in.
 		names := def.FeatureEnvNames(target)
 		for _, e := range p.ExtraEnv {
-			for _, v := range names {
-				if e.Name == v {
-					return fmt.Errorf("extra env %s collides with an entry the %s feature places; remove the variable from the profile's extra_env (profile file: %s), or keep the variable and leave the feature off", v, target, a.store.Path(p.Harness, p.Name))
-				}
+			if slices.Contains(names, e.Name) {
+				return fmt.Errorf("extra env %s collides with an entry the %s feature places; remove the variable from the profile's extra_env (profile file: %s), or keep the variable and leave the feature off", e.Name, target, a.store.Path(p.Harness, p.Name))
 			}
 		}
-		kept := p.Features[:0]
-		for _, fs := range p.Features {
-			if fs.Feature != target {
-				kept = append(kept, fs)
-			}
-		}
-		p.Features = append(kept, profile.FeatureState{Feature: target, Params: resolved})
+		p.Features = append(withoutFeature(p.Features, target), profile.FeatureState{Feature: target, Params: resolved})
 		p.NormalizeFeatures()
 		changed = featureJSON{ID: target, Enabled: true, Params: resolved}
 	}
@@ -355,6 +348,40 @@ func featuresMutate(a *app, cmd *cobra.Command, p *profile.Profile, def *harness
 	fmt.Fprintln(a.out, featureChangeLine(changed))
 	fmt.Fprintln(a.out, "run aprofile sync to apply")
 	return nil
+}
+
+// withoutFeature returns the feature states without the one of feature id (a
+// new slice: the caller's stays as it was).
+func withoutFeature(in []profile.FeatureState, id string) []profile.FeatureState {
+	var out []profile.FeatureState
+	for _, fs := range in {
+		if fs.Feature != id {
+			out = append(out, fs)
+		}
+	}
+	return out
+}
+
+// givenFeatureFlags names the mutation flags a user gave for a feature, in
+// command-line form: --enable <id> when given, then each parameter flag sorted.
+func givenFeatureFlags(enable string, paramFlags map[string]string) []string {
+	var out []string
+	if enable != "" {
+		out = append(out, "--enable "+enable)
+	}
+	var params []string
+	for name := range paramFlags {
+		params = append(params, "--"+name)
+	}
+	sort.Strings(params)
+	return append(out, params...)
+}
+
+// hasURLCredentials reports whether a string param is a URL with a user name or
+// password (https://user:secret@collector).
+func hasURLCredentials(v string) bool {
+	u, err := url.Parse(strings.TrimSpace(v))
+	return err == nil && u.User != nil
 }
 
 type featuresMutationJSON struct {
@@ -406,10 +433,12 @@ func checkFeatureEnvCollision(p *profile.Profile, def *harness.Definition, name 
 
 // featureDriftWarnings reports drift between a profile's recorded feature state
 // and its placed entries (FR-016): entries that differ from the derived want,
-// and feature entries still placed for a feature that is no longer enabled.
-// It never fails: a plan error (for example an env collision, FR-015) is
-// returned as a warning.
-func featureDriftWarnings(a *app, p *profile.Profile, def *harness.Definition) []string {
+// and feature entries still placed for a feature that is no longer enabled. It
+// is derived from the folder status show already has (st and its error stErr,
+// launch.StatusWith), so it judges the plan the folder sync state comes from. It
+// never fails: a plan error (for example an env collision, FR-015) is returned
+// as a warning.
+func featureDriftWarnings(p *profile.Profile, def *harness.Definition, st launch.StatusReport, stErr error) []string {
 	if def == nil {
 		return nil // no harness definition: nothing to resolve drift against
 	}
@@ -419,60 +448,35 @@ func featureDriftWarnings(a *app, p *profile.Profile, def *harness.Definition) [
 	if len(p.Features) == 0 && len(def.Features) == 0 {
 		return nil
 	}
-	configDir := a.paths.ProfileConfigDir(p.Harness, p.Name)
-	recPath := a.paths.ManagedLaunchPath(p.Harness, p.Name)
-	rec, err := launch.Load(recPath)
-	if err != nil {
-		return []string{err.Error()}
-	}
-	res, err := launch.Plan(p, def, launch.ReadDocFor(def, configDir, rec), rec)
-	if err != nil {
-		return []string{fmt.Sprintf("features: %v", err)}
+	if stErr != nil {
+		return []string{fmt.Sprintf("features: %v", stErr)}
 	}
 	stepAt := map[string]bool{}
-	for _, s := range res.Steps {
+	for _, s := range st.Steps {
 		stepAt[s.File+"#"+s.Location] = true
 	}
-	var out []string
-	seen := map[string]bool{}
-	// Enabled features with pending steps at their locations.
-	desired := map[string]map[string]bool{} // feature -> file#location
-	for _, e := range featureDesiredFor(def, p) {
-		if desired[e.Feature] == nil {
-			desired[e.Feature] = map[string]bool{}
+	// Enabled features with pending steps at their locations, once per feature.
+	desired := map[string]bool{} // file#location
+	drifted := map[string]bool{} // feature
+	for _, e := range launch.FeatureDesired(def, p) {
+		key := e.File + "#" + e.Location
+		desired[key] = true
+		if stepAt[key] {
+			drifted[e.Feature] = true
 		}
-		desired[e.Feature][e.File+"#"+e.Location] = true
 	}
-	for featureID, locs := range desired {
-		for l := range locs {
-			if stepAt[l] {
-				if !seen[featureID] {
-					seen[featureID] = true
-					out = append(out, fmt.Sprintf("%s: the placed entries differ from the recorded feature state (run: aprofile sync)", featureID))
-				}
-				break
-			}
-		}
+	var out []string
+	for id := range drifted {
+		out = append(out, fmt.Sprintf("%s: the placed entries differ from the recorded feature state (run: aprofile sync)", id))
 	}
 	// Feature locations still recorded but no longer desired (a disabled or
 	// cleared feature whose entries have not been removed yet).
 	for _, l := range def.FeatureLocations() {
-		key := l.File + "#" + l.Location
-		if desired[l.Feature][key] || !rec.Has(l.File, l.Location) {
-			continue
-		}
-		if !seen["orphan"] {
-			seen["orphan"] = true
+		if !desired[l.File+"#"+l.Location] && st.Recorded(l.File, l.Location) {
 			out = append(out, "entries of a disabled feature are still placed (run: aprofile sync)")
+			break
 		}
-		break
 	}
 	sort.Strings(out)
 	return out
-}
-
-// featureDesiredFor is featureDesired for the CLI (the launch package's
-// resolution of a profile's feature states into desired entries).
-func featureDesiredFor(def *harness.Definition, p *profile.Profile) []launch.DesiredEntry {
-	return launch.FeatureDesired(def, p)
 }

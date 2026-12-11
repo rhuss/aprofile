@@ -28,13 +28,18 @@ type StatusReport struct {
 	Settings []Setting
 	Sync     string // synced | stale | unknown
 	Unplaced []Entry
-	Err      error
 	// Linked names the folder_launch files that are links (into the default setup).
 	Linked map[string]bool
 	// AuthClearing is the reason the folder cannot neutralize the auth-clearing list
 	// for an interactive-login profile ("" when it can or need not): spec 005 FR-005.
 	// It is a reporting fact, never a launch setting.
 	AuthClearing Reason
+	// Steps are the steps the next sync takes (none when Sync is not stale), so
+	// show derives feature drift from the plan Sync was told from.
+	Steps []Step
+
+	// recorded is the record the report was planned with (Recorded).
+	recorded Record
 }
 
 // authClearingGap returns ReasonShareAll when the folder of an interactive-login
@@ -55,57 +60,148 @@ func authClearingGap(p *profile.Profile, def *harness.Definition, doc Doc) Reaso
 	return ReasonShareAll
 }
 
-// HookEnv returns the exec hook's env output for a profile when the definition
-// declares the env operation and folder launch locations; otherwise nil. It is the
-// same call the wrapper makes, so the folder and the wrapper take the same carrier
-// decision: hook variables are listed in APROFILE_SET_VARS, and a key read from a
-// hook variable stays with the wrapper (cleared source).
-func HookEnv(p *profile.Profile, def *harness.Definition, configDir string) ([]harness.EnvVar, error) {
-	if def.FolderLaunch == nil || !def.HookDeclares("env") {
-		return nil, nil
+// HookContextFor is the exec-hook input of a profile whose config dir is
+// configDir (FR-011): every operation gets the same harness, profile, config dir,
+// auth kind, model and endpoint. The folder planner (HookEnv) and the wrapper
+// both build it here, so they feed the hook the same input.
+func HookContextFor(p *profile.Profile, configDir string) harness.HookContext {
+	return harness.HookContext{
+		Harness:   p.Harness,
+		Profile:   p.Name,
+		ConfigDir: configDir,
+		AuthKind:  p.AuthKind,
+		Model:     p.Model,
+		Endpoint:  p.Endpoint,
 	}
-	return harness.RunEnvHook(def, harness.HookContext{
-		Harness: p.Harness, Profile: p.Name, ConfigDir: configDir,
-		AuthKind: p.AuthKind, Model: p.Model, Endpoint: p.Endpoint,
-	})
 }
 
-// Apply places the profile's launch entries: it plans, then re-reads the files and
-// re-plans immediately before writing (the harness writes the same files at
-// runtime), writes each changed file atomically keeping its mode, and saves the
-// record (FR-003 to FR-005, FR-009a). Under dryRun it only plans. A linked file is
-// never written. The files the record lists are read as well, so entries at a
-// location the definition no longer names are removed (FR-005).
+// HookEnv returns the exec hook's env output for a profile when the definition
+// declares folder launch locations (RunEnvHook returns nil when the env operation
+// is not declared); otherwise nil. It is the same call the wrapper makes, so the
+// folder and the wrapper take the same carrier decision: hook variables are
+// listed in APROFILE_SET_VARS, and a key read from a hook variable stays with the
+// wrapper (cleared source).
+func HookEnv(p *profile.Profile, def *harness.Definition, configDir string) ([]harness.EnvVar, error) {
+	if def.FolderLaunch == nil {
+		return nil, nil
+	}
+	return harness.RunEnvHook(def, HookContextFor(p, configDir))
+}
+
+// checkRoot refuses a profile config dir that is itself a symbolic link: every
+// file below it would be written through the link, possibly into the default
+// setup (Constitution II). readFileDoc checks the path segments below it.
+func checkRoot(configDir string) error {
+	fi, err := os.Lstat(configDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("profile directory %s is a symbolic link; launch settings are never written through it (replace the link with a directory of its own, then run: aprofile sync)", configDir)
+	}
+	return nil
+}
+
+// Apply places the profile's launch entries: it runs the exec hook's env
+// operation (HookEnv) and places them with ApplyWith.
+func Apply(p *profile.Profile, def *harness.Definition, configDir, recPath string, dryRun bool) (Result, error) {
+	hookEnv, err := HookEnv(p, def, configDir)
+	if err != nil {
+		return Result{}, err
+	}
+	return ApplyWith(p, def, configDir, recPath, ApplyOptions{DryRun: dryRun, HookEnv: hookEnv})
+}
+
+// ApplyOptions are ApplyWith's inputs beyond the profile and its paths.
+type ApplyOptions struct {
+	// DryRun only plans: nothing is written and no lock is taken.
+	DryRun bool
+	// HookEnv is the exec hook's env output. A caller that also renders the
+	// wrapper runs the hook once (harness.RunEnvHook) and passes the same output
+	// to both, so the folder and the wrapper take their carrier decision from one
+	// run (FR-011).
+	HookEnv []harness.EnvVar
+	// Projected, under DryRun, gives the content of a file that does not exist yet
+	// but that the caller's own dry-run steps create before the real run places
+	// launch entries (sync's config-dir preparation copies settings.json from the
+	// default setup), so the preview plans against that content (spec 004
+	// FR-021). It is never used for a file that exists, a linked file or a real run.
+	Projected func(file string) ([]byte, bool)
+}
+
+// ApplyWith places the profile's launch entries: it plans, then re-reads the
+// files and re-plans immediately before writing (the harness writes the same
+// files at runtime), writes each changed file atomically keeping its mode, and
+// saves the record (FR-003 to FR-005, FR-009a). Under DryRun it only plans. A
+// linked file is never written. The files the record lists are read as well, so
+// entries at a location the definition no longer names are removed (FR-005).
 //
 // The record is written ahead (writeAhead): before any file changes, it is saved
 // with the old entries (updated from the plan) plus the new entries that replace a
 // setting, so a write that fails part way never loses a replaced setting and never
 // claims a user's own entry; a new entry left unrecorded is found equal and
-// recorded by the next sync. A planning error leaves every file and the record
-// unchanged. Apply holds a per-profile cross-process lock for the entire
-// transaction; dry runs only read and do not acquire or create a lock.
-func Apply(p *profile.Profile, def *harness.Definition, configDir, recPath string, dryRun bool) (Result, error) {
-	// Acquire before loading either half of the transaction. Refreshing only the
-	// settings with a stale record can overwrite the original recovery values.
-	// Dry runs are read-only, including when no record directory exists yet.
-	if !dryRun {
-		lock, err := lockRecord(recPath)
+// recorded by the next sync; a new feature entry is recorded ahead too (see
+// writeAhead). A planning error leaves every file and the record unchanged, and
+// so does a profile config dir that is itself a symbolic link when the plan has
+// anything to write (checkRoot; a dry run reports it too). ApplyWith holds a
+// per-profile cross-process lock for the entire transaction; dry runs only read
+// and do not acquire or create a lock.
+func ApplyWith(p *profile.Profile, def *harness.Definition, configDir, recPath string, opts ApplyOptions) (Result, error) {
+	if opts.DryRun {
+		rec, err := Load(recPath)
 		if err != nil {
 			return Result{}, err
 		}
-		defer lock.Close()
+		doc := ReadDocFor(def, configDir, rec)
+		if opts.Projected != nil {
+			for f, fd := range doc.Files {
+				if fd.Exists || fd.Linked || fd.Err != nil {
+					continue
+				}
+				if data, ok := opts.Projected(f); ok {
+					doc.Files[f] = ParseFileDoc(f, data)
+				}
+			}
+		}
+		res, err := PlanWith(p, def, doc, rec, opts.HookEnv)
+		if err != nil {
+			return res, err
+		}
+		if len(res.writes) > 0 {
+			if err := checkRoot(configDir); err != nil {
+				return res, err
+			}
+		}
+		return res, nil
 	}
+	// Acquire before loading either half of the transaction. Refreshing only the
+	// settings with a stale record can overwrite the original recovery values.
+	lock, err := lockRecord(recPath)
+	if err != nil {
+		return Result{}, err
+	}
+	defer lock.Close()
 	rec, err := Load(recPath)
 	if err != nil {
 		return Result{}, err
 	}
-	hookEnv, err := HookEnv(p, def, configDir)
-	if err != nil {
-		return Result{}, err
-	}
+	return applyLocked(p, def, configDir, recPath, rec, opts.HookEnv)
+}
+
+// applyLocked is ApplyWith's real run for a caller that holds the profile's lock
+// and loaded rec under it.
+func applyLocked(p *profile.Profile, def *harness.Definition, configDir, recPath string, rec Record, hookEnv []harness.EnvVar) (Result, error) {
 	res, err := PlanWith(p, def, ReadDocFor(def, configDir, rec), rec, hookEnv)
-	if err != nil || dryRun {
+	if err != nil {
 		return res, err
+	}
+	if len(res.writes) > 0 {
+		if err := checkRoot(configDir); err != nil {
+			return res, err
+		}
 	}
 	if len(res.writes) == 0 && recordEqual(res.NewRecord, rec) {
 		// An unchanged record can still expose sensitive recovery snapshots if
@@ -133,7 +229,10 @@ func Apply(p *profile.Profile, def *harness.Definition, configDir, recPath strin
 	}
 	sort.Strings(files)
 	if len(files) > 0 {
-		if _, err := writeAhead(res.NewRecord, rec).Save(recPath); err != nil {
+		if err := checkRoot(configDir); err != nil {
+			return res, err
+		}
+		if _, err := writeAhead(res.NewRecord, rec, featureLocationSet(def)).Save(recPath); err != nil {
 			return res, fmt.Errorf("save launch record: %w", err)
 		}
 	}
@@ -158,20 +257,25 @@ func Apply(p *profile.Profile, def *harness.Definition, configDir, recPath strin
 
 // writeAhead returns the record Apply saves before it writes any file: every entry
 // of prev (updated from next, whose entries carry the replaced settings prev
-// recorded for them) plus the new entries of next that replace a setting (a Codex
-// auth block replacing env_key), so a failed write never loses the replaced value.
-// Other new entries are recorded only after the writes: recording them early would
-// let a failed write claim a user's own entry as placed, and a later sync would
-// remove it. A new entry whose file was written but whose record was not saved is
-// found equal and unrecorded by the next sync and recorded then.
-func writeAhead(next, prev Record) Record {
+// recorded for them), the new entries of next that replace a setting (a Codex auth
+// block replacing env_key, a feature entry with an Original), so a failed write
+// never loses the replaced value, and every new entry at a feature location
+// (featLocs, "file#location"): a feature entry that replaces nothing was absent
+// when planned, so recording it early claims no user entry, and it lets a disable
+// or a retry after a write that failed part way remove it instead of a retry
+// taking the generated value for a user's own (spec 006 FR-010). Other new
+// entries are recorded only after the writes: recording them early would let a
+// failed write claim a user's own entry as placed, and a later sync would remove
+// it. A new entry whose file was written but whose record was not saved is found
+// equal and unrecorded by the next sync and recorded then.
+func writeAhead(next, prev Record, featLocs map[string]bool) Record {
 	out := Record{FormatVersion: RecordFormatVersion, Entries: append([]Entry(nil), prev.Entries...)}
 	for _, e := range next.Entries {
 		if i, ok := out.find(e.File, e.Location); ok {
 			out.Entries[i] = e
 			continue
 		}
-		if len(e.Replaced) > 0 {
+		if len(e.Replaced) > 0 || e.HasOriginal() || featLocs[e.File+"#"+e.Location] {
 			out.Entries = append(out.Entries, e)
 		}
 	}
@@ -187,19 +291,36 @@ func recordEqual(a, b Record) bool {
 	return reflect.DeepEqual(ea, eb)
 }
 
-// Status reports the profile folder's settings, whether it needs sync, and the
-// launch entries aprofile did not place (FR-020, FR-020a, FR-020b). A file that
-// cannot be planned gives Sync "unknown" with Err set.
+// Status runs the exec hook's env operation (HookEnv) and reports the profile
+// folder with StatusWith.
 func Status(p *profile.Profile, def *harness.Definition, configDir, recPath string) (StatusReport, error) {
+	hookEnv, hookErr := HookEnv(p, def, configDir)
+	return StatusWith(p, def, configDir, recPath, hookEnv, hookErr)
+}
+
+// StatusWith reports the profile folder's settings, whether it needs sync, and
+// the launch entries aprofile did not place (FR-020, FR-020a, FR-020b), from the
+// exec hook's env output and error the caller already has: list, show and doctor
+// run the hook once per profile (harness.RunEnvHook) and render the wrapper
+// status from the same output (FR-011). Without folder launch locations the
+// folder takes nothing from the hook, so hookEnv and hookErr are ignored. The
+// returned error is the one channel for a failure: a record that cannot be
+// loaded or a folder that cannot be planned returns it, with the settings still
+// reported and Sync "unknown". An exec-hook failure is not returned: the callers
+// report it with the wrapper status, and the report has Sync "unknown".
+func StatusWith(p *profile.Profile, def *harness.Definition, configDir, recPath string, hookEnv []harness.EnvVar, hookErr error) (StatusReport, error) {
+	if def.FolderLaunch == nil {
+		hookEnv, hookErr = nil, nil
+	}
 	rep := StatusReport{Sync: SyncUnknown, Linked: map[string]bool{}}
 	rec, err := Load(recPath)
 	if err != nil {
 		doc := ReadDoc(def, configDir)
 		rep.Settings = Decide(p, def, doc)
 		rep.AuthClearing = authClearingGap(p, def, doc)
-		rep.Err = err
 		return rep, err
 	}
+	rep.recorded = rec
 	doc := ReadDocFor(def, configDir, rec)
 	rep.AuthClearing = authClearingGap(p, def, doc)
 	for f, fd := range doc.Files {
@@ -207,24 +328,28 @@ func Status(p *profile.Profile, def *harness.Definition, configDir, recPath stri
 			rep.Linked[f] = true
 		}
 	}
-	hookEnv, err := HookEnv(p, def, configDir)
-	if err != nil {
+	if hookErr != nil {
 		// The exec hook's failure is reported where the wrapper status is; the
 		// folder's state cannot be told without its output.
 		rep.Settings = Decide(p, def, doc)
-		rep.Err = err
 		return rep, nil
 	}
 	rep.Settings = DecideWith(p, def, doc, hookEnv)
 	res, err := PlanWith(p, def, doc, rec, hookEnv)
 	if err != nil {
-		rep.Err = err
 		return rep, err
 	}
 	rep.Unplaced = res.Unplaced
+	rep.Steps = res.Steps
 	rep.Sync = SyncSynced
 	if res.Stale() {
 		rep.Sync = SyncStale
 	}
 	return rep, nil
+}
+
+// Recorded reports whether the record the report was made from lists
+// file#location (a placed entry, even one the next sync removes).
+func (r StatusReport) Recorded(file, location string) bool {
+	return r.recorded.Has(file, location)
 }

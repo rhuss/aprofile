@@ -8,6 +8,7 @@ package feature
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -26,6 +27,12 @@ const (
 	TypeEnum ParamType = "enum"
 )
 
+// The values of a TypeBool param.
+const (
+	On  = "on"
+	Off = "off"
+)
+
 // Param is one named, typed parameter of a feature.
 type Param struct {
 	Name string
@@ -34,14 +41,23 @@ type Param struct {
 	Values []string
 }
 
-// HasValue reports whether v is one of the param's enum values.
-func (p Param) HasValue(v string) bool {
-	for _, w := range p.Values {
-		if w == v {
-			return true
+// Check validates a value against the param's domain: a bool param takes on or
+// off, an enum param one of Values, a string param any value. It is the one
+// validator the profile load repair, the capability mapping and the mutation
+// path share; a harness narrows an enum to its own list by checking with its
+// values in Values. The error names the param and the value.
+func (p Param) Check(v string) error {
+	switch p.Type {
+	case TypeBool:
+		if v != On && v != Off {
+			return fmt.Errorf("param %q must be %s or %s, not %q", p.Name, On, Off, v)
+		}
+	case TypeEnum:
+		if !slices.Contains(p.Values, v) {
+			return fmt.Errorf("param %q does not accept %q (values: %s)", p.Name, v, strings.Join(p.Values, ", "))
 		}
 	}
-	return false
+	return nil
 }
 
 // Feature is one catalog entry: a stable id, a display group, its ordered
@@ -68,7 +84,7 @@ func (f Feature) CheckConstraints(params map[string]string) error {
 	if len(f.RequireOneOf) > 0 {
 		on := false
 		for _, name := range f.RequireOneOf {
-			if params[name] == "on" {
+			if params[name] == On {
 				on = true
 				break
 			}

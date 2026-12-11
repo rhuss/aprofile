@@ -194,12 +194,7 @@ func linked(p *profile.Profile, def *harness.Definition, doc Doc, file string) b
 	if fd.Exists {
 		return false
 	}
-	for _, r := range def.Classification {
-		if !r.IsGlob() && r.Path() == file {
-			return r.Layer.Borrowable() && def.Treatment(r.Layer, string(p.ShareLevel())) == harness.TreatLink
-		}
-	}
-	return false
+	return def.LinkedAt(file, string(p.ShareLevel()))
 }
 
 // keySettings returns the key setting of the selected auth kind: none for a kind

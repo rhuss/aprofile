@@ -3,14 +3,18 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
-	"github.com/rhuss/aprofile/internal/config"
-	"github.com/rhuss/aprofile/internal/testutil"
 	"github.com/pelletier/go-toml/v2"
+	"github.com/rhuss/aprofile/internal/config"
+	"github.com/rhuss/aprofile/internal/launch"
+	"github.com/rhuss/aprofile/internal/testutil"
 )
 
 // Copying settings must carry the user's pre-feature values, rather than turn
@@ -194,5 +198,86 @@ func TestCopyKeepsRecoveryForUntouchedTargetFiles(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Spec 006 FR-015 on copy: a cross-harness overwrite keeps the target's own extra
+// env, so a carried feature placing the same variable would make the next sync
+// fail. The copy leaves that feature out and names it and the variable, and the
+// saved target syncs.
+func TestCopyLeavesOutFeatureCollidingWithTargetEnv(t *testing.T) {
+	testutil.HermeticHome(t)
+	mustCLI(t, "add", "codex", "src", "--auth-kind", "chatgpt-login", "--share", "content")
+	mustCLI(t, "features", "codex/src", "--enable", "telemetry", "--traces", "on", "--endpoint", "https://otlp.example.com")
+	mustCLI(t, "add", "claude", "dst", "--auth-kind", "oauth-login", "--share", "content")
+	mustCLI(t, "edit", "claude/dst", "--env-literal", "OTEL_TRACES_EXPORTER=console")
+
+	out := mustCLI(t, "copy", "codex/src", "claude/dst", "--overwrite", "--yes")
+	if !strings.Contains(out, "telemetry (the target sets env OTEL_TRACES_EXPORTER itself") {
+		t.Errorf("copy should name the left-out feature and the variable:\n%s", out)
+	}
+	if strings.Contains(out, "features carried: telemetry") {
+		t.Errorf("copy carried a feature the target cannot sync:\n%s", out)
+	}
+	if featureEnabled(t, "claude/dst", "telemetry") {
+		t.Error("the colliding feature was stored on the target")
+	}
+	if out, err := runCLI(t, "sync"); err != nil || strings.Contains(out, "collid") || strings.Contains(out, "also set as the profile's own env") {
+		t.Errorf("the copied target should sync without a collision: %v\n%s", err, out)
+	}
+}
+
+// Spec 006 FR-010: copy writes the target's files, updates its launch record and
+// saves the profile under the target's launch lock, the one sync's placement
+// holds, so a sync never plans between the copied files and the record update.
+func TestCopyWritesTargetUnderItsLaunchLock(t *testing.T) {
+	testutil.HermeticHome(t)
+	paths, err := config.ResolvePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"src", "dst"} {
+		mustCLI(t, "add", "claude", n, "--auth-kind", "oauth-login", "--share", "content")
+	}
+	mustCLI(t, "sync")
+	srcFile := filepath.Join(paths.ProfileConfigDir("claude", "src"), "settings.json")
+	dstFile := filepath.Join(paths.ProfileConfigDir("claude", "dst"), "settings.json")
+	putFile(t, srcFile, `{"theme":"copied-from-src"}`)
+	// An absent target settings file is one copy carries from the source.
+	if err := os.Remove(dstFile); err != nil {
+		t.Fatal(err)
+	}
+
+	locked, release, held := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		held <- launch.UpdateRecord(paths.ManagedLaunchPath("claude", "dst"), func(*launch.Record) error {
+			close(locked)
+			<-release
+			return nil
+		})
+	}()
+	<-locked
+	copied := make(chan error, 1)
+	go func() {
+		out, err := runCLI(t, "copy", "claude/src", "claude/dst", "--overwrite", "--yes")
+		if err != nil {
+			err = fmt.Errorf("%w\n%s", err, out)
+		}
+		copied <- err
+	}()
+	// While another process holds the target's launch lock, copy writes nothing.
+	time.Sleep(300 * time.Millisecond)
+	if now, err := os.ReadFile(dstFile); !os.IsNotExist(err) {
+		t.Errorf("copy wrote the target's settings while its launch lock was held (err %v):\n%s", err, now)
+	}
+	close(release)
+	if err := <-held; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-copied; err != nil {
+		t.Fatalf("copy: %v", err)
+	}
+	if now, _ := os.ReadFile(dstFile); !strings.Contains(string(now), "copied-from-src") {
+		t.Errorf("copy did not write the target's settings after the lock was released:\n%s", now)
 	}
 }

@@ -19,7 +19,7 @@ func TestRecoveryRecordIsPrivateAndRepairsUnchangedSync(t *testing.T) {
 	if err := os.WriteFile(settings, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	p := &profile.Profile{Harness: "codex", Name: "work", AuthKind: "chatgpt-login", Share: profile.ShareContent, Features: []profile.FeatureState{{Feature: "telemetry"}}}
+	p := &profile.Profile{Harness: "codex", Name: "work", AuthKind: "chatgpt-login", Share: profile.ShareContent, Features: []profile.FeatureState{{Feature: "telemetry", Params: map[string]string{"traces": "on", "endpoint": "https://new.example"}}}}
 	d := builtin(t, "codex")
 	if _, err := launch.Apply(p, d, e.cfg, e.rec, false); err != nil {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func TestRecoveryRecordIsPrivateAndRepairsUnchangedSync(t *testing.T) {
 func TestPlanRejectsUnsafeRecoveryPaths(t *testing.T) {
 	for _, path := range []string{"../../escape.json", "/tmp/escape.json", "", "nested/../escape.json", "./settings.json", "nested//settings.json"} {
 		t.Run(path, func(t *testing.T) {
-			rec := launch.Record{Entries: []launch.Entry{{File: path, Location: "env.AUTOMODE_DECISION_LOG", Replaced: map[string]string{"": `"original"`}}}}
+			rec := launch.Record{Entries: []launch.Entry{{File: path, Location: "env.AUTOMODE_DECISION_LOG", Original: `"original"`}}}
 			res, err := launch.Plan(loginProfile(profile.ShareContent), builtin(t, "claude"), launch.Doc{}, rec)
 			if err == nil {
 				t.Errorf("unsafe record path %q accepted, planned %d writes", path, len(res.Writes()))
@@ -109,7 +109,7 @@ func TestApplyRejectsUnsafeRecordBeforeSettingsWrites(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(e.rec), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	rec := launch.Record{FormatVersion: 1, Entries: []launch.Entry{{File: "../escape.json", Location: "env.AUTOMODE_DECISION_LOG", Replaced: map[string]string{"": `"original"`}}}}
+	rec := launch.Record{FormatVersion: 1, Entries: []launch.Entry{{File: "../escape.json", Location: "env.AUTOMODE_DECISION_LOG", Original: `"original"`}}}
 	data, err := json.Marshal(rec)
 	if err != nil {
 		t.Fatal(err)

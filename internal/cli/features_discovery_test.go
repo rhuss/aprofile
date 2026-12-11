@@ -71,51 +71,66 @@ func TestDisabledFeaturesDiscoverDefaults(t *testing.T) {
 // A catalog-valid protocol may still be invalid on this harness. Reporting must
 // expose its remedy, and sync must preserve the previously placed exporters.
 func TestHarnessInvalidStoredFeatureIsActionable(t *testing.T) {
-	h := testutil.HermeticHome(t)
-	testutil.SeedDefaults(t, h, "codex")
-	if out, err := runCLI(t, "add", "codex", "work", "--auth-kind", "api-key", "--auth-key", "file:/k", "--share", "content"); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	if _, err := runCLI(t, "features", "codex/work", "--traces", "on", "--endpoint", "https://e"); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := runCLI(t, "sync"); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	paths, err := config.ResolvePaths()
-	if err != nil {
-		t.Fatal(err)
-	}
-	settings := paths.ProfileConfigDir("codex", "work") + "/config.toml"
-	before, err := os.ReadFile(settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := profile.NewStore(paths)
-	p, err := store.Load("codex", "work")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.Features[0].Params["protocol"] = "http/protobuf"
-	if err := store.Save(p); err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{{"features", "codex/work"}, {"features", "codex/work", "--json"}, {"show", "codex/work"}, {"show", "codex/work", "--json"}, {"sync"}} {
-		out, err := runCLI(t, args...)
-		if err != nil {
-			out += "\n" + err.Error()
-		}
-		for _, want := range []string{"http/protobuf", "codex", "aprofile features codex/work"} {
-			if !strings.Contains(out, want) {
-				t.Errorf("%v does not report %q: %s", args, want, out)
+	// FINDING-32: besides an out-of-enum protocol, a stored state without an
+	// endpoint or with both signals off must be reported, never planned as a
+	// removal of the placed entries.
+	for _, tc := range []struct {
+		name    string
+		corrupt func(map[string]string)
+		want    string
+	}{
+		{"protocol outside the harness list", func(m map[string]string) { m["protocol"] = "http/protobuf" }, "http/protobuf"},
+		{"endpoint deleted", func(m map[string]string) { delete(m, "endpoint") }, "endpoint"},
+		{"both signals off", func(m map[string]string) { m["traces"], m["logs"] = "off", "off" }, "traces"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := testutil.HermeticHome(t)
+			testutil.SeedDefaults(t, h, "codex")
+			if out, err := runCLI(t, "add", "codex", "work", "--auth-kind", "api-key", "--auth-key", "file:/k", "--share", "content"); err != nil {
+				t.Fatalf("%v: %s", err, out)
 			}
-		}
-	}
-	after, err := os.ReadFile(settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(after) != string(before) {
-		t.Errorf("sync changed settings for invalid stored feature:\nbefore %s\nafter %s", before, after)
+			if _, err := runCLI(t, "features", "codex/work", "--traces", "on", "--endpoint", "https://e"); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := runCLI(t, "sync"); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			paths, err := config.ResolvePaths()
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings := paths.ProfileConfigDir("codex", "work") + "/config.toml"
+			before, err := os.ReadFile(settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := profile.NewStore(paths)
+			p, err := store.Load("codex", "work")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.corrupt(p.Features[0].Params)
+			if err := store.Save(p); err != nil {
+				t.Fatal(err)
+			}
+			for _, args := range [][]string{{"features", "codex/work"}, {"features", "codex/work", "--json"}, {"show", "codex/work"}, {"show", "codex/work", "--json"}, {"sync"}} {
+				out, err := runCLI(t, args...)
+				if err != nil {
+					out += "\n" + err.Error()
+				}
+				for _, want := range []string{tc.want, "codex", "aprofile features codex/work"} {
+					if !strings.Contains(out, want) {
+						t.Errorf("%v does not report %q: %s", args, want, out)
+					}
+				}
+			}
+			after, err := os.ReadFile(settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(after) != string(before) {
+				t.Errorf("sync changed settings for invalid stored feature:\nbefore %s\nafter %s", before, after)
+			}
+		})
 	}
 }

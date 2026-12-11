@@ -17,8 +17,8 @@ const RecordFormatVersion = 1
 // Record lists the launch entries aprofile placed into one profile's harness files
 // (feature 004, research R6, data-model.md "Launch record"). It lives at
 // <data>/aprofile/managed-launch/<harness>/<name>.json, never inside the harness's
-// files (FR-004). It holds locations and replaced keys only, never the value of a
-// placed env entry (Principle IV). Recovery snapshots can contain private user
+// files (FR-004). It holds locations, replaced keys and replaced originals only,
+// never the value of a placed entry (Principle IV). Recovery snapshots can contain private user
 // settings, including exporter credentials, and must remain private on disk.
 type Record struct {
 	FormatVersion int     `json:"format_version"`
@@ -26,13 +26,65 @@ type Record struct {
 }
 
 // Entry is one placed entry: a profile-relative file and the location inside it
-// (env.<NAME>, apiKeyHelper, model_providers.<p>.auth). Replaced holds, for a
-// provider-auth block, the keys it replaced with their original raw TOML value
-// (env_key = "\"OPENAI_API_KEY\""). The same type names unplaced entries in reports.
+// (env.<NAME>, apiKeyHelper, model_providers.<p>.auth, otel.exporter). The same
+// type names unplaced entries in reports.
 type Entry struct {
-	File     string            `json:"file"`
-	Location string            `json:"location"`
+	File     string `json:"file"`
+	Location string `json:"location"`
+	// Replaced holds, for a provider-auth block, the keys it replaced with their
+	// original raw TOML value (env_key = "\"OPENAI_API_KEY\"").
 	Replaced map[string]string `json:"replaced,omitempty"`
+	// Original holds, for a feature entry that replaced a hand-written value, that
+	// whole value, restored when the feature is disabled (spec 006 SC-002): raw JSON
+	// for a JSON file ("console", null, ""), a TOML document `value = ...` for a
+	// TOML file (encodeTOMLSubtree), so a nested table round-trips. It is "" when
+	// the entry replaced nothing; a captured value is never "" in either encoding.
+	Original string `json:"original,omitempty"`
+}
+
+// HasOriginal reports whether the entry replaced a hand-written value it
+// restores on removal (Original).
+func (e Entry) HasOriginal() bool { return e.Original != "" }
+
+// legacyOriginalKey is the Replaced key under which records written before
+// Original existed kept a feature entry's whole original value.
+const legacyOriginalKey = ""
+
+// migrated returns the entry with a whole original kept under the legacy empty
+// Replaced key moved to Original, so records written by earlier versions keep
+// restoring what their feature entries replaced.
+func (e Entry) migrated() Entry {
+	old, has := e.Replaced[legacyOriginalKey]
+	if !has {
+		return e
+	}
+	if e.Original == "" {
+		e.Original = old
+	}
+	rest := make(map[string]string, len(e.Replaced))
+	for k, v := range e.Replaced {
+		if k != legacyOriginalKey {
+			rest[k] = v
+		}
+	}
+	if len(rest) == 0 {
+		rest = nil
+	}
+	e.Replaced = rest
+	return e
+}
+
+// migrated returns the record with every entry migrated (Entry.migrated). It
+// never changes the receiver's entries.
+func (r Record) migrated() Record {
+	out := Record{FormatVersion: r.FormatVersion}
+	if r.Entries != nil {
+		out.Entries = make([]Entry, len(r.Entries))
+		for i, e := range r.Entries {
+			out.Entries[i] = e.migrated()
+		}
+	}
+	return out
 }
 
 // Has reports whether the record lists file#location.
@@ -89,7 +141,7 @@ func Load(path string) (Record, error) {
 	if err := r.validatePaths(); err != nil {
 		return Record{}, fmt.Errorf("managed launch record %s: %w", path, err)
 	}
-	return r, nil
+	return r.migrated(), nil
 }
 
 func (r Record) validatePaths() error {
@@ -132,9 +184,15 @@ func (r Record) Save(path string) (changed bool, err error) {
 	return true, config.WriteFileAtomic(path, data, 0o600)
 }
 
-// UpdateRecord serializes a record-only read/modify/write with Apply's
-// per-profile transaction. A caller that also changes settings must use Apply
-// instead: keeping the lock across both halves is what protects recovery data.
+// UpdateRecord runs update with the record loaded under the per-profile lock
+// Apply holds, then saves the record update leaves; an error from update saves
+// nothing. update may also write the profile's folder_launch files by other means
+// than the planner (copy writes copied settings and forgets the recovery data of
+// what it replaced): keeping the lock across the writes and the record update is
+// what keeps a concurrent sync from planning against files of one state and a
+// record of another (spec 006 FR-010). A caller that must place launch entries
+// afterwards uses EditApply. update must not call Apply, ApplyWith, EditApply,
+// Move, Delete or UpdateRecord for the same record: the lock is not reentrant.
 func UpdateRecord(path string, update func(*Record) error) error {
 	lock, err := lockRecord(path)
 	if err != nil {

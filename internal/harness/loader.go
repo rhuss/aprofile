@@ -456,14 +456,6 @@ func validateHistoryLinkPermissions(d *Definition) string {
 // owned by the wrapper otherwise, model_arg holds exactly one placeholder, and
 // folder_key needs a key command. It returns the offending field and a message.
 func validateLaunchFields(d *Definition) (field, msg string) {
-	classified := func(file string) bool {
-		for _, r := range d.Classification {
-			if !r.IsGlob() && r.Path() == file {
-				return true
-			}
-		}
-		return false
-	}
 	checkLoc := func(what, loc string) string {
 		file, key := locFile(loc), locKey(loc)
 		if !strings.Contains(loc, "#") || file == "" || key == "" {
@@ -472,7 +464,7 @@ func validateLaunchFields(d *Definition) (field, msg string) {
 		if !entryPathSafe(file) {
 			return fmt.Sprintf("%s %q: the file must be a relative path within the profile dir", what, loc)
 		}
-		if !classified(file) {
+		if _, classified := d.RuleForFile(file); !classified {
 			return fmt.Sprintf("%s %q: file %s is not classified", what, loc, file)
 		}
 		return ""

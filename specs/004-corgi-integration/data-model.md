@@ -32,7 +32,7 @@ Validation:
 | kind | `model`, `endpoint`, `extra:<NAME>`, `key` |
 | variable | the variable name (model/endpoint from the definition, extra from the profile, key from the auth kind) |
 | carrier | `folder` \| `wrapper` |
-| reason (wrapper only) | `no-support` (definition declares no location), `reference-value` (extra variable given as reference), `auth-kind` (`folder_key` false), `share-all` (settings file linked), `no-provider` (Codex selector names no provider defined in the file, or `config.toml` absent), `harness-rewrites` (passed by `model_arg`), `cleared-source` (`env:` key whose variable is in the auth-clearing list or `launch_clear`), `hook-env` (variable from the exec hook's `env` operation) |
+| reason (wrapper only) | `no-support` (definition declares no location), `reference-value` (extra variable given as reference), `auth-kind` (`folder_key` false), `share-all` (settings file linked), `no-provider` (Codex selector names no provider defined in the file, or `config.toml` absent), `harness-rewrites` (passed by `model_arg`), `cleared-source` (`env:` key whose variable is in the auth-clearing list or `launch_clear`), `hook-env` (variable from the exec hook's `env` operation), `bootstrap` (an extra variable named `PATH`, needed before the harness starts; added by spec 006 FR-019) |
 | env_dependent | true for a folder-carried key from an `env:` reference |
 
 Rules: the carrier decision is a pure function of profile, definition, share level and the current

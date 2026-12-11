@@ -38,7 +38,7 @@ Per feature id, in each `internal/harness/builtin/*.yaml` and overridable in `ha
 |-------|------|-------|
 | `file` | string | definition-classified settings path, e.g. `settings.json`, `config.toml` |
 | `location` | string | launch-record location: `env.<NAME>` (JSON env) or dotted TOML path (`otel.exporter`) |
-| `value` | literal or `{param: <name>}` | resolved against feature state; literals for fixed values |
+| `value` | literal or `{param:<name>}` | resolved against feature state; literals for fixed values |
 | `when` | param name (optional) | rule applies only when the bool param is on (telemetry signals) |
 
 Claude Code `features.telemetry` places (in order): `env.CLAUDE_CODE_ENABLE_TELEMETRY=1`,
@@ -91,6 +91,29 @@ State transitions (maintained by `sync`, idempotent): absent → placed (feature
 placed → removed with restore of `Replaced` (feature disabled), placed → reported stale
 (value differs from the derived want), orphaned → removed (record entry without desired
 state, e.g. after `edit --share all`).
+
+Storage protocol (new with this feature; the record schema itself is unchanged):
+
+- **Per-profile lock.** Every transaction on a profile's record takes an exclusive
+  cross-process `flock` on `<data>/aprofile/managed-launch/<harness>/<name>.json.lock` and
+  holds it until the transaction ends: `sync` holds it across load, plan, settings write and
+  record save, so two concurrent runs cannot interleave and lose a `Replaced` value. Record-only
+  updates (`edit --share all` dropping linked files, `copy` forgetting replaced values),
+  `rename` (which locks the old and new paths in sorted order) and `remove --purge` take the
+  same lock. Dry runs only read and take no lock. The lock is released when the file is
+  closed, also when the process dies.
+- **Persistent lock files.** The `.lock` files are created with mode 0600 and are never
+  removed, not even when the record is deleted, renamed or never existed: unlinking a lock file
+  would let a new caller lock a fresh inode while a waiter still holds the old one. A deleted
+  or renamed profile can therefore leave an empty `<name>.json.lock` behind; it holds no data
+  and is safe to delete by hand when no aprofile process runs.
+- **Private permissions.** Feature records can hold a replaced hand-written value (`Replaced`),
+  which may be a private setting such as an exporter credential, so records are private. Record
+  files are written with mode 0600, and the `managed-launch` directory and its per-harness
+  directories with 0700. Every save repairs these modes, even when the record content is
+  unchanged (records and directories that earlier versions created with 0644 and 0755 are
+  tightened on the next `sync`); a rename repairs the record's mode before it moves.
+  Directories above `managed-launch` (the XDG data directory) keep their permissions.
 
 ## Relationships
 

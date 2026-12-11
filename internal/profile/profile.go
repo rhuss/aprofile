@@ -157,15 +157,13 @@ func (p *Profile) repairFeatures() {
 		bad := false
 		for name, v := range fs.Params {
 			fp, has := f.Param(name)
-			switch {
-			case !has:
+			if !has {
 				drop(fmt.Sprintf("has no param %q", name))
 				bad = true
-			case fp.Type == feature.TypeBool && v != "on" && v != "off":
-				drop(fmt.Sprintf("param %q must be on or off, not %q", name, v))
-				bad = true
-			case fp.Type == feature.TypeEnum && !fp.HasValue(v):
-				drop(fmt.Sprintf("param %q has an invalid value", name))
+				continue
+			}
+			if err := fp.Check(v); err != nil {
+				drop(err.Error())
 				bad = true
 			}
 		}

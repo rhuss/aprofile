@@ -335,6 +335,13 @@ for hard errors; hand-edit the settings file to create a collision and check `sy
   and auth blocks, the plan's Constitution Check MUST record this extension explicitly, either
   as a justified exception or through a PATCH amendment naming feature-placed entries
   (spec 005's precedent).
+- **FR-019**: An extra variable named `PATH` MUST be wrapper-only with the reason `bootstrap`,
+  even when the folder could hold it as a literal: the wrapper and `aprofile login` look up the
+  harness program with `PATH` before the harness reads its own settings file, so a value placed
+  only in the folder would come too late. `sync` MUST remove an `env.PATH` entry it placed
+  earlier (spec 004 FR-005), `show` and `show --json` MUST list `PATH` as wrapper-only with
+  reason `bootstrap`, and `doctor` MUST report it as information ("required before the harness
+  starts"). This amends spec 004 FR-001 and FR-020.
 
 ### Key Entities
 

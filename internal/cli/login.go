@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/rhuss/aprofile/internal/harness"
+	"github.com/rhuss/aprofile/internal/launch"
 	"github.com/rhuss/aprofile/internal/layer"
 	"github.com/rhuss/aprofile/internal/profile"
 	"github.com/rhuss/aprofile/internal/wrapper"
@@ -86,6 +87,21 @@ func runLogin(cmd *cobra.Command, ref string) error {
 	hookEnv, err := harness.RunEnvHook(def, hctx)
 	if err != nil {
 		return fmt.Errorf("profile %s: %w", p.ID(), err)
+	}
+	// The login environment leaves out what the profile folder carries (the
+	// harness reads it from its folder), so the folder's launch entries are
+	// placed first, as sync places them, from the same hook output: a login right
+	// after add or edit runs with the profile's settings, not missing or stale
+	// ones (Constitution V, spec 004 FR-003).
+	lr, err := launch.ApplyWith(p, def, configDir, a.paths.ManagedLaunchPath(h, n), launch.ApplyOptions{HookEnv: hookEnv})
+	if err != nil {
+		return fmt.Errorf("profile %s: the profile folder's launch settings cannot be placed: %w; fix it, then run: aprofile sync (the login did not start)", p.ID(), err)
+	}
+	for _, st := range lr.Steps {
+		fmt.Fprintf(a.out, "launch settings: %s: %s\n", st.File, st.Text())
+	}
+	for _, note := range lr.Notes {
+		fmt.Fprintf(a.out, "launch settings: %s\n", note)
 	}
 	env, err := loginEnv(p, def, configDir, hookEnv, os.Environ())
 	if err != nil {

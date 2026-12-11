@@ -9,8 +9,10 @@
 package harness
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -25,9 +27,9 @@ type FeatureMapping struct {
 	// Params maps each supported catalog param to its per-harness declaration:
 	// a default value and, for enum params, the harness's value list.
 	Params map[string]FeatureParam `yaml:"params,omitempty" json:"params,omitempty"`
-	// Place lists, in order, the entries an enabled feature places. Rules for the
-	// same location must be mutually exclusive (when/when-not gates); the last
-	// applicable rule wins.
+	// Place lists, in order, the entries an enabled feature places. Two rules
+	// for the same location must be mutually exclusive: a when/when-not pair on
+	// the same bool param, so at most one of them applies (validated at load).
 	Place []FeaturePlace `yaml:"place" json:"place"`
 }
 
@@ -53,11 +55,11 @@ type FeaturePlace struct {
 	WhenNot string `yaml:"when-not,omitempty" json:"when_not,omitempty"`
 }
 
-// FeatureValue is a placement value: a literal string, a {param: <name>}
-// reference, a switch on a param selecting per-value structures (Codex's
-// externally-tagged exporter tables), or a nested structure whose string leaves
-// may be {param: <name>} references. Exactly one of Str, Switch or Struct is
-// set.
+// FeatureValue is a placement value: a literal string, a {param:<name>}
+// reference (no spaces; see ParamRef), a switch on a param selecting per-value
+// structures (Codex's externally-tagged exporter tables), or a nested structure
+// whose string leaves may be {param:<name>} references. Exactly one of Str,
+// Switch or Struct is set.
 type FeatureValue struct {
 	Str    string                  `yaml:"-" json:"-"`
 	Switch string                  `yaml:"-" json:"-"`
@@ -149,14 +151,54 @@ func (v FeatureValue) MarshalYAML() (any, error) {
 	}
 }
 
-// paramRefRE matches a whole-string {param: <name>} reference.
-var paramRefRE = regexp.MustCompile(`^\{param:([A-Za-z0-9_-]+)\}$`)
+// MarshalJSON encodes the active value form, so harness show --json shows what
+// a rule places: a literal or reference as a string, a switch as an object with
+// the keys switch and cases, a nested structure as an object.
+func (v FeatureValue) MarshalJSON() ([]byte, error) {
+	switch {
+	case v.Switch != "" || v.Cases != nil:
+		return json.Marshal(struct {
+			Switch string                  `json:"switch"`
+			Cases  map[string]FeatureValue `json:"cases"`
+		}{v.Switch, v.Cases})
+	case v.IsStruct:
+		if v.Struct == nil {
+			return []byte("{}"), nil
+		}
+		return json.Marshal(v.Struct)
+	default:
+		return json.Marshal(v.Str)
+	}
+}
+
+// paramRefRE matches a whole-string {param:<name>} reference; looseParamRefRE
+// matches any string that looks like an attempt at one ({param: name} with a
+// space, a missing brace), which the loader rejects instead of placing it as a
+// literal.
+var (
+	paramRefRE      = regexp.MustCompile(`^\{param:([A-Za-z0-9_-]+)\}$`)
+	looseParamRefRE = regexp.MustCompile(`^\{\s*param\b`)
+)
+
+// ParamRef parses a whole-string {param:<name>} placement reference (no spaces)
+// and returns the param name, or ok=false when s is not a reference. It is the
+// one parser load validation and placement-time resolution share.
+func ParamRef(s string) (name string, ok bool) {
+	m := paramRefRE.FindStringSubmatch(s)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
 
 // validateFeatures checks the features: block of a definition (T004): feature
-// ids must exist in the catalog, param names must match the catalog, enum
-// defaults must be inside the values, placement files must be classified
-// settings paths, and gates and references must name declared params. It returns
-// the offending field and a message, or two empty strings when valid.
+// ids must exist in the catalog, param names must match the catalog, defaults
+// must be in the param's domain (enum defaults inside the values), placement
+// files must be JSON or TOML settings files the profile owns, gates and
+// references must name declared params, a switch must cover every value of its
+// param, and two rules may place the same location only as a when/when-not pair
+// of one feature. It returns the offending field and a message, or two empty
+// strings when valid.
 func validateFeatures(d *Definition) (field, msg string) {
 	const f = "features"
 	ids := make([]string, 0, len(d.Features))
@@ -164,6 +206,13 @@ func validateFeatures(d *Definition) (field, msg string) {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
+	// placed collects the rules seen so far per file#location, across features.
+	type placedRule struct {
+		feature string
+		index   int
+		rule    FeaturePlace
+	}
+	placed := map[string][]placedRule{}
 	for _, id := range ids {
 		fm := d.Features[id]
 		cat, ok := feature.ByID(id)
@@ -173,7 +222,13 @@ func validateFeatures(d *Definition) (field, msg string) {
 		if len(fm.Place) == 0 {
 			return f, fmt.Sprintf("feature %q declares no placement rules", id)
 		}
-		for name, fp := range fm.Params {
+		names := make([]string, 0, len(fm.Params))
+		for name := range fm.Params {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			fp := fm.Params[name]
 			cp, ok := cat.Param(name)
 			if !ok {
 				return f, fmt.Sprintf("feature %q has no param %q", id, name)
@@ -187,11 +242,8 @@ func validateFeatures(d *Definition) (field, msg string) {
 			if fp.Default == "" {
 				continue
 			}
-			switch {
-			case cp.Type == feature.TypeBool && fp.Default != "on" && fp.Default != "off":
-				return f, fmt.Sprintf("feature %q param %q: default %q must be on or off", id, name, fp.Default)
-			case cp.Type == feature.TypeEnum && !containsString(fp.Values, fp.Default):
-				return f, fmt.Sprintf("feature %q param %q: default %q is not one of its values", id, name, fp.Default)
+			if err := harnessParam(cp, fp).Check(fp.Default); err != nil {
+				return f, fmt.Sprintf("feature %q default: %v", id, err)
 			}
 		}
 		for i, r := range fm.Place {
@@ -199,54 +251,81 @@ func validateFeatures(d *Definition) (field, msg string) {
 			if r.File == "" || !entryPathSafe(r.File) {
 				return f, fmt.Sprintf("%s: file %q must be a relative path within the profile dir", rule, r.File)
 			}
-			if !classifiedFile(d, r.File) {
+			er, ok := d.RuleForFile(r.File)
+			if !ok {
 				return f, fmt.Sprintf("%s: file %s is not a classified settings path", rule, r.File)
 			}
 			if m := validateFeatureLocation(r.File, r.Location); m != "" {
 				return f, fmt.Sprintf("%s: %s", rule, m)
 			}
+			// A JSON location is an env entry, which holds a string: a
+			// structure (or a switch selecting one) is refused here instead
+			// of by every sync of every profile that enables the feature.
+			if FormatOf(r.File) == FormatJSON && !r.Value.stringValued() {
+				return f, fmt.Sprintf("%s: the value at %s in %s must be a string (a literal, a {param:<name>} reference, or a switch whose cases are strings); an env entry cannot hold a structure", rule, r.Location, r.File)
+			}
+			if m := validateFeatureTarget(d, er, r.Location); m != "" {
+				return f, fmt.Sprintf("%s: %s", rule, m)
+			}
 			if r.When != "" && r.WhenNot != "" {
 				return f, fmt.Sprintf("%s: when and when-not cannot both be set", rule)
 			}
-			for what, gate := range map[string]string{"when": r.When, "when-not": r.WhenNot} {
-				if gate == "" {
+			for _, g := range []struct{ what, param string }{{"when", r.When}, {"when-not", r.WhenNot}} {
+				if g.param == "" {
 					continue
 				}
-				cp, ok := cat.Param(gate)
+				cp, ok := cat.Param(g.param)
 				if !ok {
-					return f, fmt.Sprintf("%s: %s names unknown param %q", rule, what, gate)
+					return f, fmt.Sprintf("%s: %s names unknown param %q", rule, g.what, g.param)
 				}
 				if cp.Type != feature.TypeBool {
-					return f, fmt.Sprintf("%s: %s must name a bool param, not %q (%s)", rule, what, gate, cp.Type)
+					return f, fmt.Sprintf("%s: %s must name a bool param, not %q (%s)", rule, g.what, g.param, cp.Type)
 				}
-				if _, declared := fm.Params[gate]; !declared {
-					return f, fmt.Sprintf("%s: %s names param %q the mapping does not declare", rule, what, gate)
+				if _, declared := fm.Params[g.param]; !declared {
+					return f, fmt.Sprintf("%s: %s names param %q the mapping does not declare", rule, g.what, g.param)
 				}
 			}
 			if m := r.Value.validate(cat, fm, rule); m != "" {
 				return f, m
 			}
+			// FR-005: rules for one location must be mutually exclusive. Two
+			// rules that could both apply would place the location twice and
+			// flip it on every sync, so the profile would never stop being
+			// stale.
+			key := r.File + "#" + r.Location
+			for _, prev := range placed[key] {
+				if prev.feature != id {
+					return f, fmt.Sprintf("%s: feature %q place rule %d already places %s at %s; only one feature may place a location", rule, prev.feature, prev.index, r.File, r.Location)
+				}
+				if !complementaryGates(prev.rule, r) {
+					return f, fmt.Sprintf("%s: place rule %d already places %s at %s; two rules for one location must be a when/when-not pair on the same param", rule, prev.index, r.File, r.Location)
+				}
+			}
+			placed[key] = append(placed[key], placedRule{feature: id, index: i + 1, rule: r})
 		}
 	}
 	return "", ""
 }
 
+// complementaryGates reports whether two placement rules are a when/when-not
+// pair on the same bool param, so exactly one of them applies.
+func complementaryGates(a, b FeaturePlace) bool {
+	return (a.When != "" && a.When == b.WhenNot) || (a.WhenNot != "" && a.WhenNot == b.When)
+}
+
+// harnessParam narrows a catalog param to the harness's declaration: an enum
+// takes the mapping's own value list instead of the catalog's cross-harness
+// union, so feature.Param.Check validates against what this harness accepts.
+func harnessParam(cp feature.Param, fp FeatureParam) feature.Param {
+	if cp.Type == feature.TypeEnum {
+		cp.Values = fp.Values
+	}
+	return cp
+}
+
 // validate checks one placement value against the feature's catalog params and
 // the params the mapping declares.
 func (v FeatureValue) validate(cat feature.Feature, fm FeatureMapping, rule string) string {
-	checkRef := func(s string) string {
-		m := paramRefRE.FindStringSubmatch(s)
-		if m == nil {
-			return ""
-		}
-		if _, ok := cat.Param(m[1]); !ok {
-			return fmt.Sprintf("%s: value references unknown param %q", rule, m[1])
-		}
-		if _, declared := fm.Params[m[1]]; !declared {
-			return fmt.Sprintf("%s: value references param %q the mapping does not declare", rule, m[1])
-		}
-		return ""
-	}
 	switch {
 	case v.Switch != "" || v.Cases != nil:
 		cp, ok := cat.Param(v.Switch)
@@ -256,7 +335,8 @@ func (v FeatureValue) validate(cat feature.Feature, fm FeatureMapping, rule stri
 		if cp.Type != feature.TypeEnum {
 			return fmt.Sprintf("%s: switch must name an enum param, not %q (%s)", rule, v.Switch, cp.Type)
 		}
-		if _, declared := fm.Params[v.Switch]; !declared {
+		fp, declared := fm.Params[v.Switch]
+		if !declared {
 			return fmt.Sprintf("%s: switch names param %q the mapping does not declare", rule, v.Switch)
 		}
 		keys := make([]string, 0, len(v.Cases))
@@ -265,19 +345,44 @@ func (v FeatureValue) validate(cat feature.Feature, fm FeatureMapping, rule stri
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			if !containsString(cp.Values, k) {
+			if !slices.Contains(cp.Values, k) {
 				return fmt.Sprintf("%s: switch case %q is not one of the values of %s", rule, k, v.Switch)
 			}
 			if m := v.Cases[k].validate(cat, fm, rule); m != "" {
 				return m
 			}
 		}
+		// Every value the mapping accepts must select a case: a value without
+		// one would resolve to nothing and the feature would place nothing.
+		for _, val := range fp.Values {
+			if _, ok := v.Cases[val]; !ok {
+				return fmt.Sprintf("%s: switch on %s has no case for its value %q", rule, v.Switch, val)
+			}
+		}
 		return ""
 	case v.IsStruct:
 		return validateStructValue(v.Struct, cat, fm, rule)
 	default:
-		return checkRef(v.Str)
+		return checkParamRef(v.Str, cat, fm, rule)
 	}
+}
+
+// stringValued reports whether a placement value resolves to a string under
+// every param value: a literal or a reference, or a switch all of whose cases
+// are string-valued. A structure never is.
+func (v FeatureValue) stringValued() bool {
+	switch {
+	case v.Switch != "" || v.Cases != nil:
+		for _, c := range v.Cases {
+			if !c.stringValued() {
+				return false
+			}
+		}
+		return true
+	case v.IsStruct:
+		return false
+	}
+	return true
 }
 
 // validateStructValue walks a nested structure checking every string leaf's
@@ -291,7 +396,7 @@ func validateStructValue(m map[string]any, cat feature.Feature, fm FeatureMappin
 	for _, k := range keys {
 		switch t := m[k].(type) {
 		case string:
-			if m := checkStructRef(t, cat, fm, rule); m != "" {
+			if m := checkParamRef(t, cat, fm, rule); m != "" {
 				return m
 			}
 		case map[string]any:
@@ -305,16 +410,22 @@ func validateStructValue(m map[string]any, cat feature.Feature, fm FeatureMappin
 	return ""
 }
 
-func checkStructRef(s string, cat feature.Feature, fm FeatureMapping, rule string) string {
-	m := paramRefRE.FindStringSubmatch(s)
-	if m == nil {
+// checkParamRef checks one string of a placement value: a {param:<name>}
+// reference must name a catalog param the mapping declares, and a string that
+// looks like a reference but does not parse is an error rather than a literal.
+func checkParamRef(s string, cat feature.Feature, fm FeatureMapping, rule string) string {
+	name, ok := ParamRef(s)
+	if !ok {
+		if looseParamRefRE.MatchString(s) {
+			return fmt.Sprintf("%s: value %q is not a valid reference; write {param:<name>} without spaces", rule, s)
+		}
 		return ""
 	}
-	if _, ok := cat.Param(m[1]); !ok {
-		return fmt.Sprintf("%s: value references unknown param %q", rule, m[1])
+	if _, ok := cat.Param(name); !ok {
+		return fmt.Sprintf("%s: value references unknown param %q", rule, name)
 	}
-	if _, declared := fm.Params[m[1]]; !declared {
-		return fmt.Sprintf("%s: value references param %q the mapping does not declare", rule, m[1])
+	if _, declared := fm.Params[name]; !declared {
+		return fmt.Sprintf("%s: value references param %q the mapping does not declare", rule, name)
 	}
 	return ""
 }
@@ -322,15 +433,20 @@ func checkStructRef(s string, cat feature.Feature, fm FeatureMapping, rule strin
 // tomlKeyRE matches a TOML bare key segment.
 var tomlKeyRE = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-// validateFeatureLocation checks a placement location for its file's format:
-// env.<NAME> with a valid variable name for JSON files, a dotted path of TOML
-// bare keys for TOML files.
+// validateFeatureLocation checks a placement location for its file's format
+// (FormatOf, the predicate the launch planner parses the file by): env.<NAME>
+// with a valid variable name for JSON files, a dotted path of TOML bare keys for
+// TOML files. A file of any other format cannot take feature entries.
 func validateFeatureLocation(file, loc string) string {
+	format := FormatOf(file)
+	if format != FormatJSON && format != FormatTOML {
+		return fmt.Sprintf("file %s must be a .json or .toml settings file", file)
+	}
 	if loc == "" || strings.Contains(loc, "#") {
 		return fmt.Sprintf("location %q must be a non-empty path without #", loc)
 	}
 	segs := strings.Split(loc, ".")
-	if strings.EqualFold(fileExt(file), ".json") {
+	if format == FormatJSON {
 		if len(segs) != 2 || segs[0] != "env" || !secret.ValidEnvVarName(segs[1]) {
 			return fmt.Sprintf("location %q must be env.<NAME> with a valid variable name", loc)
 		}
@@ -344,29 +460,30 @@ func validateFeatureLocation(file, loc string) string {
 	return ""
 }
 
-// classifiedFile reports whether a profile-relative file has its own
-// non-glob classification rule.
-func classifiedFile(d *Definition, file string) bool {
-	for _, r := range d.Classification {
-		if !r.IsGlob() && r.Path() == file {
-			return true
+// validateFeatureTarget checks that a placement file is a profile-owned settings
+// file (data-model: a classified settings path the profile owns at content and
+// none): a settings or owned file that share levels content and none do not
+// link, or a mixed file (never linked) at a top-level key declared settings or
+// owned. Credentials, state, content and plugin-store files are never targets:
+// sync would rewrite keys in them without an import or a backup.
+func validateFeatureTarget(d *Definition, er *EntryRule, loc string) string {
+	if er.Layer == LayerMixed {
+		key, _, _ := strings.Cut(loc, ".")
+		switch kl, declared := er.Keys[key]; {
+		case !declared:
+			return fmt.Sprintf("file %s is mixed and does not declare key %q; features place only into keys declared settings or owned", er.Path(), key)
+		case kl != LayerSettings && kl != LayerOwned:
+			return fmt.Sprintf("file %s key %q is %s; features place only into settings or owned keys", er.Path(), key, kl)
 		}
+		return ""
 	}
-	return false
-}
-
-func containsString(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
+	if er.Layer != LayerSettings && er.Layer != LayerOwned {
+		return fmt.Sprintf("file %s is classified %s; features place only into settings or owned files", er.Path(), er.Layer)
+	}
+	for _, level := range []string{LevelContent, LevelNone} {
+		if d.LinkedAt(er.Path(), level) {
+			return fmt.Sprintf("file %s is linked to the default setup at share level %s; features place only into files the profile owns at content and none", er.Path(), level)
 		}
-	}
-	return false
-}
-
-func fileExt(file string) string {
-	if i := strings.LastIndexByte(file, '.'); i >= 0 {
-		return file[i:]
 	}
 	return ""
 }
@@ -424,21 +541,14 @@ func (d *Definition) ResolveFeatureParams(id string, params map[string]string) (
 		if v == "" {
 			v = fp.Default
 		}
-		switch cp.Type {
-		case feature.TypeBool:
-			if v == "" {
-				v = "off"
-			}
-			if v != "on" && v != "off" {
-				return nil, fmt.Errorf("harness %s: feature %q param %q must be on or off, not %q", d.Name, id, cp.Name, v)
-			}
-		case feature.TypeEnum:
-			if v == "" {
-				return nil, fmt.Errorf("harness %s: feature %q param %q has no value and no default", d.Name, id, cp.Name)
-			}
-			if !containsString(fp.Values, v) {
-				return nil, fmt.Errorf("harness %s: feature %q param %q does not accept %q (values: %s)", d.Name, id, cp.Name, v, strings.Join(fp.Values, ", "))
-			}
+		switch {
+		case v == "" && cp.Type == feature.TypeBool:
+			v = feature.Off
+		case v == "" && cp.Type == feature.TypeEnum:
+			return nil, fmt.Errorf("harness %s: feature %q param %q has no value and no default", d.Name, id, cp.Name)
+		}
+		if err := harnessParam(cp, fp).Check(v); err != nil {
+			return nil, fmt.Errorf("harness %s: feature %q %w", d.Name, id, err)
 		}
 		out[cp.Name] = v
 	}

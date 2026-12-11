@@ -163,6 +163,27 @@ func TestWrapperFolderKeyFailsClosed(t *testing.T) {
 	if strings.Contains(s, "export ANTHROPIC_API_KEY") || strings.Contains(s, "export _aprofile") {
 		t.Errorf("the folder-carried key must never be exported:\n%s", s)
 	}
+
+	// Spec 004 FR-015, env: branch: a folder-carried key read from a variable
+	// fails closed in the wrapper and in Environ when the caller lacks it.
+	ep := folderProfile(t, missing)
+	ep.AuthRefs = map[string]secret.Reference{"ANTHROPIC_API_KEY": mustRef(t, "env:MY_KEY")}
+	const want = "aprofile: profile claude/deep: reference env:MY_KEY is unset or empty"
+	for _, caller := range [][]string{{"CLOUD_ML_REGION=x"}, {"CLOUD_ML_REGION=x", "MY_KEY="}} {
+		l, err := launch(t, ep, def, cfg, wrapper.RenderOptions{}, caller)
+		if err == nil {
+			t.Errorf("caller %v: wrapper should fail for an unset or empty key variable:\n%s", caller, l.out)
+		} else if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 1 {
+			t.Errorf("caller %v: wrapper exit = %v, want status 1", caller, err)
+		}
+		if !strings.Contains(l.out, want) {
+			t.Errorf("caller %v: failure message = %q, want %q", caller, l.out, want)
+		}
+		if _, err := wrapper.Environ(ep, def, cfg, wrapper.RenderOptions{}, append([]string{"PATH=/usr/bin:/bin"}, caller...)); err == nil ||
+			!strings.Contains(err.Error(), "profile claude/deep: reference env:MY_KEY is unset or empty") {
+			t.Errorf("caller %v: Environ error = %v, want the same failure", caller, err)
+		}
+	}
 }
 
 func TestWrapperClearedSourceKeyExported(t *testing.T) {

@@ -46,14 +46,11 @@ type FileDoc struct {
 	Mode os.FileMode
 }
 
-// isTOML reports whether a profile-relative file is TOML (by extension).
-func isTOML(file string) bool { return strings.EqualFold(filepath.Ext(file), ".toml") }
-
 // ParseFileDoc parses file content as the file's format (JSON object or TOML) into
 // an existing, unlinked FileDoc. An empty document parses to an empty object.
 func ParseFileDoc(file string, data []byte) FileDoc {
 	fd := FileDoc{Exists: true}
-	if isTOML(file) {
+	if harness.FormatOf(file) == harness.FormatTOML {
 		fd.TOML = map[string]any{}
 		if len(bytes.TrimSpace(data)) > 0 {
 			if err := toml.Unmarshal(data, &fd.TOML); err != nil {
@@ -72,10 +69,11 @@ func ParseFileDoc(file string, data []byte) FileDoc {
 	return fd
 }
 
-// files returns the profile-relative files the definition's folder_launch names,
-// de-duplicated, in a fixed order (env file first), plus the files its feature
-// placement rules name (spec 006).
-func files(def *harness.Definition) []string {
+// files returns the profile-relative files fl names, de-duplicated, in a fixed
+// order (env file first), plus the files the definition's feature placement
+// rules name (spec 006). fl is the definition's folder_launch, or the empty one
+// the planner uses when an override removed it.
+func files(fl *harness.FolderLaunch, def *harness.Definition) []string {
 	var out []string
 	seen := map[string]bool{}
 	add := func(f string) {
@@ -84,7 +82,6 @@ func files(def *harness.Definition) []string {
 			out = append(out, f)
 		}
 	}
-	fl := def.FolderLaunch
 	if fl != nil {
 		if fl.Env != "" {
 			add(fl.EnvFile())
@@ -103,7 +100,7 @@ func files(def *harness.Definition) []string {
 // records whether it exists, whether it is linked, and a parse error.
 func ReadDoc(def *harness.Definition, configDir string) Doc {
 	doc := Doc{Files: map[string]FileDoc{}}
-	for _, f := range files(def) {
+	for _, f := range files(def.FolderLaunch, def) {
 		doc.Files[f] = readFileDoc(configDir, f)
 	}
 	return doc

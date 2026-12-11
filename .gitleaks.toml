@@ -1,8 +1,14 @@
 # Gitleaks-compatible configuration.
 #
+# Start from the built-in gitleaks rule set. Without this block a custom
+# config replaces the defaults, and a scan would run with no rules at all.
+[extend]
+  useDefault = true
+
 # This repository tests a secret scanner, so test files deliberately contain
-# canary values that match the same patterns. Exclude test sources only; all
-# production code and documentation remain scanned.
+# canary values that match the same patterns. The allowlist below skips Go
+# test sources and everything under tests/; the default rules still scan all
+# other files, including production code and documentation.
 [allowlist]
   description = "Test fixtures contain deliberate canaries"
   paths = [

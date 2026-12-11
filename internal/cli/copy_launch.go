@@ -6,10 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/rhuss/aprofile/internal/config"
 	"github.com/rhuss/aprofile/internal/harness"
 	"github.com/rhuss/aprofile/internal/launch"
-	"github.com/rhuss/aprofile/internal/profile"
 )
 
 // copyLaunchSource presents source settings before aprofile's placements, without
@@ -20,18 +18,19 @@ type copyLaunchSource struct {
 	replaced map[string][]string
 }
 
-func newCopyLaunchSource(srcDir, recordPath string) (*copyLaunchSource, error) {
+// newCopyLaunchSource reads the source profile's settings as they are without
+// the entries aprofile placed (launch.WithoutPlacements): the target sync places
+// its own afresh and captures the genuine source values as its recovery data.
+func newCopyLaunchSource(def *harness.Definition, srcDir, recordPath string) (*copyLaunchSource, error) {
 	rec, err := launch.Load(recordPath)
 	if err != nil {
 		return nil, err
 	}
-	def := &harness.Definition{}
-	doc := launch.ReadDocFor(def, srcDir, rec)
-	result, err := launch.Plan(&profile.Profile{}, def, doc, rec)
+	restored, err := launch.WithoutPlacements(def, launch.ReadDocFor(def, srcDir, rec), rec)
 	if err != nil {
 		return nil, fmt.Errorf("restore source settings for copy: %w", err)
 	}
-	return &copyLaunchSource{restored: result.Writes()}, nil
+	return &copyLaunchSource{restored: restored}, nil
 }
 
 func (s *copyLaunchSource) read(srcDir, rel string) ([]byte, error) {
@@ -62,68 +61,38 @@ func (s *copyLaunchSource) markKeys(rel string, keys []string) {
 	s.replaced[rel] = append(s.replaced[rel], keys...)
 }
 
-// copyTree follows the same no-symlinks rule as copyTree, substituting restored
-// bytes only for regular source files that actually exist and are copied.
+// copyTree is the package-level copyTreeWith reading through the source view
+// (restored bytes for regular source files that exist and are copied) and
+// marking every file it writes as replaced.
 func (s *copyLaunchSource) copyTree(srcDir, dstDir, rel string) error {
-	src := filepath.Join(srcDir, rel)
-	fi, err := os.Lstat(src)
-	if err != nil {
-		return err
-	}
-	if fi.Mode()&os.ModeSymlink != 0 {
-		return nil
-	}
-	if fi.IsDir() {
-		if err := os.MkdirAll(filepath.Join(dstDir, rel), 0o755); err != nil {
-			return err
-		}
-		entries, err := os.ReadDir(src)
-		if err != nil {
-			return err
-		}
-		for _, e := range entries {
-			if err := s.copyTree(srcDir, dstDir, filepath.Join(rel, e.Name())); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	data, err := s.read(srcDir, rel)
-	if err != nil {
-		return err
-	}
-	if err := config.WriteFileAtomic(filepath.Join(dstDir, rel), data, fi.Mode().Perm()); err != nil {
-		return err
-	}
-	s.markFile(rel)
-	return nil
+	return copyTreeWith(srcDir, dstDir, rel, func(r string) ([]byte, error) { return s.read(srcDir, r) }, s.markFile)
 }
 
-// A copied file has fresh originals. Retaining its old target recovery metadata
-// would restore unrelated target values when the copied feature is disabled.
-// Untouched files and mixed-file keys retain their existing provenance.
-func (s *copyLaunchSource) forgetReplaced(recordPath string) error {
+// forgetReplaced drops the record entries of what the copy replaced in the
+// target. A copied file has fresh originals: retaining its old target recovery
+// metadata would restore unrelated target values when the copied feature is
+// disabled. Untouched files and mixed-file keys retain their existing
+// provenance. The caller holds the target's record lock (launch.UpdateRecord)
+// across the writes and this update.
+func (s *copyLaunchSource) forgetReplaced(rec *launch.Record) {
 	if len(s.replaced) == 0 {
-		return nil
+		return
 	}
-	return launch.UpdateRecord(recordPath, func(rec *launch.Record) error {
-		kept := make([]launch.Entry, 0, len(rec.Entries))
-		for _, e := range rec.Entries {
-			keys, replaced := s.replaced[e.File]
-			if replaced && keys != nil {
-				replaced = false
-				for _, key := range keys {
-					if e.Location == key || strings.HasPrefix(e.Location, key+".") {
-						replaced = true
-						break
-					}
+	kept := make([]launch.Entry, 0, len(rec.Entries))
+	for _, e := range rec.Entries {
+		keys, replaced := s.replaced[e.File]
+		if replaced && keys != nil {
+			replaced = false
+			for _, key := range keys {
+				if e.Location == key || strings.HasPrefix(e.Location, key+".") {
+					replaced = true
+					break
 				}
 			}
-			if !replaced {
-				kept = append(kept, e)
-			}
 		}
-		rec.Entries = kept
-		return nil
-	})
+		if !replaced {
+			kept = append(kept, e)
+		}
+	}
+	rec.Entries = kept
 }

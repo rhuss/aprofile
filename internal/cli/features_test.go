@@ -2,9 +2,12 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/rhuss/aprofile/internal/config"
 	"github.com/rhuss/aprofile/internal/testutil"
 )
 
@@ -17,6 +20,42 @@ func addFeatureProfile(t *testing.T, args ...string) {
 	if _, err := runCLI(t, "add", "claude", "work", "--auth-kind", "oauth-login", "--share", "content"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// featureStateLine matches the bare status line of one feature with its state
+// ("    telemetry:    off"), so an assertion cannot be satisfied by another
+// feature's line, a group header or a parameter value.
+func featureStateLine(id, state string) *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^    ` + regexp.QuoteMeta(id+":") + ` +` + state + `$`)
+}
+
+// featureEnabled reports a feature's enabled flag from features --json.
+func featureEnabled(t *testing.T, ref, id string) bool {
+	t.Helper()
+	out, err := runCLI(t, "features", ref, "--json")
+	if err != nil {
+		t.Fatalf("features %s --json: %v\n%s", ref, err, out)
+	}
+	var st struct {
+		Groups []struct {
+			Features []struct {
+				ID      string `json:"id"`
+				Enabled bool   `json:"enabled"`
+			} `json:"features"`
+		} `json:"groups"`
+	}
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatalf("features --json: %v\n%s", err, out)
+	}
+	for _, g := range st.Groups {
+		for _, f := range g.Features {
+			if f.ID == id {
+				return f.Enabled
+			}
+		}
+	}
+	t.Fatalf("features %s --json does not list %s:\n%s", ref, id, out)
+	return false
 }
 
 // FR-001: bare status lists the harness's features, grouped, with state and
@@ -32,7 +71,7 @@ func TestFeaturesStatusGroupedWithDefaults(t *testing.T) {
 			t.Errorf("status lacks %q:\n%s", want, out)
 		}
 	}
-	if tel := strings.Index(out, "telemetry:"); tel < 0 || !strings.Contains(out[tel:], "off") {
+	if !featureStateLine("telemetry", "off").MatchString(out) {
 		t.Errorf("telemetry should be off before enabling:\n%s", out)
 	}
 	// Effective defaults show for enabled features with unset params (contract).
@@ -108,8 +147,8 @@ func TestFeaturesMutationStoresAndReminds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "automode-log:") || !strings.Contains(out, "on") {
-		t.Errorf("stored state not visible in status:\n%s", out)
+	if !featureStateLine("automode-log", "on").MatchString(out) || !featureStateLine("telemetry", "off").MatchString(out) {
+		t.Errorf("stored state not visible in status (automode-log on, telemetry off):\n%s", out)
 	}
 	// The mutation --json schema (contracts/features-cli.md).
 	out, err = runCLI(t, "features", "claude/work", "--disable", "automode-log", "--json")
@@ -163,12 +202,10 @@ func TestFeaturesValidationErrors(t *testing.T) {
 		_ = out
 	}
 	// Nothing was stored by the failed mutations.
-	out, err := runCLI(t, "features", "claude/work")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(out, "on\n") {
-		t.Errorf("a failed mutation stored state:\n%s", out)
+	for _, id := range []string{"telemetry", "automode-log"} {
+		if featureEnabled(t, "claude/work", id) {
+			t.Errorf("a failed mutation stored state: %s is enabled", id)
+		}
 	}
 }
 
@@ -217,12 +254,8 @@ func TestFeaturesDryRun(t *testing.T) {
 	if !strings.Contains(out, "(dry-run)") || !strings.Contains(out, "automode-log: enabled") {
 		t.Errorf("dry-run output = %q", out)
 	}
-	out, err = runCLI(t, "features", "claude/work")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(strings.Replace(out, "off", "", -1), "on") {
-		t.Errorf("dry-run stored state:\n%s", out)
+	if featureEnabled(t, "claude/work", "automode-log") {
+		t.Error("dry-run stored state: automode-log is enabled")
 	}
 }
 
@@ -324,4 +357,110 @@ func TestFeaturesCopyToShareAllCarriesNone(t *testing.T) {
 	if strings.Contains(show, "\"enabled\": true") {
 		t.Errorf("feature state carried to share level all:\n%s", show)
 	}
+}
+
+// FR-007 with parameter flags only: a harness without the feature fails naming
+// the flags the user gave, not an --enable flag they never passed.
+func TestFeaturesParamFlagsOnUnsupportedHarnessNameGivenFlags(t *testing.T) {
+	testutil.HermeticHome(t)
+	if out, err := runCLI(t, "add", "pi", "work", "--auth-kind", "login", "--share", "content"); err != nil {
+		t.Fatalf("add: %v\n%s", err, out)
+	}
+	_, err := runCLI(t, "features", "pi/work", "--traces", "on", "--endpoint", "https://e")
+	if err == nil {
+		t.Fatal("telemetry params on pi should fail")
+	}
+	want := `harness "pi" does not support the telemetry feature (--endpoint, --traces)`
+	if !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "--enable") {
+		t.Errorf("error = %q, want it to contain %q and no --enable", err, want)
+	}
+	_, err = runCLI(t, "features", "pi/work", "--enable", "telemetry", "--traces", "on")
+	if err == nil || !strings.Contains(err.Error(), "(--enable telemetry, --traces)") {
+		t.Errorf("error = %v, want it to name --enable telemetry and --traces", err)
+	}
+}
+
+// Constitution IV: an endpoint URL with a user name or password is refused
+// before anything is stored or printed, and the error never echoes it.
+func TestFeaturesEndpointWithCredentialsIsRefused(t *testing.T) {
+	addFeatureProfile(t)
+	for _, args := range [][]string{
+		{"--enable", "telemetry", "--traces", "on", "--endpoint", "https://collector:s3cr3t-pw@otlp.example.com"},
+		{"--traces", "on", "--endpoint", "https://tokenuser@otlp.example.com", "--json"},
+		{"--traces", "on", "--endpoint", "https://collector:s3cr3t-pw@otlp.example.com", "--dry-run"},
+	} {
+		out, err := runCLI(t, append([]string{"features", "claude/work"}, args...)...)
+		if err == nil {
+			t.Fatalf("%v: an endpoint with credentials should be refused:\n%s", args, out)
+		}
+		if !strings.Contains(err.Error(), "--endpoint") || !strings.Contains(err.Error(), "user name or password") {
+			t.Errorf("%v: error should name the flag and the reason: %v", args, err)
+		}
+		for _, leak := range []string{"s3cr3t-pw", "tokenuser", "otlp.example.com"} {
+			if strings.Contains(err.Error(), leak) || strings.Contains(out, leak) {
+				t.Errorf("%v: the refused URL was echoed (%s): err=%v\n%s", args, leak, err, out)
+			}
+		}
+	}
+	data, err := os.ReadFile(mustProfilePath(t, "claude", "work"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "s3cr3t-pw") || strings.Contains(string(data), "tokenuser") {
+		t.Errorf("the credentials were stored in the profile:\n%s", data)
+	}
+	if featureEnabled(t, "claude/work", "telemetry") {
+		t.Error("a refused mutation enabled telemetry")
+	}
+	// The same URL without credentials is accepted.
+	if out, err := runCLI(t, "features", "claude/work", "--traces", "on", "--endpoint", "https://otlp.example.com"); err != nil {
+		t.Fatalf("an endpoint without credentials should be accepted: %v\n%s", err, out)
+	}
+}
+
+// FR-014: edit --share all --dry-run says which features the move clears, also
+// for a harness whose folder has no env location and a profile without launch
+// settings (Codex with chatgpt-login), and changes nothing.
+func TestEditShareAllDryRunNamesClearedFeatures(t *testing.T) {
+	h := testutil.HermeticHome(t)
+	testutil.SeedDefaults(t, h, "claude")
+	testutil.SeedDefaults(t, h, "codex")
+	if out, err := runCLI(t, "add", "claude", "work", "--auth-kind", "oauth-login", "--share", "content"); err != nil {
+		t.Fatalf("add: %v\n%s", err, out)
+	}
+	if out, err := runCLI(t, "add", "codex", "work", "--auth-kind", "chatgpt-login", "--share", "content"); err != nil {
+		t.Fatalf("add: %v\n%s", err, out)
+	}
+	for _, c := range []struct{ ref, feature string }{
+		{"claude/work", "automode-log"},
+		{"codex/work", "telemetry"},
+	} {
+		args := []string{"features", c.ref, "--enable", c.feature}
+		if c.feature == "telemetry" {
+			args = append(args, "--traces", "on", "--endpoint", "https://otlp.example.com")
+		}
+		if out, err := runCLI(t, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		out, err := runCLI(t, "edit", c.ref, "--share", "all", "--dry-run")
+		if err != nil {
+			t.Fatalf("edit %s --share all --dry-run: %v\n%s", c.ref, err, out)
+		}
+		if !strings.Contains(out, "features disabled: "+c.feature) {
+			t.Errorf("edit %s --share all --dry-run should name the cleared feature %s:\n%s", c.ref, c.feature, out)
+		}
+		if !featureEnabled(t, c.ref, c.feature) {
+			t.Errorf("the dry run cleared %s on %s", c.feature, c.ref)
+		}
+	}
+}
+
+// mustProfilePath returns the stored profile file of harness/name.
+func mustProfilePath(t *testing.T, h, n string) string {
+	t.Helper()
+	paths, err := config.ResolvePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return paths.ProfileStorePath(h, n)
 }

@@ -58,7 +58,7 @@ needs a release to add a harness's telemetry).
 `values` for enums) and `place`, a list of placement rules. A rule is `file` (a definition
 classification path, e.g. `settings.json`), `location` (the launch-record location:
 `env.<NAME>` for JSON env entries, a dotted TOML path like `otel.exporter` for TOML), and
-`value`: a literal or a `{param: <name>}` reference resolved against the feature state. The
+`value`: a literal or a `{param:<name>}` reference resolved against the feature state. The
 telemetry rules are conditional on the traces/logs params (a signal that is off places its
 exporter entry as `none`, FR-011), expressed as `when: <param>` on the rule; the rule's value
 template can reference the param's on/off state.

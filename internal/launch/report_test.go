@@ -8,7 +8,91 @@ import (
 
 	"github.com/rhuss/aprofile/internal/launch"
 	"github.com/rhuss/aprofile/internal/profile"
+	"github.com/rhuss/aprofile/internal/secret"
 )
+
+// unplacedReport plans a profile against settings.json content and returns the
+// status report show and doctor describe the unplaced entries from.
+func unplacedReport(t *testing.T, p *profile.Profile, content string) launch.StatusReport {
+	t.Helper()
+	d := builtin(t, "claude")
+	doc := settingsDoc(t, content)
+	res := plan(t, p, d, doc, launch.Record{})
+	return launch.StatusReport{Settings: launch.Decide(p, d, doc), Unplaced: res.Unplaced, Linked: map[string]bool{}}
+}
+
+// FINDING-47: the middle branch of UnplacedText (an unplaced entry in the
+// profile's own file for a variable or key the wrapper supplies) and show's
+// short note.
+func TestUnplacedTextOverridesWrapperValue(t *testing.T) {
+	cases := []struct {
+		name, content, location, msg, short string
+		profile                             *profile.Profile
+	}{
+		{
+			name: "reference-valued extra variable",
+			profile: &profile.Profile{Harness: "claude", Name: "work", AuthKind: "oauth-login", Share: profile.ShareContent,
+				ExtraEnv: []profile.ExtraEnvVar{{Name: "MY_EXTRA", Value: "file:/keys/extra"}}},
+			content:  `{"env":{"MY_EXTRA":"hand-set"}}`,
+			location: "env.MY_EXTRA",
+			msg:      "settings.json sets env MY_EXTRA, which overrides the value the wrapper sets",
+			short:    "overrides the value the wrapper sets",
+		},
+		{
+			name: "oauth-token key",
+			profile: &profile.Profile{Harness: "claude", Name: "tok", AuthKind: "oauth-token", Share: profile.ShareContent,
+				AuthRefs: map[string]secret.Reference{"CLAUDE_CODE_OAUTH_TOKEN": ref(t, "file:/keys/token")}},
+			content:  `{"apiKeyHelper":"cat /keys/other"}`,
+			location: "apiKeyHelper",
+			msg:      "settings.json sets apiKeyHelper, which overrides the value the wrapper sets",
+			short:    "overrides the value the wrapper sets",
+		},
+		{
+			name:     "a variable this profile does not set",
+			profile:  loginProfile(profile.ShareContent),
+			content:  `{"env":{"ANTHROPIC_MODEL":"hand-set"}}`,
+			location: "env.ANTHROPIC_MODEL",
+			msg:      "settings.json sets env ANTHROPIC_MODEL, which this profile does not set",
+			short:    "not set by this profile; overrides it",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := unplacedReport(t, c.profile, c.content)
+			if len(r.Unplaced) != 1 || r.Unplaced[0].Location != c.location {
+				t.Fatalf("unplaced = %+v, want only %s", r.Unplaced, c.location)
+			}
+			msg, fix, short := r.UnplacedText(r.Unplaced[0])
+			if msg != c.msg || short != c.short || fix != "remove the entry or set it on the profile" {
+				t.Errorf("UnplacedText = %q, %q, %q", msg, fix, short)
+			}
+		})
+	}
+}
+
+// FINDING-52: step texts and location names are rendered in one place.
+func TestStepTextAndDisplayLocation(t *testing.T) {
+	for _, c := range []struct {
+		step launch.Step
+		want string
+	}{
+		{launch.Step{Kind: launch.StepSet, Location: "env.ANTHROPIC_MODEL"}, "set env ANTHROPIC_MODEL"},
+		{launch.Step{Kind: launch.StepRestore, Location: "apiKeyHelper"}, "set apiKeyHelper"},
+		{launch.Step{Kind: launch.StepReplaceUser, Location: "env.OTEL_LOGS_EXPORTER"}, "replaced user entry env OTEL_LOGS_EXPORTER"},
+		{launch.Step{Kind: launch.StepRemove, Location: "otel.exporter", Note: "restored the previous value"}, "removed otel.exporter (restored the previous value)"},
+		{launch.Step{Kind: launch.StepSet, Location: "model_providers.p.auth", Note: "replaces env_key"}, "set model_providers.p.auth (replaces env_key)"},
+	} {
+		if got := c.step.Text(); got != c.want {
+			t.Errorf("%+v: Text() = %q, want %q", c.step, got, c.want)
+		}
+	}
+	if got := launch.DisplayLocation("env.X"); got != "env X" {
+		t.Errorf("DisplayLocation(env.X) = %q", got)
+	}
+	if got := launch.DisplayLocation("otel.exporter"); got != "otel.exporter" {
+		t.Errorf("DisplayLocation(otel.exporter) = %q", got)
+	}
+}
 
 // Feature 007 T028: yolo is a wrapper-only launch setting; flavors never change the
 // folder verdict; a flavor variable the folder's settings file also sets is found.

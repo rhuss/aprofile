@@ -4,9 +4,11 @@ package integration
 // built binary (quickstart scenarios 1-6, T009/T015/T018/T021/T026/T030).
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -45,6 +47,11 @@ func featureRecordEntries(t *testing.T, path string) []map[string]any {
 func TestFeaturesTelemetryClaudeEndToEnd(t *testing.T) {
 	e := newEnv(t)
 	e.run(nil, "add", "claude", "work", "--auth-kind", "oauth-login", "--share", "content")
+	// A first sync before any feature is enabled: aprofile writes the profile's
+	// settings.json (its neutralizing entries), and the bytes of that file are the
+	// state a later disable must return to (SC-002).
+	e.run(nil, "sync")
+	pristine := readFileBytes(t, e.featureSettingsPath("claude", "work"))
 
 	out := e.run(nil, "features", "claude/work", "--enable", "telemetry",
 		"--traces", "on", "--logs", "on", "--endpoint", "https://otlp.example.com")
@@ -80,11 +87,16 @@ func TestFeaturesTelemetryClaudeEndToEnd(t *testing.T) {
 		}
 	}
 
-	// Bare status shows telemetry on with every parameter value (FR-001).
+	// Bare status shows telemetry on with every parameter value (FR-001), each on
+	// its own line, so another feature's state or a value cannot satisfy it.
 	out = e.run(nil, "features", "claude/work")
-	for _, s := range []string{"telemetry", "on", "traces", "logs", "https://otlp.example.com", "http/protobuf"} {
-		if !strings.Contains(out, s) {
-			t.Errorf("status output lacks %q:\n%s", s, out)
+	for _, re := range []*regexp.Regexp{
+		statusLine("telemetry", "on"), statusLine("automode-log", "off"),
+		paramLine("traces", "on"), paramLine("logs", "on"),
+		paramLine("endpoint", "https://otlp.example.com"), paramLine("protocol", "http/protobuf"),
+	} {
+		if !re.MatchString(out) {
+			t.Errorf("status output lacks a line matching %s:\n%s", re, out)
 		}
 	}
 	// show lists the feature among the launch settings (FR-016).
@@ -99,22 +111,42 @@ func TestFeaturesTelemetryClaudeEndToEnd(t *testing.T) {
 		t.Errorf("second sync changed the placed entries:\n%s", out)
 	}
 
-	// Disabling and re-syncing removes exactly those entries (SC-002).
-	before := readSettings(t, e.featureSettingsPath("claude", "work"))
+	// Disabling and re-syncing removes exactly those entries: the file is byte for
+	// byte what it was before the feature was enabled (SC-002).
 	e.run(nil, "features", "claude/work", "--disable", "telemetry")
 	e.run(nil, "sync")
+	afterRaw := readFileBytes(t, e.featureSettingsPath("claude", "work"))
 	after := readSettings(t, e.featureSettingsPath("claude", "work"))
 	for k := range want {
 		if _, ok := envBlock(t, after)[k]; ok {
 			t.Errorf("env.%s still present after disable", k)
 		}
 	}
-	if len(before) != len(after) {
-		t.Errorf("settings.json top-level keys changed: %v -> %v", before, after)
+	if !bytes.Equal(pristine, afterRaw) {
+		t.Errorf("settings.json after disable differs from its pre-enable state:\nbefore:\n%s\nafter:\n%s", pristine, afterRaw)
 	}
-	if len(envBlock(t, before)) != len(envBlock(t, after))+len(want) {
-		t.Errorf("more than the feature's entries were removed: %v -> %v", envBlock(t, before), envBlock(t, after))
+}
+
+// statusLine matches the features status line of one feature with its state
+// ("    telemetry:    on"), never a group header, another feature or a value.
+func statusLine(id, state string) *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^    ` + regexp.QuoteMeta(id+":") + ` +` + regexp.QuoteMeta(state) + `$`)
+}
+
+// paramLine matches the features status line of one parameter with its value
+// ("      traces:     on").
+func paramLine(name, value string) *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^      ` + regexp.QuoteMeta(name+":") + ` +` + regexp.QuoteMeta(value) + `$`)
+}
+
+// readFileBytes returns a file's exact content.
+func readFileBytes(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
 	}
+	return data
 }
 
 // Quickstart Scenario 2 (User Story 2): the Auto-mode decision log.
@@ -250,6 +282,22 @@ func TestFeaturesCodexTelemetryEndToEnd(t *testing.T) {
 	if _, has := otel["trace_exporter"]; has {
 		t.Error("aprofile-placed trace_exporter still present after disable")
 	}
+
+	// SC-002 from a file aprofile already wrote: config.toml now holds the
+	// hand-written [otel] key in aprofile's encoding. Enabling, syncing, disabling
+	// and syncing again must return it byte for byte.
+	pristine := readFileBytes(t, cfgPath)
+	e.run(nil, "features", "codex/work", "--enable", "telemetry",
+		"--traces", "on", "--logs", "on", "--endpoint", "https://otlp.example.com")
+	e.run(nil, "sync")
+	if otel, _ := readTOML(t, cfgPath)["otel"].(map[string]any); otel["exporter"] == nil || otel["environment"] != "prod" {
+		t.Fatalf("re-enabled telemetry not placed next to the hand-written key: %v", otel)
+	}
+	e.run(nil, "features", "codex/work", "--disable", "telemetry")
+	e.run(nil, "sync")
+	if after := readFileBytes(t, cfgPath); !bytes.Equal(pristine, after) {
+		t.Errorf("config.toml after disable differs from its pre-enable state:\nbefore:\n%s\nafter:\n%s", pristine, after)
+	}
 }
 
 // Quickstart Scenario 5 (User Story 5): features respect isolation and copy.
@@ -275,12 +323,27 @@ func TestFeaturesIsolationAndCopy(t *testing.T) {
 	// The copy carries the feature state.
 	e.run(nil, "copy", "claude/work", "claude/work2")
 	out := e.run(nil, "features", "claude/work2")
-	if !strings.Contains(out, "telemetry") || !strings.Contains(out, "on") {
+	if !statusLine("telemetry", "on").MatchString(out) {
 		t.Errorf("copy did not carry the feature state:\n%s", out)
 	}
 	data, _ := os.ReadFile(e.profileFile("claude", "work2"))
 	if !strings.Contains(string(data), "https://otlp.example.com") {
 		t.Errorf("copy lost the endpoint param:\n%s", data)
+	}
+	// A sync places the copied feature into work2's own settings.json and records
+	// it, so the share level change below has placed entries to orphan.
+	e.run(nil, "sync")
+	if got := envBlock(t, readSettings(t, e.featureSettingsPath("claude", "work2")))["OTEL_TRACES_EXPORTER"]; got != "otlp" {
+		t.Fatalf("work2 feature not placed before the share level change: env.OTEL_TRACES_EXPORTER = %v", got)
+	}
+	placed := false
+	for _, en := range featureRecordEntries(t, e.featureRecordPath("claude", "work2")) {
+		if en["location"] == "env.OTEL_TRACES_EXPORTER" {
+			placed = true
+		}
+	}
+	if !placed {
+		t.Fatal("work2 feature entry not recorded before the share level change")
 	}
 
 	// edit --share all warns, clears the feature state and reports it (FR-014).
@@ -292,12 +355,32 @@ func TestFeaturesIsolationAndCopy(t *testing.T) {
 	if strings.Contains(string(data), "features:") {
 		t.Errorf("feature state not cleared from the record:\n%s", data)
 	}
-	// The next sync removes the orphaned placed entries: settings.json is now a
-	// link to the default setup, and the feature's entries went with the
-	// profile's own file.
+	// The profile's own settings.json, with the placed feature entries, is backed
+	// up before the link replaces it, and the backup keeps those settings.
+	backup := regexp.MustCompile(`backed up settings\.json to (\S+)`).FindStringSubmatch(out)
+	if backup == nil {
+		t.Fatalf("edit --share all did not back up the profile's settings.json:\n%s", out)
+	}
+	if got := envBlock(t, readSettings(t, filepath.Join(backup[1], "settings.json")))["OTEL_TRACES_EXPORTER"]; got != "otlp" {
+		t.Errorf("backup lost the profile's previous settings: env.OTEL_TRACES_EXPORTER = %v", got)
+	}
+	// After the next sync the orphaned placed entries are gone (FR-008a, FR-014):
+	// the profile's managed-launch record is absent or holds no settings.json
+	// entry, since settings.json is now a link that aprofile never writes.
 	e.run(nil, "sync")
+	recPath := e.featureRecordPath("claude", "work2")
+	if _, err := os.Stat(recPath); err == nil {
+		for _, en := range featureRecordEntries(t, recPath) {
+			if en["file"] == "settings.json" {
+				t.Errorf("orphaned entry still recorded after the clearing sync: %v", en)
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	// Nothing was written through the link into the default setup.
 	if raw := readFile(t, e.featureSettingsPath("claude", "work2")); strings.Contains(raw, "OTEL_TRACES_EXPORTER") {
-		t.Error("orphaned feature entry still placed after the clearing sync")
+		t.Error("feature entry written through the link into the default settings.json")
 	}
 
 	// Cross-harness copy: telemetry carries, automode-log is named as left out.

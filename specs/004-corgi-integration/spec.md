@@ -259,6 +259,9 @@ registration steps.
   *Amended by spec 005 (FR-005): auth clearing stays out of the launch settings, but `show` and
   `doctor` report it as the one wrapper-only item that is not a launch setting (`auth-clearing`,
   reason `share-all`) for an interactive-login profile at share level `all`.*
+  *Amended by spec 006 (FR-019): an extra variable named `PATH` is always wrapper-carried, even
+  as a literal the folder could hold, because the harness program is looked up with it before
+  the harness reads its folder.*
 - **FR-002**: The places where a harness reads launch settings from its folder MUST be declared in
   the harness definition (Constitution Principle I): for Claude Code, entries of the `env` block of
   `settings.json` for model, endpoint and extra variables and the `apiKeyHelper` key for the auth
@@ -383,6 +386,9 @@ registration steps.
   not self-contained, with `auth-clearing` listed as wrapper-only (the linked settings file cannot
   neutralize exported provider switches and keys); `doctor` names the wrapper and `aprofile edit
   --share content` as the fix. Neutralizing entries alone never make a folder not
+  self-contained.*
+  *Amended by spec 006 (FR-019): the reason list gains `bootstrap` (an extra variable named
+  `PATH`, required before the harness starts); a profile that sets `PATH` is not
   self-contained.*
 - **FR-020a**: When a profile's placed entries differ from what `sync` would write (the profile
   changed, or the user edited or removed a placed entry), `list`, `show` and `doctor` MUST report

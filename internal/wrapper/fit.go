@@ -55,8 +55,8 @@ func AuthKindIssue(p *profile.Profile, def *harness.Definition) *FitIssue {
 // so neither the folder nor the wrapper can carry it.
 func IgnoredSettingIssues(p *profile.Profile, def *harness.Definition) []FitIssue {
 	var out []FitIssue
-	add := func(field, value, varName, key string) {
-		if value == "" || varName != "" {
+	add := func(field, value string, carried bool, key string) {
+		if value == "" || carried {
 			return
 		}
 		detail := fmt.Sprintf("ignored: harness %s declares no %s variable (%s)", def.Name, field, key)
@@ -67,12 +67,9 @@ func IgnoredSettingIssues(p *profile.Profile, def *harness.Definition) []FitIssu
 			Fix:     fmt.Sprintf("aprofile edit %s --%s \"\"", p.ID(), field),
 		})
 	}
-	modelCarrier := def.ModelVar
-	if modelCarrier == "" && len(def.ModelArg) > 0 {
-		modelCarrier = "model_arg" // passed as a launch argument (spec 004 FR-016)
-	}
-	add("model", p.Model, modelCarrier, "model_var")
-	add("endpoint", p.Endpoint, def.EndpointVar, "endpoint_var")
+	// A model is carried by its variable or as a launch argument (spec 004 FR-016).
+	add("model", p.Model, def.CarriesModel(), "model_var")
+	add("endpoint", p.Endpoint, def.EndpointVar != "", "endpoint_var")
 	return out
 }
 
