@@ -154,3 +154,184 @@ example in #273's docs is mentioned to tals in a PR comment rather than built.
   older Corgi fails whole. Raise with tals?
 - Adapter language and install path in corgi-extensions (shell with `jq`, or a small script), and
   whether it ships as a trick-like folder or a `bin/` entry.
+
+---
+
+## Revisit: 2026-12-11
+
+tals merged [tals/corgi#273](https://github.com/tals/corgi/pull/273) on 2026-12-11 and closed #270.
+The merged format differs from the findings above, and this session added flavors.
+
+### Findings (merged #273, commit e8fadfb)
+
+- The inventory is now Corgi's whole machine-wide `accounts.json` (normally
+  `~/.local/state/corgi/accounts.json`), not a separate file. `corgi account refresh -i FILE|-`
+  validates it, replaces it atomically and refreshes the local daemon. Omitting a registration
+  removes it, and replacing the file also replaces presets created in Manage agents or with
+  `corgi launcher edit`. On first read Corgi migrates its old account list and moves saved profiles
+  from `agents.json` into `launches`.
+- Keys are unique IDs, so `claude/private` and `codex/private` can coexist. The `provider` field
+  selects the provider. This answers the key question above.
+- Accounts and launches have an optional `label` (single-line Markdown); a named launch requires one.
+- `model`, `effort`, `yolo`, `flags` and `env` can be set on the account and overridden per launch.
+  `env` is a list of name/value pairs. The account's own launch is `default` (replacing the `_`
+  label above); `"default": null` hides it.
+- All launches of an account share one `command`. Corgi translates `model`, `effort` and `yolo` into
+  the provider's own options (Claude Code: `--model`, `--effort`) and appends them to the command.
+  `flags` and `env` reach the command unchanged.
+- For a wrapper account, Corgi's preview asks the wrapper for the model ("Claude Code wrapper").
+- `corgi account remove claude/work` forgets an external folder across refreshes. `corgi account
+  list` has no JSON output; the file itself is readable.
+- Saved custom commands (Manage agents, **+ Custom command**, at most six) are a separate feature:
+  Corgi runs them as saved and adds no options. They are not part of `accounts.json`.
+- Corgi's docs still use `aprofile export --format corgi | corgi account refresh -i -` as their
+  example.
+- The Corgi installed on the author's Mac predates #273: its `accounts.json` is the old list with
+  one hand-added `claude/private`.
+
+### Updated Problem Framing
+
+The goal is unchanged: the launcher on each machine lists the author's daily profiles, each starting
+through its wrapper, with no hand-run `corgi account` commands and no stale rows. New in this
+session:
+
+- A push must keep what the author set up in Corgi: hand-added accounts, launches created in Corgi
+  and settings changed there.
+- When Corgi holds a change that aprofile could also express, the author wants a warning, so the
+  change can be adopted into the profile and the wrapper behaves the same from the shell. Changes
+  aprofile cannot express stay in Corgi without a warning.
+- Corgi's named launches (for example `claude/work · deep`, Opus at high effort) should exist in
+  aprofile as well, as **flavors** (the author's term), usable outside Corgi.
+- Only profiles the author marks go to Corgi, through a marker that names export targets
+  generically.
+
+The anti-goals above still hold: no Corgi format in aprofile's core, a failing Corgi never fails an
+aprofile command, no per-workspace logic, no Omarchy.
+
+### New Approaches Considered
+
+Flavors and yolo come first in every approach. The approaches differ in where three things live:
+merging with what Corgi already has, the record of what was last pushed, and detecting changes made
+in Corgi.
+
+#### A: The adapter does everything
+- aprofile runs the target's command with the marked profiles on stdin. The adapter in
+  corgi-extensions reads `accounts.json`, merges the accounts it owns, keeps its own record of the
+  last push, decides what changed in Corgi and prints the warnings. `doctor` calls it in a
+  check-only mode.
+- Pros: aprofile stays very small.
+- Cons: the three-way comparison lives in a script, where it is hardest to test, and every future
+  target rebuilds it. The adapter must know which fields aprofile supports to limit its warnings.
+
+#### B: aprofile compares, the adapter translates (chosen)
+- The target's command supports two operations. Read returns the accounts the target holds for
+  aprofile's profiles, translated into aprofile's terms (label, model, effort, yolo, flavors);
+  launches made in Corgi appear as flavors aprofile lacks. Write takes the export into
+  `accounts.json` and keeps everything aprofile does not own.
+- aprofile keeps the record of what it last sent and compares the three versions itself.
+- Pros: the comparison is written once, in Go, with tests, and every future target reuses it.
+  Translating back can only produce fields aprofile has, so warnings are limited to what aprofile
+  can express by construction. `doctor` just calls read. aprofile already records what it placed
+  in other files (managed hooks, launch entries) the same way.
+- Cons: the adapter translates in both directions; the protocol has two operations instead of one.
+
+#### Dropped
+- **aprofile writes Corgi's format** (`aprofile export --format corgi`, the example in Corgi's
+  docs): ties aprofile releases to a format that is still moving; the author wants aprofile
+  agnostic.
+- **Corgi pulls from aprofile**: tals chose push.
+- **Replacing Corgi's file wholesale on each push**: loses hand-added accounts and launches made in
+  Corgi.
+- **A reserved wrapper option (`claude-work --flavor deep`)**: could collide with an option of the
+  harness itself.
+- **One wrapper per flavor as the main mechanism**: adds a command on `PATH` for every flavor. It
+  may come later as a convenience.
+- **Launches carrying `model` and `effort` for Corgi to translate**: two translators (Corgi and
+  aprofile) for the same flavor could drift apart.
+
+### Updated Decision
+
+Approach B, in three pieces and in this order: flavors and yolo in aprofile, export targets in
+aprofile, the Corgi adapter in corgi-extensions. Reason: the three-way comparison is the hardest
+logic, and B puts it once into tested Go code that every later target reuses. The decision of
+2026-12-07 (a generic hook in aprofile, the adapter in corgi-extensions) stands; this revisit gives
+the hook two operations.
+
+Out of scope: aprofile writing Corgi's format; per-workspace logic; Corgi's saved custom commands;
+flavor definitions shared across profiles; one wrapper per flavor; removing the doubled yolo flag.
+
+### Updated Key Requirements
+
+**Flavors and yolo** (the author: yolo belongs in aprofile, and what a flavor means is configured
+in aprofile):
+
+- A profile has a yolo setting and named flavors. A flavor sets any of model, effort and yolo.
+  Claude's proposal: also environment variables that only the flavor sets.
+- Each flavor field has three states: not set (the profile's value applies), set, and for yolo an
+  explicit off. An explicit off wins over yolo in the profile.
+- Flavors live in the profile file, one set per profile, because the same flavor name needs
+  different model names per account (Claude's proposal). `aprofile copy` carries them.
+- Managed with `aprofile flavor add|list|edit|remove`, a flavors section in the TUI profile form,
+  and listed by `aprofile show` (Claude's proposal).
+- Started with `APROFILE_FLAVOR=<name>` in the wrapper's environment (Claude's proposal, not
+  objected to). Without it a start behaves as today. An unknown flavor stops the wrapper with a
+  clear error rather than starting the plain profile (Claude's proposal).
+- The harness definition declares how effort and yolo are passed (like `model_arg`) and which
+  effort values are valid (Principle I). `flavor add` rejects values the harness does not accept,
+  and a harness with no way to pass effort or yolo cannot have a flavor that sets it.
+
+**Export targets:**
+
+- `export_to: [<target>, …]` on a profile selects its targets (the author). aprofile does not
+  interpret target names (the author: agnostic).
+- aprofile's `settings.yaml` maps each target name to a command given as an argument array
+  (Claude's proposal).
+- The command supports read and write as described in approach B. Write receives only that
+  target's profiles, never secret references.
+- aprofile keeps a record of what it last sent per target and compares, per field, the last sent
+  value, the target's current value and the profile's. Unchanged in the target: aprofile updates
+  it. Changed in the target: aprofile sends the target's value back unchanged and warns, naming the
+  `aprofile edit` or `aprofile flavor` command that would adopt it.
+- Targets run after every command that changes the registry. A failing, slow or missing command
+  warns and never changes aprofile's exit status; a timeout bounds it.
+- `aprofile export <target>` prints what would be sent; `aprofile sync --export <target>` runs one
+  target (the author agreed; the name avoids `--filter`, which reads as limiting what sync rebuilds).
+- `aprofile doctor` reports the warnings from a read as information, and a profile marked for a
+  target with no configured command.
+- Constitution: the MINOR amendment of Principle V described above (hooks the user enables may
+  write into other tools).
+
+**Corgi adapter (corgi-extensions):**
+
+- Owns the accounts whose `dir` is an aprofile profile folder. Keeps every other account, and keeps
+  additions on owned accounts that aprofile cannot express (`flags`, launch settings beyond the
+  flavor).
+- Account key `<harness>/<name>`, `label` from the profile label, `command` the absolute wrapper
+  path, `yolo` the profile's yolo.
+- Each flavor becomes a launch with its label, `env` `APROFILE_FLAVOR=<name>` and its effective
+  yolo as an explicit `true` or `false` (the author: export yolo; a doubled flag is fine for now).
+  The launch sets no model or effort: the wrapper applies them.
+- Skips harnesses Corgi does not accept (today `opencode`), exits quietly when `corgi` is not
+  installed, and writes only to the local machine's Corgi.
+
+Resolved from the open questions above: the account key (provider-qualified keys work), the label
+(Corgi has one), which profiles to export (only marked ones), the hook configuration shape (target
+names mapped to commands).
+
+### Open Threads
+
+- Removing or unmarking a profile removes its account from Corgi. Do launches made in Corgi for it
+  go too?
+- Does Corgi's preview pass a launch's `env` to the wrapper when it asks for the model, so a
+  flavor's model shows in the launcher?
+- How Codex receives effort and yolo, to record in its definition.
+- Data format of the read and write exchange, and how the operation is named (an argument, or
+  `key=value` lines as in the exec hook protocol).
+- Whether targets also run on a `sync` that changes nothing.
+- Corgi's file has no version field and rejects unknown keys: a newer adapter against an older
+  Corgi fails whole. (carried over)
+- `claude/private` is the daemon's default `CLAUDE_CONFIG_DIR`: does its row duplicate Corgi's
+  default Claude account? (carried over)
+- Adapter language and install path in corgi-extensions. (carried over)
+- Spec split in aprofile: one spec each for flavors and export targets, or one spec in two phases.
+- Before trying it: update the installed Corgi to a build with #273.

@@ -1,6 +1,6 @@
 # Brainstorm Overview
 
-Last updated: 2026-12-07
+Last updated: 2026-12-11
 
 ## Sessions
 
@@ -46,13 +46,15 @@ Last updated: 2026-12-07
 - Secret-bearing feature parameters (OTLP headers, auth) and the ref/literal distinction. (from #007)
 - `doctor` warnings for features depending on undocumented, version-dependent mechanisms. (from #007)
 - `features` interaction with `settings pull`. (from #007)
-- Account name key in Corgi's inventory: provider-qualified keys or grouping by provider (asked on tals/corgi#270), and an interim rule for `claude/private` vs `codex/private`. (from #008)
-- Should Corgi's inventory carry the registry's `label`? (from #008)
-- Does an inventory row for the daemon's default `CLAUDE_CONFIG_DIR` folder duplicate Corgi's default account? (from #008)
-- Export all profiles to Corgi, or only those marked for it? (from #008)
-- Hook configuration shape in `settings.yaml`, and whether hooks run on `sync` calls that change nothing. (from #008)
+- Removing or unmarking a profile removes its account from Corgi: do launches made in Corgi for it go too? (from #008)
+- Does Corgi's preview pass a launch's `env` to the wrapper when it asks for the model? (from #008)
+- How Codex receives effort and yolo, to record in its definition. (from #008)
+- Data format of the export target read/write exchange, and how the operation is named. (from #008)
+- Whether export targets also run on a `sync` that changes nothing. (from #008)
 - Corgi's inventory has no version field and rejects unknown keys: raise forward compatibility with tals? (from #008)
+- Does an inventory row for the daemon's default `CLAUDE_CONFIG_DIR` folder duplicate Corgi's default account? (from #008)
 - Adapter language and install path in corgi-extensions. (from #008)
+- Spec split in aprofile: one spec each for flavors and export targets, or one spec in two phases. (from #008)
 
 ## Parked Ideas
 
