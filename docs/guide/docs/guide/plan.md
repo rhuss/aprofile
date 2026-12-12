@@ -1,8 +1,8 @@
 # aprofile User Guide Implementation Plan
 
 <!-- Sources:
-aprofile:README.md:3-242
-aprofile:internal/cli/root.go:96-104
+aprofile:README.md:3-47
+aprofile:internal/cli/root.go
 aprofile:specs/003-history-groups/spec.md:1-50
 -->
 
