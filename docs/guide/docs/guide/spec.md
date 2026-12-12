@@ -1,13 +1,18 @@
 # Guide spec: aprofile User Guide
 
 <!-- Sources:
-aprofile:README.md:3-5,7-23,25-48,112-142,233-245,284-286
-aprofile:internal/cli/group.go:55-62
-aprofile:internal/history/store.go:13-55
+aprofile:README.md:5-7,9-21,23-42
+aprofile:internal/cli/group.go:54-62
+aprofile:internal/history/store.go
+aprofile:internal/layer/plan.go
 aprofile:internal/harness/builtin/claude.yaml
 aprofile:internal/harness/builtin/codex.yaml
 aprofile:internal/harness/builtin/opencode.yaml
 aprofile:internal/harness/builtin/pi.yaml
+aprofile:specs/003-history-groups/spec.md:329,365,434,457,504
+aprofile:specs/004-corgi-integration/spec.md:1-16
+aprofile:brainstorm/001-aprofile-standalone-profile-cli.md:20
+aprofile:go.mod:1-3
 claude-code:README.md:7
 codex:README.md:1
 opencode:README.md:10
@@ -19,31 +24,37 @@ url:https://github.com/rhuss/aprofile
 
 ### Problem
 
-Managing work, personal, and client accounts by manually switching configuration directories can mix conversations, memory, or billing. Some related accounts also need to continue the same conversations while other accounts must stay separate. (Source: `aprofile:README.md:7-9,112-127`.)
+You use Claude Code, Codex, OpenCode, or Pi with more than one account (work and personal, a client, a company gateway, a local model), and switching the configuration directory or a few environment variables by hand can log you in as the wrong person or mix a work conversation into your personal history. (Source: `aprofile:README.md:5`.)
 
 ### Outcome
 
-The reader can launch each account with a named wrapper, choose how much setup it reuses, and keep history isolated or explicitly share it with profiles of the same supported harness. The selected wrapper uses that profile's login, endpoint, and model. (Source: `aprofile:README.md:25-48,112-140`.)
+Every account gets its own command, such as `claude-work` or `claude-personal`, with its own copy of the configuration directory, and you decide per profile what the profiles share and whether selected profiles can continue one another's conversations. (Source: `aprofile:README.md:5-7`.)
+
+### Use cases
+
+- **Two accounts on one machine.** Work and personal profiles each sign in on first start and keep their own history, while a profile joined to the built-in `home` group can resume conversations started with plain `claude`. (Source: `aprofile:README.md:9-21`.)
+- **A company endpoint for a team.** A profile reaches the company gateway with a token from your environment and a team model, and a `work` group lets work profiles continue one another's conversations apart from your personal ones. (Source: `aprofile:README.md:23-42`.)
+- **A tool that starts the harness from its folder.** aprofile writes the launch settings the harness can read from the folder, so a launcher that knows only the folder, such as Corgi, starts the same profile without the wrapper. (Source: `aprofile:specs/004-corgi-integration/spec.md:1-16`.)
 
 ### Components
 
-- aprofile manages named accounts or configurations of coding tools. (Source: `aprofile:README.md:3-5`.)
-- Claude Code is a terminal coding tool that works on a codebase through natural language. (Source: `claude-code:README.md:7`.)
-- Codex CLI is OpenAI's locally running coding agent. (Source: `codex:README.md:1`.)
+- aprofile gives every account of a coding tool its own configuration directory and a command to start it. (Source: `aprofile:README.md:5`.)
+- Claude Code is a coding tool in your terminal that understands your codebase and helps with coding through natural language. (Source: `claude-code:README.md:7`.)
+- Codex CLI is OpenAI's coding agent that runs locally on your computer. (Source: `codex:README.md:1`.)
 - OpenCode is an open source AI coding agent. (Source: `opencode:README.md:10`.)
-- Pi is a minimal, extensible agent harness. (Source: `pi:README.md:13-17`.)
+- Pi is a minimal, extensible agent harness you can customize with extensions, skills, prompt templates, and themes. (Source: `pi:README.md:13-17`.)
 
 ### Fit
 
-aprofile prepares each profile's configuration and launcher on sync. Share levels govern reused setup. A separate, optional history-group membership links designated history entries to one store for that harness. The built-in home group uses the default setup's history; custom groups use an aprofile-managed store. (Source: `aprofile:README.md:32-48,112-120`; `aprofile:internal/cli/group.go:55-62`; `aprofile:internal/history/store.go:13-55`.)
+aprofile prepares a launcher for each profile and the profile's configuration from its share level, and the launcher starts the harness with the profile's login, endpoint, and model. A history group links the history entries the harness marks for sharing, so members can continue one another's conversations while logins stay private. (Source: `aprofile:internal/cli/group.go:54-62`; `aprofile:internal/layer/plan.go`; `aprofile:internal/history/store.go`; `aprofile:specs/003-history-groups/spec.md:457`.)
 
 ### Why this combination
 
-Users can keep unrelated accounts separate while letting selected profiles continue one another's conversations, without making their logins shared. History-group membership is independent of the share level. (Source: `aprofile:README.md:112-120`.)
+You can keep unrelated accounts separate while letting selected profiles continue one another's conversations, and group membership is independent of the share level, so each choice stays meaningful on its own. (Source: `aprofile:specs/003-history-groups/spec.md:365`; `aprofile:README.md:5-7`.)
 
 ### Status and limits
 
-aprofile runs on Linux and macOS and builds from source with Go <!-- guide:attr aprofile-go-minimum -->1.24.0<!-- /guide:attr --> or newer. History groups are supported for Claude Code, Codex, and Pi; OpenCode does not support them. Running one conversation simultaneously through multiple members can interleave its transcript. This feature does not convert conversations between harnesses. (Source: `aprofile:README.md:11-23,112-142,284-286`; `aprofile:internal/harness/builtin/claude.yaml`; `aprofile:internal/harness/builtin/codex.yaml`; `aprofile:internal/harness/builtin/opencode.yaml`; `aprofile:internal/harness/builtin/pi.yaml`.)
+aprofile runs on Linux and macOS and builds from source with Go <!-- guide:attr aprofile-go-minimum -->1.24.0<!-- /guide:attr --> or newer. History groups are supported for Claude Code, Codex, and Pi; OpenCode does not support them. Running one conversation through two members at once can interleave its transcript, and a history group does not convert conversations between harnesses. (Source: `aprofile:brainstorm/001-aprofile-standalone-profile-cli.md:20`; `aprofile:go.mod:1-3`; `aprofile:specs/003-history-groups/spec.md:329,434,504`.)
 
 ## The guide
 
