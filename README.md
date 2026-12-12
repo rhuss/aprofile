@@ -162,7 +162,7 @@ History groups are supported for Claude Code, Codex CLI, and Pi. OpenCode keeps 
 - Look up syntax in the [Command reference](docs/guide/docs/reference/commands.md), including `aprofile features`.
 - Use the [table of contents](docs/guide/docs/SUMMARY.md) to follow the guide in order.
 
-This guide describes the sources pinned on <!-- guide:attr baseline-date -->2026-11-08<!-- /guide:attr -->: <!-- guide:attr baseline-sources -->aprofile 4a743a4, claude-code 0ed9469, codex 748ab55, opencode da8c021, pi 6e2222a<!-- /guide:attr -->.
+This guide describes the sources pinned on <!-- guide:attr baseline-date -->2026-12-12<!-- /guide:attr -->: <!-- guide:attr baseline-sources -->aprofile 52d763d, claude-code ec74d79, codex 640a5d9, opencode ea5c269, pi e3cbc23<!-- /guide:attr -->.
 
 ## Project information
 
