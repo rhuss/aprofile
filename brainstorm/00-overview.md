@@ -63,6 +63,7 @@ Last updated: 2026-12-12
 - Which spec 007 TUI findings (R-17, `tui-obsolete-flavor-settings`) belong in this work? (from #009)
 - Which `launch_clear` names a flavor may set (all but the model and endpoint variables?), and where a start flavor lives (profile, registry, `APROFILE_*` contract). (from #010)
 - Built-in Pi definition: declare `model_arg`, `flavor_model_arg` and `effort_arg` (`--model`, `--thinking`) and classify `agent/models.json` as owned. (from #010)
+- OpenCode model flavors through `OPENCODE_CONFIG_CONTENT` need `server.standalone: true`: document the recipe, add a flavor model variable to the definition, or warn when it is missing? (from #010)
 
 ## Parked Ideas
 

@@ -45,6 +45,20 @@ The built-in `pi.yaml` declares no `model_arg`, `flavor_model_arg` or `effort_ar
 
 The same override classifies `agent/models.json` as `owned`, where Pi keeps custom providers; the built-in definition leaves it unclassified.
 
+## Related: OpenCode flavors
+
+OpenCode 2.5.1 takes no `--model` on its main command (only `opencode run -m`), so a `model_arg` would break interactive starts. `opencode/enmaas` gets its flavors another way:
+
+- The provider and the default model live in the profile's own `opencode.json` (a mixed file, never linked), with the key read through OpenCode's `{file:...}` substitution.
+- Each flavor sets `OPENCODE_CONFIG_CONTENT` to `{"model":"<provider>/<id>"}`, inline config that OpenCode merges over the file.
+- The profile's `opencode.json` sets `server.standalone: true`. Without it, a start hands the session to the profile's background service, which was started with an earlier environment and ignores the flavor's variable (tested: the deepseek flavor still answered with GLM until the service was stopped and standalone was set).
+
+Options for aprofile:
+
+- Document this as the OpenCode recipe for model flavors.
+- Let the OpenCode definition declare a flavor model variable (for example `flavor_model_env: OPENCODE_CONFIG_CONTENT` with a `{"model":"{model}"}` template), so `flavor add --model` works for OpenCode as it does for the other harnesses.
+- Have `sync` or `doctor` warn when an OpenCode profile has flavors but its `opencode.json` does not set `server.standalone`, because the flavors then apply only while no background service runs.
+
 ## Open Questions
 
 - Does the start flavor belong in the profile file, in the registry and the `APROFILE_*` contract (Corgi shows flavors), or both?
