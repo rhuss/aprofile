@@ -188,6 +188,17 @@ The merged format differs from the findings above, and this session added flavor
   example.
 - The Corgi installed on the author's Mac predates #273: its `accounts.json` is the old list with
   one hand-added `claude/private`.
+- After a successful replacement, `corgi account refresh -i` prints the destination path and the
+  installed JSON to stderr, so the adapter's write can see exactly what Corgi accepted.
+- Resuming a conversation of an inventory account, from the launcher or the history, uses the
+  account's current `command`, not the one the agent first started with. A changed wrapper path
+  applies to resumes as soon as it is pushed.
+- A launch can set `model` or `effort` to `null` so the provider chooses, even when the account sets
+  a value. The adapter does not need it: its launches set neither.
+- Reloading into an older Corgi build, or `corgi update rollback`, exports the accounts in the old
+  format and keeps inventory keys, wrapper commands and named launches in a private copy. When the
+  newer build returns, it restores them for accounts that still exist and keeps edits made on the
+  older build.
 
 ### Updated Problem Framing
 
