@@ -1,22 +1,35 @@
 ---
 runbook_version: 1
 feature: 007-profile-flavors
-status: drafted
+status: passed
 mode: light
 steps_total: 13
-step_results: pending,pending,pending,pending,pending,pending,pending,pending,pending,pending,pending,pending,pending
+step_results: passed,passed,passed,passed,passed,passed,passed,passed,passed,passed,passed,passed,passed
 drafted_at: 6e6a3d8
 drafted_fingerprint: 0c52bbda2d82d571a24898a200f63fbe17dfe64240da3dfb363774bf738294ae
-tested_at:
-tested_fingerprint:
+tested_at: 77a3fb4
+tested_fingerprint: 78ad51bfd14cb5c8e5076e0c7f9ef62bfb810efedff13abb6a320efd46f62211
 updated: 2026-12-12
 ---
 
 # Try it: Profile Flavors and Yolo
 
 <!-- runbook-status -->
-> **Status:** drafted · 0 of 13 steps · Mode: light · Drafted at 6e6a3d8 · 2026-12-12
+> **Status:** passed · 13 of 13 steps (13 passed) · Mode: light · Tested at 77a3fb4 · 2026-12-12
 <!-- /runbook-status -->
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 ## What you're testing
 
@@ -50,7 +63,7 @@ make build
 **If you see something else:** a compile error means the branch is not in a buildable state; stop
 here.
 
-**Result:**
+**Result:** passed (agent, 2026-12-12). Output: `go build -o bin/aprofile ./cmd/aprofile`, exit 0.
 
 ### Step 2 of 13: Create the sandbox (US1)
 
@@ -70,7 +83,7 @@ mkdir -p specs/007-profile-flavors/.walkthrough/stub specs/007-profile-flavors/.
 **If you see something else:** `permission denied` means `chmod` did not run; `command not found`
 means the `PATH` line in `try.sh` is wrong.
 
-**Result:**
+**Result:** passed (agent). `ARGS: [hi]`, `ACTIVE_FLAVOR=none`.
 
 ### Step 3 of 13: Create a Claude Code and a Codex profile (US1)
 
@@ -90,7 +103,7 @@ specs/007-profile-flavors/.walkthrough/try.sh aprofile add claude/work --model s
 **If you see something else:** a form opening means a required value was missing; an auth error
 means the auth kind name differs in this build (`aprofile harness show claude` lists them).
 
-**Result:**
+**Result:** passed (agent). `created profile claude/work (run: aprofile sync)` and `created profile codex/work (run: aprofile sync)`, each followed by a share-level explanation line.
 
 ### Step 4 of 13: Add a "deep" flavor to both and sync (US1)
 
@@ -110,7 +123,7 @@ specs/007-profile-flavors/.walkthrough/try.sh aprofile flavor add claude/work de
 **If you see something else:** an effort refusal means the built-in effort values changed; a sync
 error about PATH is harmless inside the sandbox.
 
-**Result:**
+**Result:** passed (agent). `added flavor deep to claude/work (run: aprofile sync)`, `added flavor deep to codex/work (run: aprofile sync)`, `wrapper claude-work: written`, `wrapper codex-work: written` (55 lines in total, mostly sandbox folders being created).
 
 ### Step 5 of 13: Start without a flavor (US1)
 
@@ -129,7 +142,7 @@ an argument). Codex: `ARGS: [-c] [model="gpt-a"] [hello]`. Both print `ACTIVE_FL
 
 **If you see something else:** extra options here would break SC-002 (unchanged plain starts).
 
-**Result:**
+**Result:** passed (agent). Claude `ARGS: [hello]`; Codex `ARGS: [-c] [model="gpt-a"] [hello]`; both `ACTIVE_FLAVOR=none`.
 
 ### Step 6 of 13: Start the deep flavor on Claude Code (US1)
 
@@ -149,7 +162,7 @@ APROFILE_FLAVOR=deep specs/007-profile-flavors/.walkthrough/try.sh claude-work h
 **If you see something else:** `ARGS: [hello]` means the wrapper was not regenerated (run Step 4's
 sync again).
 
-**Result:**
+**Result:** passed (agent). `ARGS: [--model] [opus] [--effort] [high] [hello]`, `ACTIVE_FLAVOR=deep`.
 
 ### Step 7 of 13: Start the deep flavor on Codex (US1)
 
@@ -170,7 +183,7 @@ APROFILE_FLAVOR=deep specs/007-profile-flavors/.walkthrough/try.sh codex-work he
 **If you see something else:** both model options on the line would mean the flavor model does not
 replace the profile's.
 
-**Result:**
+**Result:** passed (agent). `ARGS: [-m] [gpt-b] [-c] [model_reasoning_effort="high"] [hello]`, no `model="gpt-a"`, `ACTIVE_FLAVOR=deep`.
 
 ### Step 8 of 13: Turn yolo on and add a careful flavor (US2)
 
@@ -191,7 +204,7 @@ confirmation, and a sync without errors.
 **If you see something else:** a refusal of `--yolo` would mean the Claude definition lost its yolo
 option.
 
-**Result:**
+**Result:** passed (agent). `updated profile claude/work (run: aprofile sync)`, `added flavor careful to claude/work (run: aprofile sync)`, `wrapper claude-work: written`.
 
 ### Step 9 of 13: Check the yolo combinations (US2)
 
@@ -214,7 +227,7 @@ specs/007-profile-flavors/.walkthrough/try.sh claude-work hello; APROFILE_FLAVOR
 **If you see something else:** the bypass option on the careful start means the explicit off does
 not win.
 
-**Result:**
+**Result:** passed (agent). Plain `ARGS: [--dangerously-skip-permissions] [hello]`; careful `ARGS: [hello]`, `ACTIVE_FLAVOR=careful`; deep `ARGS: [--dangerously-skip-permissions] [--model] [opus] [--effort] [high] [hello]`; caller mode `ARGS: [--permission-mode] [plan] [hello]`.
 
 ### Step 10 of 13: Ask for a flavor that does not exist (US3)
 
@@ -233,7 +246,7 @@ deep (after changing flavors, run: aprofile sync)`, no `ARGS:` line, and `exit=2
 
 **If you see something else:** an `ARGS:` line means the harness started anyway.
 
-**Result:**
+**Result:** passed (agent). `aprofile: profile claude/work has no flavor 'dep'; its flavors: careful, deep (after changing flavors, run: aprofile sync)`, no `ARGS:` line, `exit=2`.
 
 ### Step 11 of 13: List, edit and show (US4)
 
@@ -254,7 +267,7 @@ specs/007-profile-flavors/.walkthrough/try.sh aprofile flavor list claude/work -
 
 **If you see something else:** `show` without the flavors block means FR-021 is not met.
 
-**Result:**
+**Result:** passed (agent). JSON lists `careful` (`"yolo": false`) and `deep` (`"model": "opus"`, `"yolo": null`); `updated flavor deep of claude/work (run: aprofile sync)`; `show` has `yolo: on (wrapper-only: claude skips every permission prompt)` and the flavors block with `deep: model opus, effort xhigh` (full output in `.walkthrough/step-11-show.log`).
 
 ### Step 12 of 13: Watch the refusals (US4)
 
@@ -274,7 +287,7 @@ reserved name.
 
 **If you see something else:** any of the three being created is a validation gap.
 
-**Result:**
+**Result:** passed (agent). `effort turbo is not accepted by claude; accepted: low, medium, high, xhigh, max`; `variable ANTHROPIC_MODEL is managed by aprofile for this profile (model variable); a flavor cannot set it`; `flavor name default must match ^[a-z][a-z0-9-]{0,62}[a-z0-9]$ and not be default`; `flavor list` afterwards still shows only `careful` and `deep`.
 
 ### Step 13 of 13: Add a flavor in the TUI (US5)
 
@@ -295,7 +308,7 @@ shows `quick` with effort `low` next to `careful` and `deep`.
 **If you see something else:** an effort value outside that list being accepted means the form
 does not use the definition's values.
 
-**Result:**
+**Result:** passed (user, functional). The flavors action added `quick`; `flavor list` shows `quick    effort low`. Usability findings from the author: the flavors action shows a list of actions (`edit careful`, `remove careful`, ...) instead of a list of flavors with their settings, and after an action the browse view is printed again below the message instead of being redrawn in place, which is confusing. Recorded as brainstorm 009 (TUI polish).
 
 ## Not covered here
 
@@ -310,3 +323,5 @@ All five user stories are covered: US1 (Steps 1 to 7), US2 (Steps 8 and 9), US3 
 (Steps 11 and 12), US5 (Step 13). SC-006 is covered by automated tests only (see above).
 
 ## Results
+
+Walked through on 2026-12-12 against `main` at 77a3fb4: 13 steps, 13 passed, 0 failed, 0 skipped (steps 1 to 12 run by the agent, step 13 by the author). Flavors start with their model and effort on Claude Code and Codex, yolo applies with an explicit off winning and a caller's permission option taking precedence, an unknown flavor exits 2 before anything starts, and the management commands and refusals behave as specified. The TUI works but needs polish (brainstorm 009).
