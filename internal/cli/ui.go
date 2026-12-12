@@ -10,13 +10,14 @@ import (
 
 	"github.com/rhuss/aprofile/internal/harness"
 	"github.com/rhuss/aprofile/internal/layer"
+	"github.com/rhuss/aprofile/internal/profile"
 	"github.com/rhuss/aprofile/internal/tui"
 )
 
 func newUICmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ui",
-		Short: "Browse and edit profiles interactively (add, edit, copy, remove)",
+		Short: "Browse and edit profiles interactively (add, edit, flavors, copy, remove)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runUI(cmd)
@@ -60,6 +61,10 @@ func runUI(cmd *cobra.Command) error {
 		case tui.ActionRemove:
 			if res.Selected != nil {
 				reportUIErr(a, uiRemove(cmd, res.Selected))
+			}
+		case tui.ActionFlavors:
+			if res.Selected != nil {
+				reportUIErr(a, uiFlavors(cmd, a, res.Selected))
 			}
 		}
 	}
@@ -194,4 +199,49 @@ func uiRemove(cmd *cobra.Command, sel *tui.ProfileRow) error {
 		return nil
 	}
 	return runRemove(cmd, sel.Harness, sel.Name, purge, true)
+}
+
+// uiFlavors adds, edits or removes one flavor of the selected profile through the
+// flavor form (spec 007 FR-022), with the validation of `aprofile flavor add` for a
+// new flavor and of `flavor edit` for a change (only changed settings are checked
+// against the definition); removal uses the function behind `flavor remove`.
+func uiFlavors(cmd *cobra.Command, a *app, sel *tui.ProfileRow) error {
+	p, err := loadFlavorProfile(a, sel.Harness+"/"+sel.Name)
+	if err != nil {
+		return err
+	}
+	choice, ok, err := tui.RunFlavorMenu(os.Stdin, cmd.OutOrStdout(), p.ID(), p.FlavorNames())
+	if err != nil || !ok {
+		return err
+	}
+	switch choice.Action {
+	case tui.FlavorAdd, tui.FlavorEdit:
+		// Only the form checks settings against the definition; removing a flavor
+		// works without it, as flavor remove does.
+		def, err := flavorDefinition(a, p)
+		if err != nil {
+			return err
+		}
+		var cur *profile.Flavor
+		if choice.Action == tui.FlavorEdit {
+			f, found := p.Flavor(choice.Name)
+			if !found {
+				return fmt.Errorf("profile %s has no flavor %s", p.ID(), choice.Name)
+			}
+			cur = f
+		}
+		cfg := flavorFormConfig(p, def, cur)
+		v, ok, err := tui.RunFlavorForm(os.Stdin, cmd.OutOrStdout(), cfg)
+		if err != nil || !ok {
+			return err
+		}
+		return saveFlavorFromForm(a, p, def, v, cfg.Editing)
+	case tui.FlavorRemove:
+		confirmed, err := tui.RunFlavorRemoveForm(os.Stdin, cmd.OutOrStdout(), p.ID(), choice.Name)
+		if err != nil || !confirmed {
+			return err
+		}
+		return removeFlavor(a, p, choice.Name)
+	}
+	return nil
 }

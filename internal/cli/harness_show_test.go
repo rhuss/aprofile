@@ -98,3 +98,32 @@ func TestHarnessShowLaunchFields(t *testing.T) {
 		}
 	}
 }
+
+// Spec 007 T010: harness show prints the flavor fields (flavor model and effort
+// arguments, effort values, yolo option, the caller options that set the permission
+// mode and the description).
+func TestHarnessShowFlavorFields(t *testing.T) {
+	testutil.HermeticHome(t)
+	out, err := runCLI(t, "harness", "show", "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"flavor_model_arg:", "-m {model}",
+		"effort_arg:", "-c model_reasoning_effort={effort:toml}",
+		"effort_values:", "none, minimal, low, medium, high, xhigh",
+		"yolo:", "--dangerously-bypass-approvals-and-sandbox",
+		"yolo.permission_options:", "--yolo, -a, --ask-for-approval, -s, --sandbox, --full-auto",
+		"yolo.description:", "without the sandbox",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("harness show codex missing %q:\n%s", want, out)
+		}
+	}
+	out, _ = runCLI(t, "harness", "show", "opencode")
+	for _, absent := range []string{"flavor_model_arg:", "effort_arg:", "yolo:"} {
+		if strings.Contains(out, absent) {
+			t.Errorf("harness show opencode prints %q although it declares none:\n%s", absent, out)
+		}
+	}
+}

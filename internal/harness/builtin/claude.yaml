@@ -44,6 +44,23 @@ launch_clear:
   - ANTHROPIC_DEFAULT_FABLE_MODEL
   - CLAUDE_CODE_SUBAGENT_MODEL
 
+# Flavor launch options (spec 007, specs/007-profile-flavors/research.md R1, checked
+# with Claude Code 2.1.336 on 2026-12-11): `claude --help` lists --model, --effort
+# with these levels, and --dangerously-skip-permissions ("Bypass all permission
+# checks"). The startup --model flag beats ANTHROPIC_MODEL, which the folder's env
+# block carries, so a flavor's model wins over the profile's. Claude Code accepts
+# the options before subcommands and the yolo flag twice. A caller's own
+# --permission-mode chooses the mode for the run, so the wrapper then adds no yolo
+# flag (--allow-dangerously-skip-permissions only makes the bypass available and
+# sets no mode, so it does not count).
+flavor_model_arg: ["--model", "{model}"]
+effort_arg: ["--effort", "{effort}"]
+effort_values: [low, medium, high, xhigh, max]
+yolo:
+  args: ["--dangerously-skip-permissions"]
+  permission_options: ["--dangerously-skip-permissions", "--permission-mode"]
+  description: "skips every permission prompt"
+
 capabilities: [login, oauth-token, native-profiles, mcp]
 
 # Env-based auth is the safe default (per-profile, Keychain-independent).

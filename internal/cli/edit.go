@@ -39,6 +39,9 @@ func newEditCmd() *cobra.Command {
 }
 
 func runEdit(cmd *cobra.Command, ref string, f *profileFlags) error {
+	if err := refuseYoloValue(cmd); err != nil {
+		return err
+	}
 	a, err := newApp(cmd)
 	if err != nil {
 		return err
@@ -83,6 +86,7 @@ var editValueFlags = []string{
 	"--model", "--endpoint", "--auth-kind", "--auth-key", "--env", "--env-literal",
 	"--color", "--icon", "--label", "--primary", "--herdr-agent",
 	"--share", "--hook-sets", "--exclude-hook-sets", "--group", "--no-group",
+	"--yolo", "--no-yolo",
 }
 
 // anyProfileFlagChanged reports whether the user set any value flag on an edit.
@@ -91,6 +95,7 @@ func anyProfileFlagChanged(cmd *cobra.Command) bool {
 		"model", "endpoint", "auth-kind", "auth-key", "env", "env-literal",
 		"color", "icon", "label", "primary", "herdr-agent",
 		"share", "hook-sets", "exclude-hook-sets", "group", "no-group",
+		"yolo", "no-yolo",
 	} {
 		if cmd.Flags().Changed(name) {
 			return true
@@ -111,6 +116,7 @@ func formEditDefaults(p *profile.Profile) *profileFlags {
 		authKind:   p.AuthKind,
 		herdrAgent: p.HerdrAgent,
 		primary:    p.Primary,
+		yolo:       p.Yolo,
 
 		share:           string(p.ShareLevel()),
 		hookSets:        append([]string(nil), p.HookSets...),
@@ -154,6 +160,10 @@ func applyEditForm(a *app, cmd *cobra.Command, p *profile.Profile, def *harness.
 			return !sameStrings(v.ExcludeHookSets, p.ExcludeHookSets)
 		case "group":
 			return v.HistoryGroup != "" && v.HistoryGroup != p.HistoryGroup
+		case "yolo":
+			return v.Yolo && !p.Yolo
+		case "no-yolo":
+			return !v.Yolo && p.Yolo
 		case "no-group":
 			return v.HistoryGroup == "" && p.HistoryGroup != ""
 		default:
@@ -239,6 +249,17 @@ func applyEditFields(a *app, cmd *cobra.Command, p *profile.Profile, def *harnes
 	if changed("herdr-agent") {
 		p.HerdrAgent = f.herdrAgent
 	}
+	// Spec 007 FR-002, FR-014: --yolo needs a harness with a yolo option; --no-yolo
+	// always works, so a stored yolo can be cleared on every harness.
+	if changed("yolo") && f.yolo {
+		if err := yoloSupported(def); err != nil {
+			return err
+		}
+		p.Yolo = true
+	}
+	if changed("no-yolo") && f.noYolo {
+		p.Yolo = false
+	}
 	if changed("auth-kind") || changed("auth-key") {
 		if err := applyAuthEdit(p, def, f, changed); err != nil {
 			return err
@@ -247,6 +268,9 @@ func applyEditFields(a *app, cmd *cobra.Command, p *profile.Profile, def *harnes
 	for _, kv := range f.env {
 		name, val, err := splitEnv(kv)
 		if err != nil {
+			return err
+		}
+		if err := refuseFlavorVar(p, name); err != nil {
 			return err
 		}
 		if !secret.IsReference(val) {
@@ -261,6 +285,9 @@ func applyEditFields(a *app, cmd *cobra.Command, p *profile.Profile, def *harnes
 	for _, kv := range f.envLiteral {
 		name, val, err := splitEnv(kv)
 		if err != nil {
+			return err
+		}
+		if err := refuseFlavorVar(p, name); err != nil {
 			return err
 		}
 		if err := secret.ValidateValue(val, true); err != nil {
@@ -474,11 +501,23 @@ func (a *app) changeShare(cmd *cobra.Command, p *profile.Profile, def *harness.D
 	return true, nil
 }
 
+// hasFolderLaunchSetting reports whether a profile has a launch setting other than
+// yolo, which keeps the plan lines from before spec 007: yolo is a launch option the
+// wrapper passes at every share level and no folder ever holds (FR-024).
+func hasFolderLaunchSetting(settings []launch.Setting) bool {
+	for _, s := range settings {
+		if s.Kind != launch.KindYolo {
+			return true
+		}
+	}
+	return false
+}
+
 // launchLevelEffects returns the plan lines for the launch settings of a share level
 // change and the folder_launch files that become links (spec 004 FR-008a). A
 // profile without launch settings gets no lines.
 func launchLevelEffects(def *harness.Definition, p *profile.Profile, from, to profile.Share) (lines, linkedNow []string) {
-	if def.FolderLaunch == nil || len(launch.Decide(p, def, launch.Doc{Files: map[string]launch.FileDoc{}})) == 0 {
+	if def.FolderLaunch == nil || !hasFolderLaunchSetting(launch.Decide(p, def, launch.Doc{Files: map[string]launch.FileDoc{}})) {
 		return nil, nil
 	}
 	linkedAt := func(rule *harness.EntryRule, level profile.Share) bool {
@@ -608,6 +647,21 @@ func applyAuthEdit(p *profile.Profile, def *harness.Definition, f *profileFlags,
 	p.AuthRefs = kept
 	if len(vars) == 1 && len(kept) == 0 {
 		return fmt.Errorf("auth kind %q needs a key: pass --auth-key env:NAME (or file:/abs/path) together with --auth-kind", kindName)
+	}
+	return nil
+}
+
+// refuseFlavorVar refuses a flavor contract name (refuseContractVar) and a profile
+// variable that one of the profile's flavors sets (spec 007 FR-003): the profile's own variable would make the flavor's taken, and
+// the folder could carry it with a value that wins over the flavor's.
+func refuseFlavorVar(p *profile.Profile, name string) error {
+	if err := refuseContractVar(p, name); err != nil {
+		return err
+	}
+	for _, f := range p.Flavors {
+		if hasEnv(f.Env, name) {
+			return fmt.Errorf("variable %s is set by flavor %s; remove it there first", name, f.Name)
+		}
 	}
 	return nil
 }

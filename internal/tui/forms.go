@@ -29,6 +29,8 @@ type FormValues struct {
 	ExcludeHookSets []string
 	// Feature 003: the history group ("" for isolated).
 	HistoryGroup string
+	// Spec 007: the profile's yolo setting.
+	Yolo bool
 }
 
 // GroupOption is one history group choice of the form: Value is the group name
@@ -64,6 +66,8 @@ type ProfileFormConfig struct {
 	// GroupOptions offers the history group choice (isolated, home, the harness's
 	// own groups); empty hides it (a harness without history entries).
 	GroupOptions []GroupOption
+	// SupportsYolo shows the yolo toggle (spec 007): the harness has a yolo option.
+	SupportsYolo bool
 }
 
 // Identity is the (harness, name) pair the add flow collects before the field form.
@@ -159,12 +163,23 @@ func newProfileForm(cfg ProfileFormConfig, v *FormValues) *huh.Form {
 			huh.NewInput().Key("icon").Title("Icon (single grapheme)").Value(&v.Icon),
 		}},
 		section{"Model & auth", auth},
-		section{"Launch", []huh.Field{
-			huh.NewInput().Key("herdr_agent").Title("HERDR_AGENT hint (optional)").Value(&v.HerdrAgent),
-			huh.NewConfirm().Key("primary").Title("Make this the primary profile for its harness?").Value(&v.Primary),
-		}},
+		section{"Launch", launchFields(cfg, v)},
 		section{"Sharing & history", sharing},
 	)
+}
+
+// launchFields are the form's Launch rows: the HERDR_AGENT hint, the primary flag
+// and, for a harness with a yolo option, the yolo toggle (spec 007 FR-022).
+func launchFields(cfg ProfileFormConfig, v *FormValues) []huh.Field {
+	fields := []huh.Field{
+		huh.NewInput().Key("herdr_agent").Title("HERDR_AGENT hint (optional)").Value(&v.HerdrAgent),
+		huh.NewConfirm().Key("primary").Title("Make this the primary profile for its harness?").Value(&v.Primary),
+	}
+	if cfg.SupportsYolo {
+		fields = append(fields, huh.NewConfirm().Key("yolo").
+			Title("Yolo: start through the wrapper without permission prompts?").Value(&v.Yolo))
+	}
+	return fields
 }
 
 // section is one titled group of form fields; an empty title draws no header.
@@ -356,7 +371,7 @@ func RunRemoveForm(in io.Reader, out io.Writer, ref string) (confirmed, purge bo
 // newRemoveForm builds the removal confirmation form, writing into confirmed and purge.
 func newRemoveForm(ref string, confirmed, purge *bool) *huh.Form {
 	return newForm(section{"", []huh.Field{
-		huh.NewConfirm().Key("confirm").Title("Remove profile "+ref+"?").Value(confirmed),
+		huh.NewConfirm().Key("confirm").Title("Remove profile " + ref + "?").Value(confirmed),
 		huh.NewConfirm().Key("purge").Title("Also purge its config dir (credentials and state)?").Value(purge),
 	}})
 }
@@ -420,4 +435,179 @@ func runForm(form *huh.Form, in io.Reader, out io.Writer) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// FlavorValues are the fields the flavor form collects (spec 007 FR-022). Yolo is
+// YoloNotSet, YoloOn or YoloOff. Env holds one NAME=value line per variable, as
+// `flavor add --env` takes it (a value written env:NAME or file:/abs/path is a
+// reference); a line starting with "literal " is taken as --env-literal.
+type FlavorValues struct {
+	Name   string
+	Model  string
+	Effort string
+	Yolo   string
+	Env    string
+}
+
+// The yolo choices of the flavor form.
+const (
+	YoloNotSet = ""
+	YoloOn     = "on"
+	YoloOff    = "off"
+)
+
+// FlavorFormConfig configures the flavor form from harness-definition data
+// (Principle I): the effort values to offer and whether the harness takes a flavor
+// model or yolo. Editing names the flavor being edited ("" when adding; when
+// editing, the name is fixed) and Values pre-fills the fields. Validate is the
+// CLI's flavor validation: RunFlavorForm runs it when the form is submitted, so it
+// refuses what `aprofile flavor add` or `flavor edit` refuses, with the same message.
+type FlavorFormConfig struct {
+	EffortValues []string
+	HasModel     bool
+	HasYolo      bool
+	Editing      string
+	Values       FlavorValues
+	Validate     func(FlavorValues) error
+	// KeptEnv names stored variables the variables field cannot show unchanged (a
+	// value with a control character or trailing whitespace): they are kept as
+	// stored unless a line sets the same name. KeptEnvRemove is the command that
+	// removes one of them, shown with the list.
+	KeptEnv       []string
+	KeptEnvRemove string
+}
+
+// RunFlavorForm collects a flavor's fields. It returns ok=false when the user
+// aborts. Validate runs on submit, never while moving between fields, so every
+// field stays reachable: when the values are refused, the form opens again with
+// them filled in and the message on top, until they pass or the user aborts.
+func RunFlavorForm(in io.Reader, out io.Writer, cfg FlavorFormConfig) (FlavorValues, bool, error) {
+	return runFlavorFormLoop(cfg, func(f *huh.Form) (bool, error) { return runForm(f, in, out) })
+}
+
+// runFlavorFormLoop is RunFlavorForm with the form runner as a parameter (tests).
+func runFlavorFormLoop(cfg FlavorFormConfig, run func(*huh.Form) (bool, error)) (FlavorValues, bool, error) {
+	v := cfg.Values
+	refused := ""
+	for {
+		ok, err := run(newFlavorForm(cfg, &v, refused))
+		if err != nil || !ok {
+			return v, ok, err
+		}
+		if cfg.Validate == nil {
+			return v, true, nil
+		}
+		verr := cfg.Validate(v)
+		if verr == nil {
+			return v, true, nil
+		}
+		refused = verr.Error()
+	}
+}
+
+// newFlavorForm builds the flavor form, writing into v: the message of a refused
+// submit (refused, if any), the name (fixed when editing), the model and effort
+// when the harness takes them, the yolo choice when it has a yolo option, and the
+// variables.
+func newFlavorForm(cfg FlavorFormConfig, v *FlavorValues, refused string) *huh.Form {
+	var fields []huh.Field
+	if refused != "" {
+		fields = append(fields, huh.NewNote().Title("Not saved: "+refused))
+	}
+	if cfg.Editing == "" {
+		fields = append(fields, huh.NewInput().Key("name").Title("Flavor name").Value(&v.Name))
+	} else {
+		fields = append(fields, huh.NewNote().Title("Flavor "+cfg.Editing))
+	}
+	if cfg.HasModel {
+		fields = append(fields, huh.NewInput().Key("model").Title("Model (blank: the profile's)").Value(&v.Model))
+	}
+	if len(cfg.EffortValues) > 0 {
+		opts := []huh.Option[string]{huh.NewOption("not set (the harness's own)", "")}
+		for _, e := range cfg.EffortValues {
+			opts = append(opts, huh.NewOption(e, e))
+		}
+		fields = append(fields, huh.NewSelect[string]().Key("effort").Title("Effort").
+			Options(opts...).Inline(true).Value(&v.Effort))
+	}
+	if cfg.HasYolo {
+		fields = append(fields, huh.NewSelect[string]().Key("yolo").Title("Yolo").Options(
+			huh.NewOption("not set (the profile's)", YoloNotSet),
+			huh.NewOption("on", YoloOn),
+			huh.NewOption("off", YoloOff),
+		).Inline(true).Value(&v.Yolo))
+	}
+	if len(cfg.KeptEnv) > 0 {
+		note := "Kept as stored (a line with the same name replaces it): " + strings.Join(cfg.KeptEnv, ", ")
+		if cfg.KeptEnvRemove != "" {
+			note += "; to remove one, run: " + cfg.KeptEnvRemove
+		}
+		fields = append(fields, huh.NewNote().Title(note))
+	}
+	fields = append(fields, huh.NewText().Key("env").
+		Title("Variables: one NAME=value per line (env:NAME or file:/abs/path for references; prefix literal to keep a long value)").
+		Value(&v.Env))
+	return newForm(section{"", fields})
+}
+
+// FlavorAction is what the user chose in the flavor menu.
+type FlavorAction string
+
+// The flavor menu's actions, each the TUI form of a flavor command.
+const (
+	FlavorAdd    FlavorAction = "add"
+	FlavorEdit   FlavorAction = "edit"
+	FlavorRemove FlavorAction = "remove"
+)
+
+// FlavorChoice is one entry of the flavor menu: add a flavor, or edit or remove the
+// named one.
+type FlavorChoice struct {
+	Action FlavorAction
+	Name   string
+}
+
+// Label is the menu text of the choice.
+func (c FlavorChoice) Label() string {
+	if c.Action == FlavorAdd {
+		return "add a flavor"
+	}
+	return string(c.Action) + " " + c.Name
+}
+
+// flavorMenuChoices lists the menu entries: add, then edit and remove per flavor.
+func flavorMenuChoices(names []string) []FlavorChoice {
+	out := []FlavorChoice{{Action: FlavorAdd}}
+	for _, n := range names {
+		out = append(out, FlavorChoice{Action: FlavorEdit, Name: n}, FlavorChoice{Action: FlavorRemove, Name: n})
+	}
+	return out
+}
+
+// RunFlavorMenu asks what to do with a profile's flavors. It returns ok=false when
+// the user aborts.
+func RunFlavorMenu(in io.Reader, out io.Writer, profileID string, names []string) (FlavorChoice, bool, error) {
+	choices := flavorMenuChoices(names)
+	opts := make([]huh.Option[FlavorChoice], len(choices))
+	for i, c := range choices {
+		opts[i] = huh.NewOption(c.Label(), c)
+	}
+	choice := choices[0]
+	form := newForm(section{"", []huh.Field{
+		huh.NewSelect[FlavorChoice]().Key("flavor").
+			Title("Flavors of " + profileID + " (start one with APROFILE_FLAVOR=<name>)").
+			Options(opts...).Value(&choice),
+	}})
+	ok, err := runForm(form, in, out)
+	return choice, ok, err
+}
+
+// RunFlavorRemoveForm confirms removing a flavor.
+func RunFlavorRemoveForm(in io.Reader, out io.Writer, profileID, name string) (bool, error) {
+	var confirmed bool
+	form := newForm(section{"", []huh.Field{
+		huh.NewConfirm().Key("confirm").Title("Remove flavor " + name + " from " + profileID + "?").Value(&confirmed),
+	}})
+	ok, err := runForm(form, in, out)
+	return ok && confirmed, err
 }

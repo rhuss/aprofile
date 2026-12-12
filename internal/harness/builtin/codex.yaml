@@ -18,6 +18,33 @@ default_config_location: "~/.codex"
 # the value is a quoted TOML string so 1.5 is not read as a number. aprofile never
 # writes model into config.toml, because /model saves the pick there.
 model_arg: ["-c", "model={model:toml}"]
+# Flavor launch options (spec 007, specs/007-profile-flavors/research.md R2, checked
+# with Codex 0.177.0 on 2026-12-11). A flavor's model uses the dedicated -m flag (the
+# -c form is deprecated) and replaces the profile's model_arg, so the line never
+# carries two model overrides. Codex has no effort flag: -c model_reasoning_effort is
+# the only launch form; the values come from Codex's configuration reference, which
+# a harnesses.d override can correct without a release. Yolo is Codex's full bypass
+# (no approvals and no sandbox, as Corgi's yolo). Codex refuses the flag twice and
+# together with an approval policy, and a sandbox choice means nothing while the
+# bypass is on, so a caller option that already sets the permission mode (the flag,
+# its hidden alias --yolo, -a/--ask-for-approval, -s/--sandbox, --full-auto as in
+# Corgi's rule, and --approve-for-me, which Codex 0.177.3 refuses next to the bypass flag) stops the wrapper from adding its own.
+flavor_model_arg: ["-m", "{model}"]
+effort_arg: ["-c", "model_reasoning_effort={effort:toml}"]
+effort_values: [none, minimal, low, medium, high, xhigh]
+yolo:
+  args: ["--dangerously-bypass-approvals-and-sandbox"]
+  permission_options:
+    - --dangerously-bypass-approvals-and-sandbox
+    - --yolo
+    - -a
+    - --ask-for-approval
+    - -s
+    - --sandbox
+    - --full-auto
+    - --approve-for-me
+  description: "skips every approval and runs without the sandbox"
+
 # Endpoint follows the OpenAI SDK convention Codex honors.
 endpoint_var: OPENAI_BASE_URL
 launch_clear: [OPENAI_BASE_URL]

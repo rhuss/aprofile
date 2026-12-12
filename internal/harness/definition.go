@@ -221,6 +221,16 @@ type Definition struct {
 	// needs so that the harness writes through its history link without asking
 	// (spec 003). doctor reports a member whose settings lack every rule.
 	HistoryLinkPermissions []HistoryLinkPermission `yaml:"history_link_permissions" json:"history_link_permissions,omitempty"`
+	// FlavorModelArg lists the arguments the wrapper passes for a flavor's model
+	// (spec 007 FR-013): a launch argument wins over a model the folder or a variable
+	// carries. {model:toml} or {model} appears exactly once.
+	FlavorModelArg []string `yaml:"flavor_model_arg" json:"flavor_model_arg,omitempty"`
+	// EffortArg lists the arguments that carry a flavor's effort; {effort:toml} or
+	// {effort} appears exactly once. EffortValues lists the values the harness accepts.
+	EffortArg    []string `yaml:"effort_arg" json:"effort_arg,omitempty"`
+	EffortValues []string `yaml:"effort_values" json:"effort_values,omitempty"`
+	// Yolo declares the harness's full bypass mode. Absent: the harness takes no yolo.
+	Yolo *YoloOption `yaml:"yolo" json:"yolo,omitempty"`
 
 	// Source records, per field, where the effective value came from:
 	// "builtin" or an absolute file path. Populated by Load's override-merge; for a
@@ -365,17 +375,7 @@ const (
 // {model}: raw). It returns nil when the definition has no model_arg or the model
 // is empty.
 func (d *Definition) ExpandModelArg(model string) []string {
-	if len(d.ModelArg) == 0 || model == "" {
-		return nil
-	}
-	toml := `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(model) + `"`
-	// One pass, so a model containing a placeholder is never expanded twice.
-	r := strings.NewReplacer(ModelArgTOML, toml, ModelArgRaw, model)
-	out := make([]string, len(d.ModelArg))
-	for i, a := range d.ModelArg {
-		out[i] = r.Replace(a)
-	}
-	return out
+	return expandArgs(d.ModelArg, ModelArgRaw, ModelArgTOML, model)
 }
 
 // LoginCommand declares how `aprofile login` runs the harness's own login flow

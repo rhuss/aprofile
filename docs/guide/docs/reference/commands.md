@@ -11,6 +11,7 @@ aprofile:internal/cli/import.go:16-53
 aprofile:internal/cli/registry.go:11-48
 aprofile:internal/cli/hooksets.go:22-70,150-205,208-212,264-301,304-315
 aprofile:internal/cli/mcp.go:100-111
+aprofile:internal/cli/flavor.go
 -->
 
 The commands below show their syntax. From a source checkout, run them as `./bin/aprofile <command>` from the repository root.
@@ -19,10 +20,14 @@ The commands below show their syntax. From a source checkout, run them as `./bin
 
 | Command | Purpose |
 |---|---|
-| `aprofile add <harness> <name>` | Create a profile. Common options include `--share`, `--group`, `--hook-sets`, `--exclude-hook-sets`, `--model`, `--endpoint`, `--auth-kind`, `--auth-key`, `--env`, `--env-literal`, `--color`, `--icon`, `--label`, `--primary`, `--herdr-agent`, and `--adopt`. `--model` works for every harness that can carry a model: Claude Code (through `ANTHROPIC_MODEL`) and Codex (passed as `-c model="..."`). |
+| `aprofile add <harness> <name>` | Create a profile. Common options include `--share`, `--group`, `--hook-sets`, `--exclude-hook-sets`, `--model`, `--endpoint`, `--auth-kind`, `--auth-key`, `--env`, `--env-literal`, `--color`, `--icon`, `--label`, `--primary`, `--herdr-agent`, `--yolo`, and `--adopt`. `--model` works for every harness that can carry a model: Claude Code (through `ANTHROPIC_MODEL`) and Codex (passed as `-c model="..."`). `--yolo` makes every start through the wrapper run in the harness's full bypass mode; it is refused for a harness without a yolo option (OpenCode, Pi). |
 | `aprofile list` | List profiles by harness. Add `--json` for machine-readable output. |
 | `aprofile show <harness>/<name>` | Show share level, config entry treatment, hook sets, and credential status without credential values. |
-| `aprofile edit <harness>/<name>` | Change profile fields. `--group <group>` joins or moves history membership; `--no-group` leaves it. They cannot be combined. Use `--dry-run` to preview and `--yes` to confirm data changes without prompting. |
+| `aprofile edit <harness>/<name>` | Change profile fields. `--group <group>` joins or moves history membership; `--no-group` leaves it. They cannot be combined. Use `--dry-run` to preview and `--yes` to confirm data changes without prompting. `--yolo` turns yolo on; `--no-yolo` turns it off and works on every harness, so a stored yolo can always be cleared. `--env` and `--env-literal` refuse a name one of the profile's flavors sets. On `add` and `edit` they also refuse the flavor contract names (`APROFILE_FLAVOR`, `APROFILE_ACTIVE_FLAVOR`, `APROFILE_FLAVOR_VARS`) and names starting with `_aprofile_`, which the wrapper uses for its own temporaries. |
+| `aprofile flavor add <harness>/<name> <flavor>` | Add a flavor, a named launch variant chosen at start with `APROFILE_FLAVOR=<flavor>`. Options: `--model`, `--effort` (one of the harness's effort values), `--yolo` or `--no-yolo`, `--env NAME=ref\|value`, and `--env-literal NAME=VALUE`. A flavor sets at least one of them; the rest falls back to the profile. The name `default` is reserved. |
+| `aprofile flavor edit <harness>/<name> <flavor>` | Change only the given settings. `--unset model\|effort\|yolo` (repeatable) lets a setting fall back to the profile; `--unset-env NAME` removes one variable. An edit that would leave the flavor empty is refused. |
+| `aprofile flavor remove <harness>/<name> <flavor>` | Remove a flavor. |
+| `aprofile flavor list <harness>/<name>` | List the flavors with the settings each one sets, sorted by name. Add `--json` for machine-readable output. |
 | `aprofile rename <harness>/<name> <new-name>` | Rename a profile, moving its file, config directory, and imported credential files together. `--force` skips the running-process check or confirmation when aprofile cannot check. |
 | `aprofile remove <harness> <name>` | Remove a profile. `--purge` also deletes its config directory and imported credential files after confirmation; `--yes` skips the prompt. |
 | `aprofile sync` | Prepare config directories, update wrappers, place hook sets, publish the registry, and manage the PATH block. `--dry-run` previews changes; `--fix-links` repairs leaking links; `--relink` restores links a harness replaced with a real file; `--json` emits machine-readable output. |
@@ -30,7 +35,7 @@ The commands below show their syntax. From a source checkout, run them as `./bin
 | `aprofile copy <harness>/<name> <harness>/<name>` | Copy a profile within or across harnesses. `--group <group>` puts a new target in a group of its harness; otherwise it is isolated. History is never copied. |
 | `aprofile import cc-deck` | Import profiles without modifying cc-deck files. Use `--dry-run` to preview, `--source` or `--source-data` to select source directories, `--share` to set the imported share level, `--overwrite` to replace profile settings and owned data, and `--overwrite-credentials` to replace credentials too. |
 
-Profile changes can leave wrappers stale until `aprofile sync` runs. Only `sync` writes or removes wrappers. See [Manage profiles](../user/manage-profiles.md) for procedures.
+Profile changes, flavor and yolo changes included, can leave wrappers stale until `aprofile sync` runs. Only `sync` writes or removes wrappers. A start with an unknown `APROFILE_FLAVOR` exits with status 2 before anything else. See [Manage profiles](../user/manage-profiles.md) for procedures and [Start a profile in named variants](../user/flavors.md) for flavors and yolo.
 
 ## Sharing, hooks, and MCP
 

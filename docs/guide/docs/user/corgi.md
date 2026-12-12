@@ -5,6 +5,7 @@ aprofile:specs/004-corgi-integration/spec.md
 aprofile:internal/launch/carrier.go
 aprofile:internal/harness/builtin/claude.yaml
 aprofile:internal/harness/builtin/codex.yaml
+aprofile:specs/007-profile-flavors/spec.md
 -->
 
 Corgi, and any tool that starts an agent by setting only the harness's config-folder variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), can launch an aprofile profile directly from its folder. `aprofile sync` writes each profile's launch settings into the harness's own files wherever the harness can read them there, so the folder carries its endpoint, model, model aliases and a command that reads the key. aprofile never runs, configures or writes into Corgi; registration is a one-time manual step. The commands below assume you are in the aprofile checkout root and use `./bin/aprofile`.
@@ -61,8 +62,12 @@ Some settings cannot live in the folder. They are named by `show` and `doctor` w
 | The Codex model | Codex saves `/model` picks into `config.toml`, so the wrapper passes `-c model="..."` instead |
 | A variable from the exec hook's `env` operation | The hook runs at launch time, so only the wrapper has its output |
 | Any setting of an OpenCode or pi profile | These harnesses read no launch settings from their folder |
+| The profile's yolo setting | The wrapper adds the harness's yolo option at launch; aprofile never writes yolo into the harness's settings |
+| Flavors | A start chooses a flavor with `APROFILE_FLAVOR`, which only the wrapper reads |
 
 A key referenced as `env:NAME` is carried by the folder, but the launching tool must have `NAME` in its environment.
+
+Yolo and flavors apply only when a profile starts through its wrapper, so `show` lists yolo as a `wrapper-only:` line and lists flavors apart from the folder verdict. A launcher that wants a flavor starts the wrapper with `APROFILE_FLAVOR=<name>` set; see [Start a profile in named variants](flavors.md).
 
 ## Known differences
 

@@ -95,3 +95,129 @@ Out-of-scope ideas captured from reviews and conversations, waiting for a brains
 - **Summary**: Constitution Principle II does not name the join's removal of an emptied entry tree explicitly.
 
 > Consider naming it in the next constitution amendment.
+
+### list-json-carries-flavors
+
+- **Source**: deep-review
+- **Date**: 2026-12-12
+- **Reference**: 007-profile-flavors
+- **Summary**: `list --json` now carries each profile's `yolo` and `flavors` because it shares `profileJSON` with `show --json`; the contract mentions only `show`.
+
+> An additive, undocumented schema change to machine-readable output; document it or move the fields to `showJSON`.
+
+### yolo-permission-options-include-args
+
+- **Source**: deep-review
+- **Date**: 2026-12-12
+- **Reference**: 007-profile-flavors
+- **Summary**: A `harnesses.d` override whose `yolo.permission_options` (formerly `yolo.equivalents`) omits `args[0]` drops it from the caller scan, so the exact flag the wrapper adds can be passed twice.
+
+> The wrapper's own yolo option always means yolo; the scan could include it by definition.
+
+### tui-shows-literal-values
+
+- **Source**: deep-review
+- **Date**: 2026-12-12
+- **Reference**: 007-profile-flavors
+- **Summary**: The TUI flavor edit form shows stored literal variable values in clear text, the first surface that does.
+
+> show, list, doctor and --json withhold literal values; the edit form needs them to edit, but this deserves a conscious decision.
+
+### mixed-version-upgrade-note
+
+- **Source**: deep-review
+- **Date**: 2026-12-12
+- **Reference**: 007-profile-flavors
+- **Summary**: A wrapper written before flavors ignores `APROFILE_FLAVOR` until sync, and an older binary drops `yolo` and `flavors` when it saves a profile.
+
+> A release note: run `aprofile sync` after upgrading and do not mix aprofile versions.
+
+### tui-obsolete-flavor-settings
+
+- **Source**: deep-review
+- **Date**: 2026-12-12
+- **Reference**: 007-profile-flavors
+- **Summary**: A stored flavor model or yolo the harness no longer takes is kept by the TUI edit (its field is hidden) and can only be cleared with `flavor edit --unset`.
+
+> Matches FR-014 and FR-022 today; a TUI could offer clearing such settings.
+
+### flavor-vars-protection-wording
+
+- **Source**: deep-review
+- **Date**: 2026-12-12
+- **Reference**: 007-profile-flavors
+- **Summary**: FR-009 says the `APROFILE_FLAVOR_VARS` cleanup has the same protections as `APROFILE_SET_VARS`; it now deliberately clears a folder-carried key's `env:` source that the other cleanup keeps.
+
+> Say so in the spec and README when the spec evolves.
+
+### flavor-env-flag-parse-once
+
+- **Source**: deep-review
+- **Date**: 2026-12-12
+- **Reference**: 007-profile-flavors
+- **Summary**: `internal/cli/flavor.go` (`parseFlavorEnv`, `upsertFlavorEnv`) holds a third copy of the `--env`/`--env-literal` parse and validate rule next to the `add` and `edit` loops, and `upsertFlavorEnv` duplicates `upsertEnv` (review R-2).
+
+> One `parseEnvFlag(kv, literal)` and a slice-based `upsertEnv` would serve the profile and the flavor commands.
+
+### wrapper-managed-names-one-source
+
+- **Source**: deep-review
+- **Date**: 2026-12-12
+- **Reference**: 007-profile-flavors
+- **Summary**: The names a flavor may not use (`wrapper.FlavorVarReason`, `harness.ManagedVarNames`) and the names the cleanup protects (`wrapper.newModel`) are built in three places, with `HERDR_AGENT` hard-coded in the harness package (review R-3).
+
+> Derive the refusal set and the protected lists from one helper in the wrapper package.
+
+### flavor-arms-structured-problems
+
+- **Source**: deep-review
+- **Date**: 2026-12-12
+- **Reference**: 007-profile-flavors
+- **Summary**: `wrapper.flavorArms` tracks the settings to drop with string keys (`"model:"`, `"env:"+name`) and checks yolo separately (review R-4).
+
+> One function that returns the accepted flavor together with its problems would remove the key strings.
+
+### show-flavor-issues-structured
+
+- **Source**: deep-review
+- **Date**: 2026-12-12
+- **Reference**: 007-profile-flavors
+- **Summary**: `printYoloAndFlavors` in `internal/cli/list_show.go` recomputes `FlavorIssues` and parses their message text by prefix to place them under each flavor (review R-5).
+
+> Pass the computed issues in and give `FitIssue` a structured flavor field.
+
+### flavors-sorted-invariant
+
+- **Source**: deep-review
+- **Date**: 2026-12-12
+- **Reference**: 007-profile-flavors
+- **Summary**: Flavors are sorted in five places (`sortedFlavors`, `FlavorNames`, `flavorArms`, `internal/launch/flavor.go`) although the store saves them sorted (review R-6).
+
+> Treat sorted flavors as a profile invariant established on load and save.
+
+### validate-extra-env-label
+
+- **Source**: deep-review
+- **Date**: 2026-12-12
+- **Reference**: 007-profile-flavors
+- **Summary**: `profile.Validate` wraps extra variable errors as `"extra %w"`, which relies on every `validateExtraEnv` message starting with "env " (review R-7).
+
+> A label parameter on `validateExtraEnv` would make the profile and flavor messages explicit.
+
+### wrapper-quote-join
+
+- **Source**: deep-review
+- **Date**: 2026-12-12
+- **Reference**: 007-profile-flavors
+- **Summary**: `quoteArgs` and `quotePatterns` in `internal/wrapper/wrapper.go` are the same function with different separators (review R-8).
+
+> One `quoteJoin(values, sep)`; `permissionPatterns` could build on it too.
+
+### env-error-position
+
+- **Source**: deep-review
+- **Date**: 2026-12-12
+- **Reference**: 007-profile-flavors
+- **Summary**: Since a malformed `--env` value is no longer echoed (it may be a secret), an error among several flavor variable lines or `--env` flags does not say which one failed (review R-19).
+
+> Wrap the error with the line or flag position, for example `variables line 3: ...`.

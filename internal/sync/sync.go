@@ -241,7 +241,8 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store, settings *
 
 		// FR-006: the profile must fit its definition. An undeclared auth kind fails the
 		// profile before anything is written (its wrapper would clear every auth
-		// variable); a model or endpoint the harness has no variable for is a note.
+		// variable); a model or endpoint the harness has no variable for, and a yolo or
+		// flavor setting it does not take (spec 007 FR-014), is a note.
 		fatal := false
 		for _, fi := range wrapper.FitIssues(p, def) {
 			if fi.Fatal {

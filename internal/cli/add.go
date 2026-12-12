@@ -37,6 +37,9 @@ type profileFlags struct {
 	// Feature 003: history group (add, edit, copy); edit only: leave the group.
 	group   string
 	noGroup bool
+	// Spec 007: the profile's yolo setting (add, edit).
+	yolo   bool
+	noYolo bool
 	// edit only: preview or confirm a share level change.
 	dryRun bool
 	yes    bool
@@ -59,6 +62,9 @@ func (f *profileFlags) bind(cmd *cobra.Command) {
 	fl.StringSliceVar(&f.hookSets, "hook-sets", nil, "hook sets from the library to attach (comma-separated; not at share level all)")
 	fl.StringSliceVar(&f.excludeHookSets, "exclude-hook-sets", nil, "every-profile hook sets this profile skips (comma-separated)")
 	fl.StringVar(&f.group, "group", "", groupFlagHelp)
+	fl.BoolVar(&f.yolo, "yolo", false, "start every launch through the wrapper in the harness's full bypass mode (no permission prompts)")
+	fl.BoolVar(&f.noYolo, "no-yolo", false, "turn yolo off: the wrapper adds no bypass option")
+	cmd.MarkFlagsMutuallyExclusive("yolo", "no-yolo")
 }
 
 func newAddCmd() *cobra.Command {
@@ -81,6 +87,9 @@ func newAddCmd() *cobra.Command {
 }
 
 func runAdd(cmd *cobra.Command, harnessName, name string, f *profileFlags) error {
+	if err := refuseYoloValue(cmd); err != nil {
+		return err
+	}
 	a, err := newApp(cmd)
 	if err != nil {
 		return err
@@ -253,6 +262,7 @@ func profileFormConfig(a *app, def *harness.Definition, f *profileFlags) tui.Pro
 		AuthKinds:        kinds,
 		SupportsModel:    def.CarriesModel(),
 		SupportsEndpoint: def.EndpointVar != "",
+		SupportsYolo:     def.CarriesYolo(),
 		Values:           formValuesFromFlags(f),
 		ShareOptions:     shareOptions(f.share),
 	}
@@ -309,6 +319,7 @@ func formValuesFromFlags(f *profileFlags) tui.FormValues {
 		HookSets:        f.hookSets,
 		ExcludeHookSets: f.excludeHookSets,
 		HistoryGroup:    f.group,
+		Yolo:            f.yolo,
 	}
 }
 
@@ -328,6 +339,8 @@ func applyFormValues(f *profileFlags, v tui.FormValues) {
 	f.hookSets = v.HookSets
 	f.excludeHookSets = v.ExcludeHookSets
 	f.group = v.HistoryGroup
+	f.yolo = v.Yolo
+	f.noYolo = !v.Yolo
 }
 
 // groupOptions lists the form's history group choices (FR-027): isolated, home and
@@ -363,6 +376,12 @@ func applyValueFlags(p *profile.Profile, def *harness.Definition, f *profileFlag
 	}
 	if f.endpoint != "" && def.EndpointVar == "" {
 		return fmt.Errorf("harness %q has no endpoint variable; --endpoint is not supported for it", def.Name)
+	}
+	if f.yolo {
+		if err := yoloSupported(def); err != nil {
+			return err
+		}
+		p.Yolo = true
 	}
 
 	// Auth kind: default from the definition when not given.
@@ -403,6 +422,9 @@ func applyValueFlags(p *profile.Profile, def *harness.Definition, f *profileFlag
 		if err != nil {
 			return err
 		}
+		if err := refuseContractVar(p, name); err != nil {
+			return err
+		}
 		if !secret.IsReference(val) {
 			if err := secret.ValidateValue(val, false); err != nil {
 				return fmt.Errorf("--env %s: %w", name, err)
@@ -418,6 +440,9 @@ func applyValueFlags(p *profile.Profile, def *harness.Definition, f *profileFlag
 		if err != nil {
 			return err
 		}
+		if err := refuseContractVar(p, name); err != nil {
+			return err
+		}
 		if err := secret.ValidateValue(val, true); err != nil {
 			return fmt.Errorf("--env-literal %s: %w", name, err)
 		}
@@ -429,14 +454,25 @@ func applyValueFlags(p *profile.Profile, def *harness.Definition, f *profileFlag
 func splitEnv(kv string) (name, value string, err error) {
 	i := strings.IndexByte(kv, '=')
 	if i <= 0 {
-		return "", "", fmt.Errorf("expected NAME=value, got %q", kv)
+		// The input is not repeated: it may be a pasted secret.
+		return "", "", fmt.Errorf("expected NAME=value (the input is not shown, it may hold a secret)")
 	}
 	name = kv[:i]
 	value = kv[i+1:]
 	if !validEnvName(name) {
-		return "", "", fmt.Errorf("invalid env var name %q", name)
+		return "", "", fmt.Errorf("invalid env var name: it must match [A-Za-z_][A-Za-z0-9_]* (the input is not shown, it may hold a secret)")
 	}
 	return name, value, nil
+}
+
+// refuseContractVar refuses a profile variable named like a flavor contract
+// variable (spec 007 FR-009, FR-012) or a wrapper temporary (_aprofile_*) before
+// anything is written; profile.Validate refuses it on save and load too.
+func refuseContractVar(p *profile.Profile, name string) error {
+	if why := profile.ReservedVarReason(name); why != "" {
+		return fmt.Errorf("profile %s: extra env %q %s", p.ID(), name, why)
+	}
+	return nil
 }
 
 // clearOtherPrimaries moves the primary flag off any other profile of the same
@@ -455,6 +491,27 @@ func clearOtherPrimaries(a *app, p *profile.Profile) error {
 			return err
 		}
 		fmt.Fprintf(a.out, "moved primary flag from %s to %s\n", peer.ID(), p.ID())
+	}
+	return nil
+}
+
+// refuseYoloValue refuses --yolo=false and --no-yolo=false (spec 007): both flags
+// take no value. A silently ignored "false" would leave yolo as it was, and a
+// flavor would then inherit the profile's bypass mode.
+func refuseYoloValue(cmd *cobra.Command) error {
+	for _, n := range []string{"yolo", "no-yolo"} {
+		if fl := cmd.Flags().Lookup(n); fl != nil && fl.Changed && fl.Value.String() != "true" {
+			return fmt.Errorf("--%s takes no value; use --yolo to turn yolo on and --no-yolo to turn it off", n)
+		}
+	}
+	return nil
+}
+
+// yoloSupported refuses turning yolo on for a harness whose definition declares no
+// yolo option (spec 007 FR-014). Turning it off is always allowed.
+func yoloSupported(def *harness.Definition) error {
+	if !def.CarriesYolo() {
+		return fmt.Errorf("harness %s has no yolo option; --yolo is not supported for it", def.Name)
 	}
 	return nil
 }

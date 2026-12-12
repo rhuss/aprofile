@@ -7,7 +7,9 @@ package profile
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/rhuss/aprofile/internal/secret"
 )
@@ -44,6 +46,12 @@ type Profile struct {
 	// belongs to (spec 003); empty means isolated. "home" is the built-in group whose
 	// store is the default setup.
 	HistoryGroup string `yaml:"history_group,omitempty"`
+	// Yolo makes every start through the wrapper run in the harness's full bypass
+	// mode, unless the chosen flavor turns it off (spec 007 FR-001).
+	Yolo bool `yaml:"yolo,omitempty"`
+	// Flavors are the profile's named launch variants, chosen per start with
+	// APROFILE_FLAVOR (spec 007 FR-003). Stored sorted by name.
+	Flavors []Flavor `yaml:"flavors,omitempty"`
 
 	// ShareImplicit is true when the file did not store a share level and the
 	// profile was loaded as all (FR-033); show uses it for the upgrade hint.
@@ -93,6 +101,8 @@ func (p *Profile) ShareLevel() Share {
 func (p *Profile) normalizeLists() {
 	p.HookSets = sortedUnique(p.HookSets)
 	p.ExcludeHookSets = sortedUnique(p.ExcludeHookSets)
+	// Flavors are stored sorted by name (spec 007 data-model.md).
+	sort.SliceStable(p.Flavors, func(i, j int) bool { return p.Flavors[i].Name < p.Flavors[j].Name })
 }
 
 func sortedUnique(in []string) []string {
@@ -117,6 +127,160 @@ type ExtraEnvVar struct {
 	Name    string `yaml:"name"`
 	Value   string `yaml:"value"`
 	Literal bool   `yaml:"literal,omitempty"`
+}
+
+// Flavor is a named set of overrides on top of the profile (spec 007). Every field
+// that is not set falls back to the profile: the profile's model, the harness's own
+// effort, the profile's yolo setting and the profile's environment (FR-004). Yolo
+// has three states: nil (not set), true and an explicit false.
+type Flavor struct {
+	Name   string        `yaml:"name"`
+	Model  string        `yaml:"model,omitempty"`
+	Effort string        `yaml:"effort,omitempty"`
+	Yolo   *bool         `yaml:"yolo,omitempty"`
+	Env    []ExtraEnvVar `yaml:"env,omitempty"`
+}
+
+// FlavorContractVars are the environment names of the flavor contract: the
+// selection variable the wrapper consumes, the applied flavor's name and its
+// variables (spec 007 FR-009, FR-012). Only the wrapper sets them.
+var FlavorContractVars = []string{"APROFILE_FLAVOR", "APROFILE_ACTIVE_FLAVOR", "APROFILE_FLAVOR_VARS"}
+
+// WrapperTempPrefix marks the wrapper's own shell temporaries (the flavor selection,
+// the effective yolo, the env: capture). A profile or flavor variable with this
+// prefix would be set by the wrapper's launch section and change what the wrapper
+// does, for example override the flavor selection (spec 007, review R-20).
+const WrapperTempPrefix = "_aprofile_"
+
+// ReservedVarReason returns why a profile variable may not use name, or "" when it
+// may: a flavor contract name (FR-009, FR-012) or a wrapper temporary. The message
+// completes "extra env NAME ...".
+func ReservedVarReason(name string) string {
+	switch {
+	case slices.Contains(FlavorContractVars, name):
+		return "is reserved for the flavor contract"
+	case strings.HasPrefix(name, WrapperTempPrefix):
+		return "is reserved: " + WrapperTempPrefix + " names are the wrapper's own temporaries"
+	}
+	return ""
+}
+
+// ReservedFlavor is the flavor name that selects no flavor: an account's own
+// launch (spec 007 FR-005, FR-007).
+const ReservedFlavor = "default"
+
+// FlavorNameValid reports whether name may name a flavor: the profile name rule,
+// and not the reserved name default (FR-005).
+func FlavorNameValid(name string) bool { return NameValid(name) && name != ReservedFlavor }
+
+// SetCount returns how many settings the flavor sets: model, effort and yolo count
+// one each, every variable counts one.
+func (f *Flavor) SetCount() int {
+	n := len(f.Env)
+	if f.Model != "" {
+		n++
+	}
+	if f.Effort != "" {
+		n++
+	}
+	if f.Yolo != nil {
+		n++
+	}
+	return n
+}
+
+// Flavor returns the profile's flavor with the given name.
+func (p *Profile) Flavor(name string) (*Flavor, bool) {
+	for i := range p.Flavors {
+		if p.Flavors[i].Name == name {
+			return &p.Flavors[i], true
+		}
+	}
+	return nil, false
+}
+
+// FlavorNames returns the names of the profile's flavors, sorted.
+func (p *Profile) FlavorNames() []string {
+	names := make([]string, len(p.Flavors))
+	for i, f := range p.Flavors {
+		names[i] = f.Name
+	}
+	sort.Strings(names)
+	return names
+}
+
+// validateFlavors applies the definition-independent flavor rules (spec 007
+// FR-003, FR-005): the name rule, default reserved, unique names, at least one
+// setting, a model and an effort without control characters, and the extra_env
+// rules for every variable. Rules that need the harness definition are
+// fit checks in the wrapper package.
+func (p *Profile) validateFlavors() error {
+	seen := map[string]bool{}
+	for _, f := range p.Flavors {
+		if !FlavorNameValid(f.Name) {
+			return fmt.Errorf("profile %s: flavor name %q must match ^[a-z][a-z0-9-]{0,62}[a-z0-9]$ and not be default", p.ID(), f.Name)
+		}
+		if seen[f.Name] {
+			return fmt.Errorf("profile %s: flavor %q is defined twice", p.ID(), f.Name)
+		}
+		seen[f.Name] = true
+		if f.SetCount() == 0 {
+			return fmt.Errorf("profile %s: flavor %q must set at least one of model, effort, yolo, env", p.ID(), f.Name)
+		}
+		if hasControl(f.Model) {
+			return fmt.Errorf("profile %s: flavor %q: model must not contain control characters", p.ID(), f.Name)
+		}
+		// An effort is passed as a launch argument, some harnesses take it as a TOML
+		// string; whether the harness accepts the value is a fit check (FR-014).
+		if hasControl(f.Effort) {
+			return fmt.Errorf("profile %s: flavor %q: effort must not contain control characters", p.ID(), f.Name)
+		}
+		names := map[string]bool{}
+		for _, e := range f.Env {
+			if err := validateExtraEnv(e); err != nil {
+				return fmt.Errorf("profile %s: flavor %q: %w", p.ID(), f.Name, err)
+			}
+			if names[e.Name] {
+				return fmt.Errorf("profile %s: flavor %q: env %q is listed twice", p.ID(), f.Name, e.Name)
+			}
+			names[e.Name] = true
+		}
+	}
+	return nil
+}
+
+// hasControl reports whether s holds a control character. A model is passed to
+// some harnesses as a TOML string argument (spec 004 FR-016); a control character
+// cannot be one, and no model name has one.
+func hasControl(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+// validateExtraEnv applies the FR-028 rules to one variable: a safe shell name;
+// references pass through after parsing; literals get the prefix check always and
+// the length check unless marked literal.
+func validateExtraEnv(e ExtraEnvVar) error {
+	// The name becomes an assignment target / export / unset in the generated
+	// wrapper; a name with shell metacharacters would inject code, so validate it
+	// on every load, not just on the CLI path (FR-028b).
+	if !secret.ValidEnvVarName(e.Name) {
+		return fmt.Errorf("env name %q must match [A-Za-z_][A-Za-z0-9_]*", e.Name)
+	}
+	if !secret.IsReference(e.Value) {
+		if err := secret.ValidateValue(e.Value, e.Literal); err != nil {
+			return fmt.Errorf("env %q: %w", e.Name, err)
+		}
+		return nil
+	}
+	if _, err := secret.ParseReference(e.Value); err != nil {
+		return fmt.Errorf("env %q: %w", e.Name, err)
+	}
+	return nil
 }
 
 // ID returns the canonical "<harness>/<name>" identifier used in messages.
@@ -147,12 +311,8 @@ func (p *Profile) Validate() error {
 	if err := ValidateIcon(p.Icon); err != nil {
 		return fmt.Errorf("profile %s: %w", p.ID(), err)
 	}
-	// A model is passed to some harnesses as a TOML string argument (spec 004
-	// FR-016); a control character cannot be one, and no model name has one.
-	for _, r := range p.Model {
-		if r < 0x20 || r == 0x7f {
-			return fmt.Errorf("profile %s: model must not contain control characters", p.ID())
-		}
+	if hasControl(p.Model) {
+		return fmt.Errorf("profile %s: model must not contain control characters", p.ID())
 	}
 	if p.Share != "" && !p.Share.Valid() {
 		return fmt.Errorf("profile %s: share level %q must be all, content or none", p.ID(), p.Share)
@@ -185,21 +345,16 @@ func (p *Profile) Validate() error {
 	// Extra env: references pass through; literals get the FR-028 checks (prefix
 	// always; length unless marked literal).
 	for _, e := range p.ExtraEnv {
-		// The name becomes an assignment target / export / unset in the generated
-		// wrapper; a name with shell metacharacters would inject code, so validate it
-		// on every load, not just on the CLI path (FR-028b).
-		if !secret.ValidEnvVarName(e.Name) {
-			return fmt.Errorf("profile %s: extra env name %q must match [A-Za-z_][A-Za-z0-9_]*", p.ID(), e.Name)
+		if err := validateExtraEnv(e); err != nil {
+			return fmt.Errorf("profile %s: extra %w", p.ID(), err)
 		}
-		if !secret.IsReference(e.Value) {
-			if err := secret.ValidateValue(e.Value, e.Literal); err != nil {
-				return fmt.Errorf("profile %s: extra env %q: %w", p.ID(), e.Name, err)
-			}
-			continue
-		}
-		if _, err := secret.ParseReference(e.Value); err != nil {
-			return fmt.Errorf("profile %s: extra env %q: %w", p.ID(), e.Name, err)
+		// Spec 007 FR-009, FR-012: the flavor contract names and the wrapper's
+		// temporaries belong to the wrapper; a profile variable of such a name would
+		// pass APROFILE_FLAVOR on, publish a flavor that does not apply, or override
+		// the flavor selection.
+		if why := ReservedVarReason(e.Name); why != "" {
+			return fmt.Errorf("profile %s: extra env %q %s", p.ID(), e.Name, why)
 		}
 	}
-	return nil
+	return p.validateFlavors()
 }

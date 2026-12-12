@@ -55,6 +55,10 @@ type profileJSON struct {
 	// Feature 004: whether the profile folder's placed launch entries are current:
 	// synced | stale | unknown (FR-020a).
 	FolderSync string `json:"folder_sync"`
+	// Spec 007: the profile's yolo setting and its flavors, chosen per start with
+	// APROFILE_FLAVOR (flavor list --json shape). Neither lives in the folder.
+	Yolo    bool         `json:"yolo"`
+	Flavors []flavorJSON `json:"flavors"`
 }
 
 type listJSON struct {
@@ -198,8 +202,12 @@ type showJSON struct {
 	// Folder reports whether the profile folder is self-contained (spec 004 FR-020).
 	Folder *launch.FolderReport `json:"folder,omitempty"`
 	// Problems lists where the profile does not fit its harness definition (FR-006):
-	// an undeclared auth kind, or a model or endpoint the harness has no variable for.
+	// an undeclared auth kind, a model or endpoint the harness has no variable for, or
+	// a yolo or flavor setting the harness does not take (spec 007).
 	Problems []string `json:"problems"`
+	// FlavorNotes lists, as information, the flavor variables the folder's settings
+	// file also sets; the file's value wins over the flavor's (spec 007 FR-021).
+	FlavorNotes []string `json:"flavor_notes"`
 }
 
 type hookSetJSON struct {
@@ -227,7 +235,7 @@ func runShow(cmd *cobra.Command, ref string, asJSON bool) error {
 	go func() { creds <- a.credentialStatus(p, def, true) }()
 	pj, statusErr := a.profileToJSONErr(p)
 	sj := showJSON{FormatVersion: schemaVersion, profileJSON: pj, HookSets: []hookSetJSON{}, HomeEscapes: []harness.HomeEscape{}, UnborrowedDefaultEntries: []string{},
-		Problems: []string{}}
+		Problems: []string{}, FlavorNotes: []string{}}
 	sj.Credentials = <-creds
 	sj.HasCredentials = sj.Credentials.Present
 	fit := map[string]wrapper.FitIssue{}
@@ -249,6 +257,10 @@ func runShow(cmd *cobra.Command, ref string, asJSON bool) error {
 		}
 		sj.Entries = entries
 		sj.SettingsDiffer = len(layer.SettingsDiffer(entries)) > 0
+		leftOut := func(name string) bool { return wrapper.FlavorVarReason(p, def, name) != "" }
+		for _, o := range launch.FlavorFolderOverrides(p, def, launch.ReadDoc(def, sj.ConfigDir), leftOut) {
+			sj.FlavorNotes = append(sj.FlavorNotes, o.Text())
+		}
 		var ferr error
 		folderSt, ferr = a.folderStatus(p, def)
 		fr := folderSt.Folder()
@@ -324,6 +336,9 @@ func runShow(cmd *cobra.Command, ref string, asJSON bool) error {
 	fmt.Fprintf(a.out, "  wrapper:        %s [%s]\n", pj.WrapperPath, pj.WrapperStatus)
 	if sj.Folder != nil {
 		printFolder(a, p, def, folderSt, *sj.Folder)
+	}
+	if def != nil {
+		printYoloAndFlavors(a, p, def, sj.FlavorNotes)
 	}
 	var sets []string
 	for _, hs := range sj.HookSets {
@@ -440,6 +455,9 @@ func (a *app) profileToJSONErr(p *profile.Profile) (profileJSON, error) {
 		ShareDescription: levelDescription(p.ShareLevel()),
 		ShareImplicit:    p.ShareImplicit,
 		HistoryGroup:     p.HistoryGroup,
+
+		Yolo:    p.Yolo,
+		Flavors: flavorsToJSON(p),
 	}
 	if def != nil {
 		// list does not call the auth-status hook (one hook call per profile would slow
@@ -456,16 +474,22 @@ func (a *app) profileToJSONErr(p *profile.Profile) (profileJSON, error) {
 		}
 	}
 	for _, e := range p.ExtraEnv {
-		ej := extraEnvJSON{Name: e.Name}
-		if !e.Literal && secret.IsReference(e.Value) {
-			ej.Kind = "reference"
-			ej.Reference = e.Value
-		} else {
-			ej.Kind = "literal" // value withheld (FR-028: no secret values in --json)
-		}
-		pj.ExtraEnv = append(pj.ExtraEnv, ej)
+		pj.ExtraEnv = append(pj.ExtraEnv, toExtraEnvJSON(e))
 	}
 	return pj, statusErr
+}
+
+// toExtraEnvJSON describes a variable for --json: a reference with its text, a
+// literal without its value (FR-028: no secret values in --json).
+func toExtraEnvJSON(e profile.ExtraEnvVar) extraEnvJSON {
+	ej := extraEnvJSON{Name: e.Name}
+	if !e.Literal && secret.IsReference(e.Value) {
+		ej.Kind = "reference"
+		ej.Reference = e.Value
+	} else {
+		ej.Kind = "literal"
+	}
+	return ej
 }
 
 // printFolder prints show's folder lines (contracts/cli.md): self-containment,
@@ -491,6 +515,50 @@ func printFolder(a *app, p *profile.Profile, def *harness.Definition, st launch.
 			what = "env " + name
 		}
 		fmt.Fprintf(a.out, "%s%s: %s (%s)\n", label, e.File, what, short)
+	}
+}
+
+// printYoloAndFlavors prints show's yolo line and flavors block (spec 007 FR-001,
+// FR-021, contracts/cli.md). Yolo on is wrapper-only, because a start without the
+// wrapper does not apply it; yolo off means only that the wrapper adds no bypass
+// option. The line is left out for a harness without a yolo option unless a stored
+// yolo exists, which its fit issue then explains. Flavors apply only through the
+// wrapper: each is listed with the settings it sets, any setting the harness does
+// not take, and, as information, variables the folder's settings file also sets.
+func printYoloAndFlavors(a *app, p *profile.Profile, def *harness.Definition, notes []string) {
+	issues := wrapper.FlavorIssues(p, def)
+	switch {
+	case !def.CarriesYolo() && !p.Yolo:
+	case !def.CarriesYolo():
+		for _, fi := range issues {
+			if fi.Field == "yolo" {
+				fmt.Fprintf(a.out, "  yolo:           on (%s; fix: %s)\n", fi.Detail, fi.Fix)
+			}
+		}
+	case p.Yolo:
+		fmt.Fprintf(a.out, "  yolo:           on (wrapper-only: %s %s)\n", def.Name, def.Yolo.Description)
+	default:
+		fmt.Fprintln(a.out, "  yolo:           off (the wrapper adds no bypass option; the harness's own settings may still skip prompts)")
+	}
+	if len(p.Flavors) == 0 {
+		return
+	}
+	fmt.Fprintln(a.out, "  flavors (apply only through the wrapper, chosen with APROFILE_FLAVOR):")
+	for _, f := range sortedFlavors(p) {
+		fmt.Fprintf(a.out, "    %s: %s\n", f.Name, describeFlavor(f))
+		// FR-001: say what yolo does when only the flavor turns it on.
+		if f.Yolo != nil && *f.Yolo && !p.Yolo && def.CarriesYolo() {
+			fmt.Fprintf(a.out, "      yolo: %s %s\n", def.Name, def.Yolo.Description)
+		}
+		prefix := "flavor " + f.Name + ": "
+		for _, fi := range issues {
+			if strings.HasPrefix(fi.Field, "flavor:"+f.Name+":") {
+				fmt.Fprintf(a.out, "      %s; fix: %s\n", strings.TrimPrefix(fi.Message, prefix), fi.Fix)
+			}
+		}
+	}
+	for _, n := range notes {
+		fmt.Fprintf(a.out, "    note: %s\n", n)
 	}
 }
 

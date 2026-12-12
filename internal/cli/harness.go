@@ -226,6 +226,15 @@ func runHarnessShow(cmd *cobra.Command, name string, asJSON bool) error {
 	line("auth_kinds", "folder_key", strings.Join(folderKinds, ", "))
 	line("launch_clear", "launch_clear", strings.Join(d.LaunchClear, ", "))
 	line("model_arg", "model_arg", strings.Join(d.ModelArg, " "))
+	// Spec 007: how the harness takes a flavor's model, an effort value and yolo.
+	line("flavor_model_arg", "flavor_model_arg", strings.Join(d.FlavorModelArg, " "))
+	line("effort_arg", "effort_arg", strings.Join(d.EffortArg, " "))
+	line("effort_values", "effort_values", strings.Join(d.EffortValues, ", "))
+	if d.Yolo != nil {
+		line("yolo", "yolo", strings.Join(d.Yolo.Args, " "))
+		line("yolo", "yolo.permission_options", strings.Join(d.YoloPermissionOptions(), ", "))
+		line("yolo", "yolo.description", d.Yolo.Description)
+	}
 
 	// Spec 003: the history entries a history group links, or that there are none.
 	if hist := d.HistoryRules(); len(hist) > 0 {

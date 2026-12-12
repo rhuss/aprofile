@@ -58,6 +58,10 @@ type copyReportJSON struct {
 	// when the source is a member and the target's harness has a group of that name.
 	HistoryGroup     string `json:"history_group"`
 	HistoryGroupHint string `json:"history_group_hint,omitempty"`
+	// Spec 007 (FR-023): a cross-harness copy carried the source's yolo to a target
+	// whose harness takes it; YoloDescription says what yolo does there.
+	YoloCarried     bool   `json:"yolo_carried,omitempty"`
+	YoloDescription string `json:"yolo_description,omitempty"`
 }
 
 type copyFlags struct {
@@ -347,8 +351,12 @@ func runCopy(cmd *cobra.Command, srcRef, dstRef string, f *copyFlags) (err error
 		report.SkillsReport = skillsReport
 	} else {
 		report.Mode = "cross-harness"
-		applyCrossHarnessSettings(target, src, f, auth, targetExists)
-		report.DroppedSettings = droppedCrossSettings(src)
+		applyCrossHarnessSettings(target, src, dstDef, f, auth, targetExists)
+		report.DroppedSettings = droppedCrossSettings(src, dstDef, targetExists)
+		if src.Yolo && dstDef.CarriesYolo() && !targetExists {
+			report.YoloCarried = true
+			report.YoloDescription = dstDef.Yolo.Description
+		}
 		report.OwnedNotConverted = ownedNotConverted(srcDef, srcConfigDir)
 		// MCP conversion through the neutral record.
 		mcpRep, err := convertMCP(srcDef, dstDef, srcConfigDir, dstConfigDir, f.overwrite)
@@ -397,15 +405,19 @@ func applySameHarnessSettings(target, src *profile.Profile, f *copyFlags) {
 	target.Endpoint = src.Endpoint
 	target.ExtraEnv = cloneExtra(src.ExtraEnv)
 	target.HerdrAgent = src.HerdrAgent
+	// Spec 007 FR-023: the same harness takes the same flavors and yolo.
+	target.Yolo = src.Yolo
+	target.Flavors = cloneFlavors(src.Flavors)
 	// Primary is not carried; an overwritten target keeps its own primary flag.
 }
 
 // applyCrossHarnessSettings carries label/color/icon only and drops auth/model/endpoint
-// /extra (FR-033b). The auth was resolved and validated up front (resolveCopyAuth): a
+// /extra and flavors (FR-033b, spec 007 FR-023); yolo is carried when the target
+// harness takes it. The auth was resolved and validated up front (resolveCopyAuth): a
 // new target gets the target default auth kind unless --auth, with the --auth-key
 // reference; an overwritten target keeps its existing model/endpoint/extra, and its
 // auth unless --auth or --auth-key is set.
-func applyCrossHarnessSettings(target, src *profile.Profile, f *copyFlags, auth copyAuth, targetExists bool) {
+func applyCrossHarnessSettings(target, src *profile.Profile, dstDef *harness.Definition, f *copyFlags, auth copyAuth, targetExists bool) {
 	target.Label = pick(f.label, src.Label)
 	target.Color = pick(f.color, src.Color)
 	target.Icon = pick(f.icon, src.Icon)
@@ -417,10 +429,19 @@ func applyCrossHarnessSettings(target, src *profile.Profile, f *copyFlags, auth 
 		target.Model = ""
 		target.Endpoint = ""
 		target.ExtraEnv = nil
+		// Spec 007 FR-023: flavors hold the source harness's model names and effort
+		// values, so they are never carried (an overwritten target keeps its own).
+		target.Flavors = nil
+		// Yolo is carried where the target harness takes it; an overwritten target
+		// keeps its own, like its model and flavors.
+		target.Yolo = src.Yolo && dstDef.CarriesYolo()
 	}
 }
 
-func droppedCrossSettings(src *profile.Profile) []string {
+// droppedCrossSettings lists the source settings a cross-harness copy leaves out.
+// Yolo is left out when the target harness takes none, or when an existing target
+// keeps its own (spec 007 FR-023).
+func droppedCrossSettings(src *profile.Profile, dstDef *harness.Definition, targetExists bool) []string {
 	var d []string
 	if src.Model != "" {
 		d = append(d, "model")
@@ -433,6 +454,12 @@ func droppedCrossSettings(src *profile.Profile) []string {
 	}
 	if len(src.ExtraEnv) > 0 {
 		d = append(d, "extra_env")
+	}
+	if len(src.Flavors) > 0 {
+		d = append(d, "flavors")
+	}
+	if src.Yolo && (!dstDef.CarriesYolo() || targetExists) {
+		d = append(d, "yolo")
 	}
 	return d
 }
@@ -745,6 +772,10 @@ func printCopyReport(a *app, r copyReportJSON) {
 	if len(r.DroppedSettings) > 0 {
 		fmt.Fprintf(a.out, "  dropped settings: %s\n", strings.Join(r.DroppedSettings, ", "))
 	}
+	if r.YoloCarried {
+		h, _, _ := strings.Cut(r.Target, "/")
+		fmt.Fprintf(a.out, "  yolo carried: on %s it %s\n", h, r.YoloDescription)
+	}
 	for _, o := range r.OwnedNotConverted {
 		fmt.Fprintf(a.out, "  owned entry not converted: %s\n", o)
 	}
@@ -850,6 +881,23 @@ func cloneRefs(in map[string]secret.Reference) map[string]secret.Reference {
 	out := make(map[string]secret.Reference, len(in))
 	for k, v := range in {
 		out[k] = v
+	}
+	return out
+}
+
+// cloneFlavors deep-copies flavors, so editing the copy never changes the source.
+func cloneFlavors(in []profile.Flavor) []profile.Flavor {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]profile.Flavor, len(in))
+	for i, f := range in {
+		out[i] = f
+		out[i].Env = cloneExtra(f.Env)
+		if f.Yolo != nil {
+			y := *f.Yolo
+			out[i].Yolo = &y
+		}
 	}
 	return out
 }

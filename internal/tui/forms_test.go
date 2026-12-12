@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -464,5 +465,125 @@ func TestProfileFormEscAborts(t *testing.T) {
 	press(t, f, tea.KeyDown, tea.KeyDown, tea.KeyEsc)
 	if f.State != huh.StateAborted {
 		t.Fatalf("state = %v, want aborted", f.State)
+	}
+}
+
+// Spec 007 T037: the yolo toggle and the flavor form.
+
+func TestProfileFormYoloToggle(t *testing.T) {
+	cfg := fullProfileConfig()
+	cfg.SupportsYolo = true
+	v := FormValues{}
+	f := newProfileForm(cfg, &v)
+	start(t, f)
+	got := walk(t, f, tea.KeyDown)
+	i := slices.Index(got, "primary")
+	if i < 0 || i+1 >= len(got) || got[i+1] != "yolo" {
+		t.Fatalf("down walk = %v, want yolo right after primary in the Launch section", got)
+	}
+	// Without a yolo option the toggle is not offered.
+	v = FormValues{}
+	f = newProfileForm(fullProfileConfig(), &v)
+	start(t, f)
+	if slices.Contains(walk(t, f, tea.KeyDown), "yolo") {
+		t.Error("the yolo toggle is offered for a harness without a yolo option")
+	}
+}
+
+func flavorCfg(validate func(FlavorValues) error) FlavorFormConfig {
+	return FlavorFormConfig{EffortValues: []string{"low", "high"}, HasModel: true, HasYolo: true, Validate: validate}
+}
+
+func TestFlavorFormRows(t *testing.T) {
+	v := FlavorValues{}
+	f := newFlavorForm(flavorCfg(nil), &v, "")
+	start(t, f)
+	if got, want := walk(t, f, tea.KeyDown), []string{"name", "model", "effort", "yolo", "env"}; !slices.Equal(got, want) {
+		t.Fatalf("down walk = %v, want %v", got, want)
+	}
+	// A harness without the options shows neither model, effort nor yolo.
+	v = FlavorValues{}
+	f = newFlavorForm(FlavorFormConfig{}, &v, "")
+	start(t, f)
+	if got, want := walk(t, f, tea.KeyDown), []string{"name", "env"}; !slices.Equal(got, want) {
+		t.Fatalf("minimal walk = %v, want %v", got, want)
+	}
+	// Editing a flavor keeps its name.
+	v = FlavorValues{Name: "deep"}
+	cfg := flavorCfg(nil)
+	cfg.Editing = "deep"
+	f = newFlavorForm(cfg, &v, "")
+	start(t, f)
+	if got := walk(t, f, tea.KeyDown); slices.Contains(got, "name") {
+		t.Errorf("an edited flavor's name is editable: %v", got)
+	}
+}
+
+// The effort choices are the definition's values (plus "not set").
+func TestFlavorFormEffortValues(t *testing.T) {
+	v := FlavorValues{}
+	f := newFlavorForm(flavorCfg(nil), &v, "")
+	start(t, f)
+	for i := 0; i < 5 && focused(f) != "effort"; i++ {
+		press(t, f, tea.KeyDown)
+	}
+	var seen []string
+	for i := 0; i < 3; i++ {
+		press(t, f, tea.KeyRight)
+		seen = append(seen, v.Effort)
+	}
+	// The inline select cycles through "not set" and exactly the given values.
+	if !slices.Equal(seen, []string{"low", "high", ""}) {
+		t.Errorf("effort choices after right presses = %q, want low, high, then not set", seen)
+	}
+}
+
+// The form refuses what the CLI refuses, on submit only: from the variables field
+// the user can always go back, a refused submit opens the form again with the CLI's
+// message and the values kept, and an abort stops without validating.
+func TestFlavorFormValidatesOnSubmit(t *testing.T) {
+	v := FlavorValues{Name: "deep"}
+	f := newFlavorForm(flavorCfg(func(FlavorValues) error { return errors.New("refused") }), &v, "")
+	start(t, f)
+	for i := 0; i < 6 && focused(f) != "env"; i++ {
+		press(t, f, tea.KeyDown)
+	}
+	if focused(f) != "env" {
+		t.Fatalf("focus = %q, want env", focused(f))
+	}
+	press(t, f, tea.KeyShiftTab)
+	if focused(f) == "env" {
+		t.Error("the variables field does not let the user go back")
+	}
+
+	var calls []FlavorValues
+	cfg := flavorCfg(func(fv FlavorValues) error {
+		calls = append(calls, fv)
+		if len(calls) == 1 {
+			return errors.New("effort turbo is not accepted by claude; accepted: low, high")
+		}
+		return nil
+	})
+	cfg.Values = FlavorValues{Name: "deep", Model: "turbo-model"}
+	var views []string
+	got, ok, err := runFlavorFormLoop(cfg, func(f *huh.Form) (bool, error) {
+		start(t, f)
+		views = append(views, f.View())
+		return true, nil
+	})
+	if err != nil || !ok {
+		t.Fatalf("loop: ok=%v err=%v", ok, err)
+	}
+	if len(calls) != 2 || calls[0].Model != "turbo-model" || got.Model != "turbo-model" {
+		t.Errorf("validation calls = %+v, result %+v", calls, got)
+	}
+	if len(views) != 2 || strings.Contains(views[0], "Not saved") ||
+		!strings.Contains(views[1], "Not saved") || !strings.Contains(views[1], "turbo") {
+		t.Errorf("the refused submit is not shown on the reopened form:\n%s", strings.Join(views, "\n---\n"))
+	}
+
+	calls = nil
+	if _, ok, err := runFlavorFormLoop(cfg, func(*huh.Form) (bool, error) { return false, nil }); ok || err != nil || len(calls) != 0 {
+		t.Errorf("abort: ok=%v err=%v calls=%d", ok, err, len(calls))
 	}
 }

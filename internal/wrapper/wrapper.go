@@ -58,6 +58,7 @@ func RenderWith(p *profile.Profile, def *harness.Definition, configDir string, o
 
 	m := newModel(p, def, configDir, opts.HookEnv)
 
+	renderSelection(w, p, m)
 	renderCapture(w, m)
 	renderCleanup(w, m)
 	renderConfigEnv(w, def, configDir)
@@ -65,9 +66,192 @@ func RenderWith(p *profile.Profile, def *harness.Definition, configDir string, o
 	renderAuth(w, p, def, m)
 	renderHerdr(w, p)
 	renderLaunch(w, p, m)
-	renderGuardAndExec(w, p, def, configDir, m.modelArgs)
+	renderFlavor(w, p, m)
+	renderDropSources(w, m)
+	renderGuardAndExec(w, p, def, configDir, m)
 
 	return b.String(), nil
+}
+
+// quoteArgs shell-quotes each argument and joins them with spaces.
+func quoteArgs(args []string) string {
+	q := make([]string, len(args))
+	for i, a := range args {
+		q[i] = ShellQuote(a)
+	}
+	return strings.Join(q, " ")
+}
+
+// renderSelection is the wrapper's first section (spec 007 FR-007 to FR-009): it
+// copies APROFILE_FLAVOR into a private variable and unsets it, so the selection is
+// never passed to the harness or a nested start. An empty value and default select
+// no flavor; a name the profile has selects that flavor; any other value stops the
+// start with exit status 2 before every other check (config folder, binary, secret
+// references, pre-launch hook). The value is compared and printed as data only: it
+// is a printf argument, never part of the format.
+func renderSelection(w func(string), p *profile.Profile, m model) {
+	w("# Flavor selection: APROFILE_FLAVOR is consumed here and never passed on.")
+	w(fmt.Sprintf(`%s="${%s-}"`, flavorTemp, flavorSelectVar))
+	w("unset " + flavorSelectVar)
+	w(fmt.Sprintf(`case "${%s}" in`, flavorTemp))
+	w(fmt.Sprintf("  ''|%s) %s='' ;;", profile.ReservedFlavor, flavorTemp))
+	names := make([]string, len(m.flavors))
+	for i, f := range m.flavors {
+		names[i] = f.name
+	}
+	if len(names) > 0 {
+		w("  " + quotePatterns(names) + ") ;;")
+	}
+	have := "it has no flavors"
+	if len(names) > 0 {
+		have = "its flavors: " + strings.Join(names, ", ")
+	}
+	w("  *)")
+	// The value comes from the caller: control characters never reach the terminal.
+	w(fmt.Sprintf(`    case "${%s}" in *[![:print:]]*) %s='(a name with unprintable characters)' ;; esac`, flavorTemp, flavorTemp))
+	w(fmt.Sprintf(`    printf '%%s%%s%%s\n' %s "${%s}" %s >&2`,
+		ShellQuote(fmt.Sprintf("aprofile: profile %s has no flavor '", p.ID())),
+		flavorTemp,
+		ShellQuote(fmt.Sprintf("'; %s (after changing flavors, run: aprofile sync)", have))))
+	w("    exit 2")
+	w("    ;;")
+	w("esac")
+	if len(m.flavors) == 0 {
+		w("unset " + flavorTemp)
+	}
+	w("")
+}
+
+// renderFlavor applies the chosen flavor after the profile's launch variables (spec
+// 007 contracts/env-and-wrapper.md steps 8 and 9): its variables (only its own
+// references are resolved, fail-closed), APROFILE_FLAVOR_VARS when it sets
+// variables, APROFILE_ACTIVE_FLAVOR, and the options before the caller's arguments
+// in the order [yolo] [model] [effort]: the yolo option when the effective yolo is
+// on (the profile's, overridden by the flavor's explicit value) and no caller
+// argument already sets the permission mode (permissionPatterns), the flavor's
+// model option or the profile's model arguments (never both), then the flavor's
+// effort option. A wrapper that is not composed keeps its exec line instead
+// (SC-002).
+func renderFlavor(w func(string), p *profile.Profile, m model) {
+	if !m.composed() {
+		return
+	}
+	w("# Harness options before the caller's arguments, in the order [yolo] [model] [effort].")
+	yolo := m.anyYolo()
+	if yolo {
+		// Only the caller's own arguments count, so the scan runs before any option
+		// is added (a harness may refuse its yolo option twice or together with
+		// another permission mode).
+		on := ""
+		if m.yolo {
+			on = "1"
+		}
+		w(fmt.Sprintf("%s=%s", yoloTemp, ShellQuote(on)))
+		w(callerYoloTemp + "=''")
+		w(fmt.Sprintf(`for %s in "$@"; do`, argTemp))
+		w(fmt.Sprintf(`  case "${%s}" in`, argTemp))
+		// After "--" the caller's arguments are operands, not options.
+		w("    --) break ;;")
+		w(fmt.Sprintf("    %s) %s=1 ;;", permissionPatterns(m.permissionOptions), callerYoloTemp))
+		w("  esac")
+		w("done")
+		w("unset " + argTemp)
+	}
+	if len(m.flavors) == 0 {
+		if len(m.modelArgs) > 0 {
+			w("set -- " + quoteArgs(m.modelArgs) + ` "$@"`)
+		}
+	} else {
+		renderFlavorArms(w, p, m, yolo)
+	}
+	if yolo {
+		w(fmt.Sprintf(`if [ -n "${%s}" ] && [ -z "${%s}" ]; then`, yoloTemp, callerYoloTemp))
+		w("  set -- " + quoteArgs(m.yoloArgs) + ` "$@"`)
+		w("fi")
+		w("unset " + yoloTemp + " " + callerYoloTemp)
+	}
+	w("")
+}
+
+// permissionPatterns renders the case patterns of the caller options that already
+// set the permission mode (spec 007 FR-013): each option exactly and, for a long
+// option (one starting with --), also its --opt=value form. A short option matches
+// only exactly; an attached value such as -anever is not recognized. The option is
+// shell-quoted, so only the =* suffix is a pattern.
+func permissionPatterns(options []string) string {
+	var p []string
+	for _, o := range options {
+		p = append(p, ShellQuote(o))
+		if strings.HasPrefix(o, "--") {
+			p = append(p, ShellQuote(o+"=")+"*")
+		}
+	}
+	return strings.Join(p, "|")
+}
+
+// quotePatterns renders literal case patterns: each value shell-quoted, joined by |.
+func quotePatterns(values []string) string {
+	q := make([]string, len(values))
+	for i, v := range values {
+		q[i] = ShellQuote(v)
+	}
+	return strings.Join(q, "|")
+}
+
+// renderFlavorArms renders the case over the chosen flavor (renderFlavor).
+func renderFlavorArms(w func(string), p *profile.Profile, m model, yolo bool) {
+	w(fmt.Sprintf(`case "${%s}" in`, flavorTemp))
+	for _, f := range m.flavors {
+		w("  " + ShellQuote(f.name) + ")")
+		if yolo && f.yolo != nil {
+			on := ""
+			if *f.yolo {
+				on = "1"
+			}
+			w(fmt.Sprintf("    %s=%s", yoloTemp, ShellQuote(on)))
+		}
+		for _, v := range f.vars {
+			if v.ref == nil {
+				w(fmt.Sprintf("    %s=%s", v.name, ShellQuote(v.value)))
+				w("    export " + v.name)
+				continue
+			}
+			// The failure message names the flavor: only this flavor's start needs the
+			// reference.
+			w(strings.TrimSuffix(m.readRef(*v.ref).ResolveShell(v.name, p.ID()+" flavor "+f.name, ShellQuote, "    "), "\n"))
+		}
+		if len(f.vars) > 0 {
+			w(fmt.Sprintf("    %s=%s", flavorVarsVar, ShellQuote(strings.Join(f.names(), " "))))
+			w("    export " + flavorVarsVar)
+		}
+		w(fmt.Sprintf("    %s=%s", activeFlavorVar, ShellQuote(f.name)))
+		w("    export " + activeFlavorVar)
+		if args := f.args(m.modelArgs); len(args) > 0 {
+			w("    set -- " + quoteArgs(args) + ` "$@"`)
+		}
+		w("    ;;")
+	}
+	if len(m.modelArgs) > 0 {
+		w("  *)")
+		w("    set -- " + quoteArgs(m.modelArgs) + ` "$@"`)
+		w("    ;;")
+	}
+	w("esac")
+	w("unset " + flavorTemp)
+}
+
+// renderDropSources unsets the capture temporaries once the profile's and the
+// chosen flavor's references are resolved.
+func renderDropSources(w func(string), m model) {
+	if len(m.sources) == 0 {
+		return
+	}
+	temps := make([]string, len(m.sources))
+	for i, s := range m.sources {
+		temps[i] = srcTemp(s)
+	}
+	w("unset " + strings.Join(temps, " "))
+	w("")
 }
 
 // renderCapture keeps the caller's value of every variable an env: reference reads
@@ -79,31 +263,60 @@ func renderCapture(w func(string), m model) {
 		return
 	}
 	w("# Capture the sources of env: references before anything is cleared.")
+	var dropped []string
 	for _, src := range m.sources {
 		w(fmt.Sprintf(`%s="${%s-}"`, srcTemp(src), src))
+		if !protectedFromFlavorVars(m, src) {
+			dropped = append(dropped, src)
+		}
+	}
+	// Spec 007 SC-006: a value an outer flavor set (named by the inherited
+	// APROFILE_FLAVOR_VARS) is not the caller's own; a reference never passes it into
+	// a nested start. Names the cleanup keeps (m.flavorProtected) stay as captured.
+	if len(dropped) > 0 {
+		w("set -f")
+		w("for _v in ${APROFILE_FLAVOR_VARS:-}; do")
+		w(`  case "${_v}" in`)
+		for _, src := range dropped {
+			w(fmt.Sprintf("    %s) %s='' ;;", ShellQuote(src), srcTemp(src)))
+		}
+		w("  esac")
+		w("done")
+		w("set +f")
+		w("unset _v")
 	}
 	w("")
 }
 
 // renderCleanup clears, unconditionally and without comparing profile names, the
 // launch variables a profile session may have left: every valid name in an inherited
-// APROFILE_SET_VARS (never m.protected or the wrapper's own temporaries), the
+// APROFILE_SET_VARS (never m.protected or the wrapper's own temporaries) or
+// APROFILE_FLAVOR_VARS (never m.flavorProtected or the temporaries), the
 // definition's launch_clear names and this profile's own launch variables (spec 004
-// FR-014). Environ applies the same rule through protectedFromInherited.
+// FR-014). Environ applies the same rules through protectedFromInherited and
+// protectedFromFlavorVars.
 func renderCleanup(w func(string), m model) {
 	w("# Clear the launch variables a profile session may have left (no caller overrides).")
 	w(`_aprofile_prev_setvars="${APROFILE_SET_VARS:-}"`)
+	w(`_aprofile_prev_flavorvars="${APROFILE_FLAVOR_VARS:-}"`)
 	w("set -f")
-	w("for _v in ${_aprofile_prev_setvars}; do")
-	protected := append(append([]string(nil), m.protected...), internalPrefix+"*")
-	w(`  case "${_v}" in`)
-	w("    " + strings.Join(protected, "|") + ") ;;")
-	w(`    ''|[0-9]*|*[!A-Za-z0-9_]*) ;;`)
-	w(`    *) command unset "${_v}" 2>/dev/null || : ;;`)
-	w("  esac")
-	w("done")
+	// Spec 007 FR-009: the names an outer flavor set get the same rule, except that
+	// the env: source of a folder-carried key is cleared (m.flavorProtected).
+	for _, l := range []struct {
+		list      string
+		protected []string
+	}{{"_aprofile_prev_setvars", m.protected}, {"_aprofile_prev_flavorvars", m.flavorProtected}} {
+		protected := append(append([]string(nil), l.protected...), internalPrefix+"*")
+		w(fmt.Sprintf("for _v in ${%s}; do", l.list))
+		w(`  case "${_v}" in`)
+		w("    " + strings.Join(protected, "|") + ") ;;")
+		w(`    ''|[0-9]*|*[!A-Za-z0-9_]*) ;;`)
+		w(`    *) command unset "${_v}" 2>/dev/null || : ;;`)
+		w("  esac")
+		w("done")
+	}
 	w("set +f")
-	w("unset _v _aprofile_prev_setvars")
+	w("unset _v _aprofile_prev_setvars _aprofile_prev_flavorvars")
 	w("unset " + strings.Join(m.clear, " "))
 	w("")
 }
@@ -174,8 +387,9 @@ func renderHerdr(w func(string), p *profile.Profile) {
 }
 
 // renderLaunch sets the launch settings the wrapper carries, unconditionally (a
-// caller's value never overrides them, spec 004 FR-013), exports APROFILE_SET_VARS
-// when the folder does not carry it (FR-014), and drops the capture temporaries.
+// caller's value never overrides them, spec 004 FR-013), and exports
+// APROFILE_SET_VARS when the folder does not carry it (FR-014). The capture
+// temporaries stay until the chosen flavor's references are resolved too.
 func renderLaunch(w func(string), p *profile.Profile, m model) {
 	w("# Launch settings the wrapper carries (always the profile's values).")
 	for _, v := range m.vars {
@@ -190,20 +404,14 @@ func renderLaunch(w func(string), p *profile.Profile, m model) {
 		w("APROFILE_SET_VARS=" + ShellQuote(strings.Join(m.setVars, " ")))
 		w("export APROFILE_SET_VARS")
 	}
-	if len(m.sources) > 0 {
-		temps := make([]string, len(m.sources))
-		for i, s := range m.sources {
-			temps[i] = srcTemp(s)
-		}
-		w("unset " + strings.Join(temps, " "))
-	}
 	w("")
 }
 
 // renderGuardAndExec checks the config dir exists and the binary is available,
 // then execs the harness (FR-026), passing the definition's model_arg before the
-// caller's arguments so a caller's own model flag wins (spec 004 FR-016).
-func renderGuardAndExec(w func(string), p *profile.Profile, def *harness.Definition, configDir string, modelArgs []string) {
+// caller's arguments so a caller's own model flag wins (spec 004 FR-016). A
+// composed wrapper (flavors or yolo) passes them through "$@" (spec 007 FR-011).
+func renderGuardAndExec(w func(string), p *profile.Profile, def *harness.Definition, configDir string, m model) {
 	w("# Ensure the profile config dir exists before launching.")
 	w(fmt.Sprintf("if [ ! -d %s ]; then", ShellQuote(configDir)))
 	w(fmt.Sprintf("  printf '%%s\\n' %s >&2", ShellQuote(fmt.Sprintf("aprofile: profile %s: config dir %s does not exist; run: aprofile sync", p.ID(), configDir))))
@@ -217,9 +425,13 @@ func renderGuardAndExec(w func(string), p *profile.Profile, def *harness.Definit
 	w("fi")
 	w("")
 	renderPreLaunch(w, p, def, configDir)
+	// A composed wrapper put its options into "$@" already (spec 007); the others
+	// keep the exec line from before flavors, with the profile's model arguments.
 	argv := []string{ShellQuote(def.Binary)}
-	for _, a := range modelArgs {
-		argv = append(argv, ShellQuote(a))
+	if !m.composed() {
+		for _, a := range m.modelArgs {
+			argv = append(argv, ShellQuote(a))
+		}
 	}
 	w(fmt.Sprintf(`exec %s "$@"`, strings.Join(argv, " ")))
 }

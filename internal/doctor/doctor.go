@@ -121,6 +121,7 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store) ([]Finding
 		findings = append(findings, shareFindings(paths, def, p, lib, configDir, hs)...)
 		findings = append(findings, historyPermissionFindings(def, p.ID(), configDir, hs)...)
 		findings = append(findings, launchFindings(paths, def, p, configDir)...)
+		findings = append(findings, flavorFolderFindings(def, p, configDir)...)
 		findings = append(findings, setAsideFindings(paths, p)...)
 		findings = append(findings, binaryFindings(def, p.ID())...)
 		findings = append(findings, wrapperFindings(paths, def, p)...)
@@ -364,8 +365,9 @@ func wrapperFindings(paths *config.Paths, def *harness.Definition, p *profile.Pr
 
 // fitFindings reports, as problems, where a hand-edited profile does not fit its
 // definition (FR-006): an auth kind the definition does not declare (sync refuses
-// the profile) and a model or endpoint the harness has no variable for (the wrapper
-// drops it).
+// the profile), a model or endpoint the harness has no variable for, and a yolo or
+// flavor setting the harness does not take (spec 007 FR-014); the wrapper drops
+// each of the latter.
 func fitFindings(def *harness.Definition, p *profile.Profile) []Finding {
 	var out []Finding
 	for _, fi := range wrapper.FitIssues(p, def) {
@@ -715,6 +717,20 @@ func setAsideFindings(paths *config.Paths, p *profile.Profile) []Finding {
 		out = append(out, Finding{Profile: p.ID(), Severity: SeverityInfo,
 			Message: fmt.Sprintf("set-aside history from a history group join: %s (%d items); the harness never reads it", r.Dir, len(r.Items)),
 			Fix:     "move items back by hand if you need them; aprofile remove --purge deletes it with the profile"})
+	}
+	return out
+}
+
+// flavorFolderFindings reports, as information, each flavor variable that the env
+// block of the folder's settings file also sets (spec 007 FR-021): the harness
+// applies the file's value over the one the wrapper sets for the flavor. Names
+// only, never values. Flavor settings the harness does not take are problems,
+// reported through fitFindings.
+func flavorFolderFindings(def *harness.Definition, p *profile.Profile, configDir string) []Finding {
+	var out []Finding
+	leftOut := func(name string) bool { return wrapper.FlavorVarReason(p, def, name) != "" }
+	for _, o := range launch.FlavorFolderOverrides(p, def, launch.ReadDoc(def, configDir), leftOut) {
+		out = append(out, Finding{Profile: p.ID(), Severity: SeverityInfo, Message: o.Text(), Fix: o.Fix(p.ID())})
 	}
 	return out
 }

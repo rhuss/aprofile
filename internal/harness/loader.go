@@ -311,6 +311,9 @@ func validate(d *Definition) (field, msg string) {
 	if field, msg := validateLaunchFields(d); msg != "" {
 		return field, msg
 	}
+	if field, msg := validateFlavorFields(d); msg != "" {
+		return field, msg
+	}
 	if msg := validateHistoryLinkPermissions(d); msg != "" {
 		return "history_link_permissions", msg
 	}
@@ -794,7 +797,7 @@ var allFieldNames = []string{
 	"config_patches", "mcp", "skills_location", "plugin_mechanism",
 	"capabilities", "exec_hook", "default_locations", "share_policy", "hooks", "home_escapes",
 	"backends", "history_note", "folder_launch", "launch_clear", "model_arg",
-	"history_link_permissions",
+	"history_link_permissions", "flavor_model_arg", "effort_arg", "effort_values", "yolo",
 }
 
 func asFieldError(err error) (fieldError, bool) {

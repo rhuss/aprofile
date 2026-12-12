@@ -60,7 +60,9 @@ func (s *Store) Load(harness, name string) (*Profile, error) {
 	}
 	p, err := decodeProfile(data, harness, name)
 	if err != nil {
-		return nil, err
+		// A hand-edited file that breaks a rule makes the whole profile unloadable
+		// (every command on it fails), so the message names the file to fix.
+		return nil, fmt.Errorf("%w (fix or remove it in %s)", err, path)
 	}
 	s.warn(p.LoadWarnings)
 	return p, nil

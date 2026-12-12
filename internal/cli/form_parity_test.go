@@ -164,3 +164,183 @@ func TestFormGroupChoiceMatchesFlag(t *testing.T) {
 		t.Errorf("edit form pre-fill group = %q", got)
 	}
 }
+
+// Spec 007 T037: the yolo toggle gives the same profile as --yolo, the edit form
+// clears it like --no-yolo, and the toggle is offered only where the harness has a
+// yolo option.
+func TestFormYoloMatchesFlag(t *testing.T) {
+	a := newTestApp(t)
+	def, _ := a.set.Get("claude")
+	if err := createProfileFromFlags(a, def, "claude", "viaflags", &profileFlags{authKind: "oauth-login", share: "none", yolo: true}); err != nil {
+		t.Fatalf("flag add: %v", err)
+	}
+	formF := &profileFlags{}
+	applyFormValues(formF, tui.FormValues{AuthKind: "oauth-login", Share: "none", Yolo: true})
+	if err := createProfileFromFlags(a, def, "claude", "viaform", formF); err != nil {
+		t.Fatalf("form add: %v", err)
+	}
+	pFlag, _ := a.store.Load("claude", "viaflags")
+	pForm, _ := a.store.Load("claude", "viaform")
+	pFlag.Name, pForm.Name = "", ""
+	if !pForm.Yolo || !reflect.DeepEqual(pFlag, pForm) {
+		t.Errorf("form and flag add differ:\nflag: %+v\nform: %+v", pFlag, pForm)
+	}
+	if !formEditDefaults(pForm).yolo {
+		t.Error("the edit form is not pre-filled with yolo on")
+	}
+	p, _ := a.store.Load("claude", "viaform")
+	cmd := &cobra.Command{}
+	cmd.SetOut(io.Discard)
+	v := formValuesFromFlags(formEditDefaults(p))
+	v.Yolo = false
+	if err := applyEditForm(a, cmd, p, def, v); err != nil {
+		t.Fatalf("edit form: %v", err)
+	}
+	if p, _ := a.store.Load("claude", "viaform"); p.Yolo {
+		t.Error("turning the toggle off in the edit form did not clear yolo")
+	}
+	if !profileFormConfig(a, def, &profileFlags{}).SupportsYolo {
+		t.Error("claude's form must offer the yolo toggle")
+	}
+	oc, _ := a.set.Get("opencode")
+	if profileFormConfig(a, oc, &profileFlags{}).SupportsYolo {
+		t.Error("opencode's form must not offer the yolo toggle")
+	}
+}
+
+// The flavor form's values give the same flavor as flavor add, it offers the
+// definition's effort values, and its validation refuses what flavor add refuses
+// with the CLI's messages.
+func TestFlavorFormMatchesFlavorAdd(t *testing.T) {
+	flavorSetup(t)
+	mustCLI(t, "flavor", "add", "claude/work", "deep", "--model", "opus", "--effort", "high", "--no-yolo",
+		"--env", "R=env:SRC", "--env-literal", "L="+strings.Repeat("x", 40))
+	a := currentApp(t)
+	p, def, err := loadForFlavor(a, "claude/work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := flavorFormConfig(p, def, nil)
+	if !reflect.DeepEqual(cfg.EffortValues, def.EffortValues) || !cfg.HasModel || !cfg.HasYolo {
+		t.Errorf("form config = %+v", cfg)
+	}
+	v := tui.FlavorValues{Name: "twin", Model: "opus", Effort: "high", Yolo: tui.YoloOff,
+		Env: "R=env:SRC\nliteral L=" + strings.Repeat("x", 40) + "\n"}
+	if err := cfg.Validate(v); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if err := saveFlavorFromForm(a, p, def, v, ""); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	p = loadProfile(t, "claude", "work")
+	deep, _ := p.Flavor("deep")
+	twin, ok := p.Flavor("twin")
+	if !ok {
+		t.Fatalf("twin not stored: %+v", p.Flavors)
+	}
+	same := *twin
+	same.Name = "deep"
+	if !reflect.DeepEqual(*deep, same) {
+		t.Errorf("form flavor differs from flavor add:\nadd:  %+v\nform: %+v", *deep, *twin)
+	}
+	// The edit form is pre-filled with the stored flavor and saves it unchanged.
+	ecfg := flavorFormConfig(p, def, deep)
+	if ecfg.Editing != "deep" || ecfg.Values.Effort != "high" || ecfg.Values.Yolo != tui.YoloOff || !strings.Contains(ecfg.Values.Env, "literal L=") {
+		t.Errorf("edit form pre-fill = %+v", ecfg.Values)
+	}
+	if err := saveFlavorFromForm(a, p, def, ecfg.Values, "deep"); err != nil {
+		t.Fatalf("save unchanged: %v", err)
+	}
+	if again, _ := loadProfile(t, "claude", "work").Flavor("deep"); !reflect.DeepEqual(again, deep) {
+		t.Errorf("saving the unchanged edit form changed the flavor: %+v", again)
+	}
+
+	for _, c := range []struct {
+		v    tui.FlavorValues
+		want string
+	}{
+		{tui.FlavorValues{Name: "bad", Effort: "turbo"}, "effort turbo is not accepted by claude; accepted: low, medium, high, xhigh, max"},
+		{tui.FlavorValues{Name: "bad", Env: "ANTHROPIC_MODEL=x"}, "variable ANTHROPIC_MODEL is managed by aprofile for this profile (model variable); a flavor cannot set it"},
+		{tui.FlavorValues{Name: "deep", Effort: "low"}, "profile claude/work already has flavor deep"},
+		{tui.FlavorValues{Name: "empty"}, "flavor empty must set at least one of"},
+		{tui.FlavorValues{Name: "bad", Env: "no-equals"}, "expected NAME=value (the input is not shown"},
+	} {
+		if err := cfg.Validate(c.v); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("validate %+v: %v, want %q", c.v, err, c.want)
+		}
+	}
+}
+
+// The flavor edit form follows flavor edit (FR-022): a stored setting the
+// definition no longer takes is kept and never blocks an unrelated change, a stored
+// effort it no longer lists stays a choice, and unchanged variables keep their
+// stored values exactly.
+func TestFlavorEditFormKeepsStoredSettings(t *testing.T) {
+	flavorSetup(t)
+	mustCLI(t, "flavor", "add", "claude/work", "deep", "--model", "opus", "--effort", "high",
+		"--env-literal", "L=trailing space ")
+	a := currentApp(t)
+	p, def, err := loadForFlavor(a, "claude/work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deep, _ := p.Flavor("deep")
+	// A harnesses.d override took away the flavor model option and the effort high.
+	d := *def
+	d.FlavorModelArg = nil
+	d.EffortValues = []string{"low", "medium"}
+	cfg := flavorFormConfig(p, &d, deep)
+	if cfg.HasModel || !reflect.DeepEqual(cfg.EffortValues, []string{"low", "medium", "high"}) {
+		t.Fatalf("form config = %+v", cfg)
+	}
+	v := cfg.Values
+	v.Yolo = tui.YoloOn
+	if err := cfg.Validate(v); err != nil {
+		t.Fatalf("an unrelated change is refused: %v", err)
+	}
+	if err := saveFlavorFromForm(a, p, &d, v, "deep"); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	got, _ := loadProfile(t, "claude", "work").Flavor("deep")
+	on := true
+	want := profile.Flavor{Name: "deep", Model: "opus", Effort: "high", Yolo: &on, Env: deep.Env}
+	if !reflect.DeepEqual(*got, want) {
+		t.Errorf("edited flavor = %+v, want %+v", *got, want)
+	}
+	// A changed setting is still checked against the definition.
+	v.Effort = "max"
+	if err := cfg.Validate(v); err == nil || !strings.Contains(err.Error(), "effort max is not accepted") {
+		t.Errorf("a new effort the definition does not list: %v", err)
+	}
+}
+
+// Variables the form's text field cannot show unchanged (a tab, a trailing space)
+// are kept as stored when another variable is edited, and named in the form.
+func TestFlavorEditFormKeepsUnshowableVariables(t *testing.T) {
+	flavorSetup(t)
+	mustCLI(t, "flavor", "add", "claude/work", "deep", "--effort", "high",
+		"--env-literal", "TAB=a\tb", "--env-literal", "EDGE=x ", "--env-literal", "PLAIN=1", "--env-literal", "BAD=a\xffb")
+	a := currentApp(t)
+	p, def, err := loadForFlavor(a, "claude/work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deep, _ := p.Flavor("deep")
+	cfg := flavorFormConfig(p, def, deep)
+	if !reflect.DeepEqual(cfg.KeptEnv, []string{"TAB", "EDGE", "BAD"}) || strings.Contains(cfg.Values.Env, "TAB=") || !strings.Contains(cfg.Values.Env, "literal PLAIN=1") ||
+		!strings.Contains(cfg.KeptEnvRemove, "aprofile flavor edit claude/work deep --unset-env NAME") {
+		t.Fatalf("form: kept %v, text %q", cfg.KeptEnv, cfg.Values.Env)
+	}
+	v := cfg.Values
+	v.Env = "literal PLAIN=2\nNEW=3\n  literal TRAIL=y  \n"
+	if err := saveFlavorFromForm(a, p, def, v, "deep"); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	got, _ := loadProfile(t, "claude", "work").Flavor("deep")
+	want := []profile.ExtraEnvVar{{Name: "TAB", Value: "a\tb", Literal: true}, {Name: "EDGE", Value: "x ", Literal: true},
+		{Name: "PLAIN", Value: "2", Literal: true}, {Name: "BAD", Value: "a\xffb", Literal: true},
+		{Name: "NEW", Value: "3"}, {Name: "TRAIL", Value: "y  ", Literal: true}}
+	if !reflect.DeepEqual(got.Env, want) {
+		t.Errorf("env = %+v, want %+v", got.Env, want)
+	}
+}

@@ -1,7 +1,19 @@
 <!--
 Sync Impact Report
 - Version change: (unversioned template) → 1.0.0 → 1.0.1 → 1.0.2 → 1.0.3 → 1.0.4 → 1.1.0 → 1.2.0
-  → 2.0.0
+  → 2.0.0 → 2.1.0
+- 2.1.0 (MINOR, spec 007-profile-flavors FR-026): Principle V covers flavors. Named flavors
+  chosen at start with `APROFILE_FLAVOR` are part of a profile's fixed settings, not a one-run
+  change; the wrapper consumes `APROFILE_FLAVOR` and never passes it on; the contract variables
+  that describe a chosen flavor (`APROFILE_ACTIVE_FLAVOR`, `APROFILE_FLAVOR_VARS`) exist only
+  while a flavor applies, and every wrapper clears the variables an inherited
+  `APROFILE_FLAVOR_VARS` names. Principle I lists as definition data how a harness takes a
+  flavor's model and an effort as launch arguments, the effort values it accepts, its yolo
+  option, the caller options that already set the permission mode and a description of what
+  yolo does.
+  Modified principles: I, V (titles unchanged). Added/removed sections: none.
+  Follow-up: none; spec 004's statement that a profile's settings are fixed for every launch is
+  qualified in docs/README.md (flavors are fixed settings chosen per start).
 - 2.0.0 (MAJOR, spec 004-corgi-integration FR-024): Principle V's caller-override rule
   (`${VAR:-default}`) is removed and replaced by the single-source rule: a profile's settings are
   fixed for every launch, the folder (or, where it cannot hold a setting or the harness rewrites
@@ -81,8 +93,10 @@ permission presets; documentation MUST make that distinction the first time the 
   schema flavor, skills directory, plugin mechanism and plugin store, hook location and form,
   `$HOME` escapes, the folder locations where the harness reads launch settings, how the wrapper
   passes a setting as a launch argument, whether the folder can carry each auth kind's key
-  (`folder_key`), the launch variable names every wrapper clears (`launch_clear`), capability
-  flags) MUST live in harness definition records, not in Go code
+  (`folder_key`), the launch variable names every wrapper clears (`launch_clear`), how the
+  harness takes a flavor's model and an effort as launch arguments and which effort values it
+  accepts, its yolo option with the caller options that already set the permission mode and a
+  description of what yolo does, capability flags) MUST live in harness definition records, not in Go code
   branching on harness names.
 - Built-in definitions ship as data embedded in the binary and use the same format that users
   load from `harnesses.d`. A user definition MUST be able to override or add a harness without a
@@ -192,6 +206,13 @@ Rationale: wrappers that embed secrets are a stated failure, and generated files
   set, so inherited values never leak into a launch. The config dir variable and the `APROFILE_*`
   contract variables are always set by the wrapper; each wrapper clears the auth variables of
   every auth kind other than its profile's own.
+- Named flavors are part of a profile's fixed settings, not a one-run change: they are defined
+  in the profile, and a start chooses one with `APROFILE_FLAVOR`. The wrapper consumes
+  `APROFILE_FLAVOR` and never passes it on. Contract variables that describe a chosen flavor
+  (`APROFILE_ACTIVE_FLAVOR`, `APROFILE_FLAVOR_VARS`) exist only while a flavor applies, and every
+  wrapper clears the variables an inherited `APROFILE_FLAVOR_VARS` names, so a flavor never
+  leaks into a nested start. Yolo and flavors live in the profile and the wrapper only, never in
+  the profile folder's harness settings.
 - Integration with herdr, corgi and cc-deck is pull-only: aprofile publishes a machine-readable
   registry and a neutral env contract (`APROFILE_*`). aprofile MUST NOT require changes in those
   tools, and MUST NOT import from or write into them.
@@ -263,4 +284,4 @@ Rationale: a bug in this tool damages live accounts; tests are the only safe pla
 - Compliance is reviewed at each spex gate and in code review. Violations are either fixed or
   recorded as justified exceptions in the plan's Complexity Tracking section.
 
-**Version**: 2.0.0 | **Ratified**: 2026-11-02 | **Last Amended**: 2026-11-09
+**Version**: 2.1.0 | **Ratified**: 2026-11-02 | **Last Amended**: 2026-12-12

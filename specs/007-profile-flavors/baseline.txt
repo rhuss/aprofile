@@ -1,0 +1,28 @@
+Baseline for 007-profile-flavors (branch point main at 6e6a3d8), recorded 2026-12-12.
+
+go test ./...: all packages ok (exit 0)
+go vet ./...: clean (exit 0)
+gofmt -l .: internal/tui/forms.go (pre-existing, from commit b32eb22; fixed in T038)
+
+Passing tests per package (go test -json, tests and subtests):
+
+internal/cli          85
+internal/config       21
+internal/doctor       12
+internal/harness     108
+internal/history      19
+internal/hooksets     12
+internal/importer     25
+internal/launch       49
+internal/layer        80
+internal/mcp          92
+internal/profile      21 (1 skipped)
+internal/registry      7
+internal/secret       16
+internal/sync         21
+internal/testutil      6
+internal/tui          26
+internal/wrapper      32
+tests/integration    135 (1 skipped)
+
+Total: 767 passed, 2 skipped, 0 failed

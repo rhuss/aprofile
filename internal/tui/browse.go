@@ -7,7 +7,8 @@ import (
 )
 
 // Action is what the user chose in the browse view. Each one maps to a CLI command
-// (SC-008): ActionAdd->add, ActionEdit->edit, ActionCopy->copy, ActionRemove->remove.
+// (SC-008): ActionAdd->add, ActionEdit->edit, ActionCopy->copy, ActionRemove->remove,
+// ActionFlavors->flavor add|edit|remove (spec 007 FR-022).
 type Action int
 
 const (
@@ -16,6 +17,7 @@ const (
 	ActionEdit
 	ActionCopy
 	ActionRemove
+	ActionFlavors
 )
 
 // BrowseResult is what RunBrowse returns: the chosen action and, for edit/copy/remove,
@@ -25,7 +27,7 @@ type BrowseResult struct {
 	Selected *ProfileRow
 }
 
-const browseHelp = "\n↑/↓ move · a add · e edit · c copy · d remove · q quit\n"
+const browseHelp = "\n↑/↓ move · a add · e edit · f flavors · c copy · d remove · q quit\n"
 
 // browseModel is the bubbletea model for the browse view. It only moves a cursor and
 // records the chosen action; the CLI performs the action through the same operations
@@ -67,6 +69,9 @@ func (m browseModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "d", "r":
 		m.result = BrowseResult{Action: ActionRemove, Selected: m.selected()}
+		return m, tea.Quit
+	case "f":
+		m.result = BrowseResult{Action: ActionFlavors, Selected: m.selected()}
 		return m, tea.Quit
 	}
 	return m, nil

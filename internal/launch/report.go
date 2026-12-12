@@ -68,8 +68,8 @@ func (f FolderReport) StatusText() string {
 	return "self-contained"
 }
 
-// SettingName names a setting for people: model, endpoint, key, or the variable of
-// an extra or hook variable.
+// SettingName names a setting for people: model, endpoint, key, yolo, or the
+// variable of an extra or hook variable.
 func (w WrapperOnly) SettingName() string {
 	if strings.HasPrefix(w.Setting, extraPrefix) || strings.HasPrefix(w.Setting, hookPrefix) {
 		return w.Variable
@@ -105,6 +105,8 @@ func ReasonText(r Reason, p *profile.Profile, def *harness.Definition) string {
 		return "key referenced through a variable aprofile clears"
 	case ReasonHookEnv:
 		return "set by the exec hook's env operation"
+	case ReasonLaunchOption:
+		return "applied as a launch option"
 	case ReasonNoSupport:
 		return fmt.Sprintf("harness %s cannot read it from its folder", def.Name)
 	}

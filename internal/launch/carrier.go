@@ -38,6 +38,8 @@ const (
 	ReasonClearedSource Reason = "cleared-source"
 	// ReasonHookEnv: a variable from the exec hook's env operation.
 	ReasonHookEnv Reason = "hook-env"
+	// ReasonLaunchOption: passed by the wrapper as a launch option (spec 007: yolo).
+	ReasonLaunchOption Reason = "launch-option"
 )
 
 // Setting kinds. Extra variables are "extra:<NAME>", exec-hook variables
@@ -46,8 +48,11 @@ const (
 	KindModel    = "model"
 	KindEndpoint = "endpoint"
 	KindKey      = "key"
-	extraPrefix  = "extra:"
-	hookPrefix   = "hook:"
+	// KindYolo is the profile's yolo setting (spec 007 FR-021): the wrapper adds the
+	// harness's yolo option, which no folder can carry.
+	KindYolo    = "yolo"
+	extraPrefix = "extra:"
+	hookPrefix  = "hook:"
 )
 
 // Setting is one launch setting of a profile with its carrier.
@@ -116,7 +121,7 @@ func DecideWith(p *profile.Profile, def *harness.Definition, doc Doc, hookEnv []
 		variable(KindEndpoint, def.EndpointVar, p.Endpoint, nil)
 	}
 	for _, e := range p.ExtraEnv {
-		variable(extraPrefix+e.Name, e.Name, e.Value, extraRef(e))
+		variable(extraPrefix+e.Name, e.Name, e.Value, ExtraRef(e))
 	}
 	for _, e := range hookEnv {
 		s := Setting{Kind: hookPrefix + e.Name, Variable: e.Name, Value: e.Value, Carrier: CarrierWrapper, Reason: ReasonHookEnv}
@@ -128,13 +133,18 @@ func DecideWith(p *profile.Profile, def *harness.Definition, doc Doc, hookEnv []
 		add(s)
 	}
 	out = append(out, keySettings(p, def, doc, out)...)
+	// Spec 007: the profile's yolo is applied as a launch option, so only a start
+	// through the wrapper has it. Flavors are chosen per start and add no setting.
+	if p.Yolo && def.CarriesYolo() {
+		out = append(out, Setting{Kind: KindYolo, Carrier: CarrierWrapper, Reason: ReasonLaunchOption})
+	}
 	return out
 }
 
-// extraRef returns the parsed reference of a reference-valued extra variable, or nil
-// for a literal (the wrapper's rule: a value that is not a well-formed reference, or
-// one marked literal, is a literal).
-func extraRef(e profile.ExtraEnvVar) *secret.Reference {
+// ExtraRef returns the parsed reference of a reference-valued variable (a profile's
+// extra variable or a flavor's), or nil for a literal: a value that is not a
+// well-formed reference, or one marked literal, is a literal.
+func ExtraRef(e profile.ExtraEnvVar) *secret.Reference {
 	if e.Literal || !secret.IsReference(e.Value) {
 		return nil
 	}
