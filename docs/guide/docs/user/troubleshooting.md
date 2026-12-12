@@ -1,122 +1,247 @@
 # Troubleshoot profiles
 
 <!-- Sources:
-aprofile:README.md:138-142
-aprofile:README.md:104-107,182-188,203
-aprofile:internal/doctor/doctor.go:95-123,200-235,282-305,309-355,370-392,464-481
-aprofile:internal/cli/doctor.go:16-27,30-73
-aprofile:internal/cli/group.go:54-64,138-175,194-220
-aprofile:internal/cli/list_show.go:603-621
-aprofile:internal/cli/list_show.go:275-323
-aprofile:internal/history/join.go:284-327,338-360
-aprofile:internal/config/config.go:268-274
-aprofile:internal/layer/plan.go:54-65
-aprofile:internal/doctor/doctor.go:430-458,501-507,620-632
-aprofile:internal/cli/sync.go:85-110
+aprofile:README.md:86
+aprofile:docs/README.md:28,56,60,99,104,191-193
+aprofile:internal/cli/doctor.go:30-73
+aprofile:internal/doctor/doctor.go:34-48,74-141
+aprofile:internal/doctor/doctor.go:147-205,207-284
+aprofile:internal/doctor/doctor.go:293-374,389-412
+aprofile:internal/doctor/doctor.go:449-507,516-573,575-597
+aprofile:internal/doctor/doctor.go:609-677,719-732,748-783
+aprofile:internal/cli/list_show.go:86-146,225-408,410-466,528-545,799-825
+aprofile:internal/cli/sync.go:69-89,138-151,182-200
+aprofile:internal/sync/path.go:20-45
+aprofile:internal/sync/sync.go:597-610
+aprofile:internal/config/config.go:267-273
+aprofile:internal/history/join.go:305-329,338-365
+aprofile:internal/layer/plan.go:56-65,353-408
+aprofile:internal/layer/tempfiles.go:43-64,88-98
+aprofile:internal/history/group.go:120-131,166
+aprofile:internal/harness/builtin/claude.yaml:344-355
+aprofile:internal/cli/group.go:194-245
+aprofile:internal/cli/history_groups.go:85-96
+aprofile:internal/cli/hooksets.go:304-317,353-358
+aprofile:internal/launch/report.go:161-178
+aprofile:internal/wrapper/fit.go:30-75,197-226
+aprofile:internal/wrapper/shadow.go:31-37
 -->
 
-When a profile behaves differently than expected, inspect its setup and history group first. Then run `doctor` and follow the fix named beside each finding. The commands below use `./bin/aprofile` from the repository checkout root. They use `claude/team`, the `claude/work` profile after the rename in [Manage profiles](manage-profiles.md); use `claude/work` if you have not renamed it.
+When a profile behaves differently than expected, start with what aprofile recorded for it. `show` reports one profile and every configuration entry with its treatment, and `doctor` checks those same records and prints a finding for each problem, with a severity and a fix. Run the commands below as `./bin/aprofile` from the repository checkout root. They use `claude/team`, the `claude/work` profile after the rename in [Manage profiles](manage-profiles.md); use `claude/work` if you have not renamed it.
 
 ## Inspect the profile
 
-`./bin/aprofile show` identifies the profile, shows each configuration entry and its treatment, and reports credential status without exposing credential values. It also shows the `auth-status` result where the harness supports that check.
+`show` prints the harness, name, share level, history group, history line, auth kind, model and endpoint, config directory, and wrapper path with its status. It then prints the folder status, yolo and flavor settings, enabled features, and the hook sets. Every config-directory entry follows, grouped by treatment: private, linked to the default setup, history, the profile's own, managed by hook sets, unclassified, and `$HOME` escapes. An entry whose status is not ok carries that status in brackets.
 
-1. Inspect the profile that is having trouble:
+Credentials are reported without their values: which sources `show` found, whether each auth reference resolves now, and the exec hook's `auth-status` answer where the harness implements that operation. `list` scans every profile at once, with one row per profile and its wrapper status, share level, and history group.
+
+1. Inspect the profile that is having trouble.
+
+   Check: the report identifies `claude/team` and prints no secret value.
 
    ```sh
    ./bin/aprofile show claude/team
    ```
-
-   Check: the report identifies `claude/team`, shows its entry treatments, and does not print secret values.
    <!-- expect: contains "claude/team" -->
+
+2. Scan all profiles when you do not know which one is affected. The status column says `synced` for a wrapper that matches what `sync` writes, `stale` or `missing` when it does not, and `unknown` when the exec hook could not answer. It adds `folder stale` to the status of a stale profile folder, and a line below the table names each leftover wrapper.
+
+   Check: the header names the columns `PROFILE`, `LABEL`, `STATUS`, `SHARE`, and `GROUP`, with one row per profile.
+
+   ```sh
+   ./bin/aprofile list
+   ```
+   <!-- expect: contains "PROFILE" -->
 
 ## Run doctor
 
-`doctor` checks profile configuration, wrappers, the harness binary, references, authentication status, and history-group links. Findings include a severity and a suggested fix. Only problems affect the command's exit status.
+`doctor` checks installation-wide conditions and every profile. The installation-wide checks cover the bin directory on `PATH`, wrapper shadowing, and a declared exec hook that is not on `PATH`. At the profile level it reports stale or missing wrappers, a missing harness binary, a failing `env` operation, the `auth-status` result, unclassified config-directory entries, and state or credentials entries that are links. It also reports linked entries a harness replaced with a real file, managed hook entries edited by hand, and missing hook sets and scripts. Unresolvable references, leftover wrappers, profile settings a definition does not declare, and the profile folder's launch settings are reported as well. Definition-level checks report invalid harness definitions and hook sets, and deprecated or catch-all classification rules. History groups add findings for a missing store, a member whose history entry is not a link, and a member whose settings lack the rule that lets the harness write through the history link.
 
-1. Run the check:
+Each finding names the affected profile when it has one, a severity of `problem` or `info`, and a fix where one exists. The text output prints `info: ` in front of an informational finding, and prints each fix on its own line after the message. The exit status counts problems only, so informational findings do not fail the command. `--json` emits the same findings with the fields `profile`, `severity`, `message`, and `fix`.
+
+1. Run the check.
+
+   Check: the output pairs each finding with its fix, or prints `no problems found`.
 
    ```sh
    ./bin/aprofile doctor
    ```
-
-   Check: the output lists findings and their fixes, or reports `no problems found`.
    <!-- expect: matches /no problems found|fix:/ -->
+
+2. Read the findings as JSON when you script the check. The document carries a format version and a list of findings.
+
+   Check: every finding carries a `severity` of `problem` or `info`.
+
+   ```sh
+   ./bin/aprofile doctor --json
+   ```
+   <!-- expect: matches /"severity": "(problem|info)"/ -->
 
 ## Follow a reported fix
 
-Start with the fix printed beside the finding. These common cases explain what the report means and what to do next.
+Start with the fix printed beside the finding. The cases below explain what the common findings mean and what to do next.
 
-1. If aprofile's bin directory is missing from `PATH`, or a wrapper is missing or stale, run sync. If another executable shadows a wrapper, remove or move the executable named by the finding so the aprofile wrapper can be found first.
+1. Run sync when the bin directory is missing from `PATH`, or a wrapper is missing or stale. `sync` writes one wrapper per profile, prepares each config directory, places hook sets, publishes the registry, and manages the `PATH` block. It adds a marked block to your shell startup file, or prints the line to add by hand when it cannot edit the file. Open a new shell after it adds the block. A stale wrapper is one whose content differs from what `sync` would write, so the finding and the fix use the same comparison.
+
+   Check: sync exits 0; when it has nothing left to do it reports `already up to date (0 changes)`.
 
    ```sh
    ./bin/aprofile sync
    ```
-
-   Check: sync updates wrappers and its managed `PATH` block where needed.
    <!-- expect: exit 0 -->
 
-2. If `doctor` reports that the harness binary is missing, install that harness. If an `auth-status` finding says credentials are missing, run `./bin/aprofile login <harness>/<name>`. If the status is unknown, verify that profile's login. For a failed auth-status hook, use the command in the finding to inspect the hook.
+   When you script the check, add `--require-path`: sync then exits non-zero if it could not put its bin directory on `PATH` and left that step to you.
 
-3. If `doctor` reports an unclassified entry, decide how the profile should treat it, then classify it in the harness definition. For example:
+2. Remove the shadowing executable when doctor says a wrapper is shadowed by a same-named executable earlier on `PATH`. The finding names that executable. The alternative is to put aprofile's bin directory first on `PATH`.
+
+3. Install the harness when doctor reports that its binary is not installed. The wrapper prints the same problem when you start it, so doctor surfaces it ahead of time.
+
+4. Follow the `auth-status` finding. When credentials are missing, log in to the profile again. When the status is unknown, verify that profile's login. When the hook itself failed, the fix names the hook command to run by hand, so you can fix it or remove the operation from `exec_hook.operations` in a `harnesses.d` override.
+
+   Check: the login flow runs in the profile's environment and exits 0.
+
+   ```sh
+   ./bin/aprofile login claude/team
+   ```
+   <!-- expect: exit 0 -->
+
+5. Classify an unclassified entry, or remove it from the config directory. `show` lists the entry under `unclassified`, and `doctor` reports it because aprofile does not know how to treat it. Classify it in the harness definition with the category that fits; the accepted categories are `content`, `settings`, `plugin-store`, `state`, `credentials`, and `owned`. aprofile's own temp entries from an interrupted write are never reported as unclassified.
+
+   Check: the command accepts the category and exits 0.
 
    ```sh
    ./bin/aprofile harness classify claude RTK.md --as content
    ```
    <!-- expect: exit 0 -->
 
-   Replace `RTK.md` with the entry named in the finding and choose the category that fits. `show` and `doctor` report unclassified entries because aprofile does not know how to treat them.
+6. Set the environment variable or file when a reference cannot be resolved, or correct the reference. The finding names the variable and the reference, never a resolved value.
 
-4. If a reference cannot be resolved, set the named environment variable, create the referenced file, or correct the reference. The finding names the reference.
+7. Repair a leaking link with `sync --fix-links` when a state, credentials, owned, or mixed entry is a symbolic link. The command replaces the link with an empty private entry. The link target is unchanged, and earlier data stays where it was.
 
-5. If a linked file was replaced by a real file, review the proposed backup and relink. `sync` leaves a real replacement in place unless you request relinking:
+   Check: sync exits 0 and reports the entry it replaced.
+
+   ```sh
+   ./bin/aprofile sync --fix-links
+   ```
+   <!-- expect: exit 0 -->
+
+8. Restore a link a harness replaced with a real file, using `sync --relink`. It lists the affected entries, backs up the real entries, and asks before it writes. Approve only when the plan shows the change you want.
+
+   > [!WARNING]
+   > Relinking replaces the real entry with a link to the profile's target. Without `--relink`, sync leaves the real entry in place, so the profile keeps its own copy.
+
+   Check: the command lists the entries it would relink and asks before it writes.
 
    ```sh
    ./bin/aprofile sync --relink
    ```
+   <!-- expect: contains "relink in" -->
 
-   Check: when a replacement exists, aprofile shows the affected entry, makes a backup, and asks before restoring the link. Approve only if the displayed change is the one you want.
+9. Restore a managed hook entry you edited by hand with `aprofile hook-sets reapply`. Preview the plan first; the real run backs up every file it changes and asks before writing. When a hook set is referenced but missing, or a script it names does not exist, restore the set or script, or change the profile's hook sets with `aprofile edit`.
 
-6. If `doctor` reports an orphan wrapper, it is an aprofile-marked wrapper left by a removed or renamed profile. Run `./bin/aprofile sync` to remove it. Sync removes temporary `.aprofile-tmp-*` and `.aprofile-new-*` entries left by interrupted writes after they are older than a minute. It restores a directory-swap temporary named `.<entry>.aprofile-new-*-old` by renaming it back. If a temporary entry cannot be removed or restored, sync reports a problem instead of claiming it is up to date.
+   Check: the dry run lists the entries it would re-place and changes nothing.
+
+   ```sh
+   ./bin/aprofile hook-sets reapply claude/team --dry-run
+   ```
+   <!-- expect: contains "(dry-run) reapply hook sets for claude/team" -->
+
+10. Remove leftover wrappers and the remains of interrupted writes with `aprofile sync`. A leftover wrapper carries the aprofile marker but belongs to no profile; `remove` and `rename` leave it until the next sync removes it. Sync also removes aprofile's temp entries (`.aprofile-tmp-*` and `.aprofile-new-*`) once they, and for a directory everything in it, are older than a minute, and it counts each removal as a change. When an interrupted directory swap left an entry only in its `.<entry>.aprofile-new-*-old` temp, sync renames that temp back instead. A temp entry it cannot remove or restore is reported as a problem, and the run is then not reported as up to date.
+
+11. Correct the definition when doctor reports an invalid harness definition or an invalid hook set. It also reports a rule that uses the deprecated layer `shared` (read as content) and a catch-all glob rule that links every unknown entry to the default setup. Change the deprecated rule to `content`, `settings`, or `plugin-store`, and classify entries one by one with `aprofile harness classify` before you remove a catch-all. A profile that fails to load, or one whose harness has no definition, is a problem too; fix or remove the profile file, or install the harness definition.
+
+12. Bring a hand-edited profile back in line with its definition. An auth kind the definition does not declare stops sync from rendering the wrapper; fix it with `aprofile edit <harness>/<name> --auth-kind <kind>`. A model or endpoint the harness cannot carry is reported and dropped; clear it with `aprofile edit <harness>/<name> --model ""` or `--endpoint ""`. A yolo setting the harness does not take is reported as ignored, and `--no-yolo` clears it. A flavor setting the harness does not take is reported the same way, and its fix unsets that setting on the flavor or removes the flavor.
+
+Most informational findings describe how the profile is put together, and most carry the fix that applies to them. They report whether a profile folder is self-contained and name each setting only the wrapper supplies, with the reason. They list a `content` profile whose settings differ from the default setup, with `aprofile settings pull <harness>/<name> --dry-run` to refresh it, and seeded mixed-file keys that differ from the default setup, to reconcile or accept. They name undeclared keys of a mixed file in the default setup once per harness, without values. They name `$HOME` escapes, which every profile shares and no share level can separate, and default-setup entries no profile borrows because they are unclassified, with `aprofile harness classify` as the fix. They report hook sets attached to a profile at share level `all`, which are ignored, with `aprofile edit <harness>/<name> --share content` to use them. They report the kept store of a deleted history group, which you move or remove by hand.
 
 ## Check the profile folder
 
-`show` prints `folder:` (self-contained, or which settings only the wrapper supplies and why) and `folder sync:`. When it says `stale`, or `doctor` reports `profile folder is stale`, run `./bin/aprofile sync`; it restores launch entries you edited by hand. When `doctor` reports that `settings.json` sets a launch variable the profile does not set, remove that entry from the file or set the value on the profile with `./bin/aprofile edit`. A `settings.json` that does not parse makes `sync` exit non-zero and leaves that profile's file, wrapper and registry entry unchanged until you fix the file.
+`show` prints `folder:` and `folder sync:`. The folder is self-contained when it carries every launch setting; otherwise `show` names each setting only the wrapper supplies, with the reason. `folder sync:` says `stale` when the entries aprofile placed no longer match what sync would write. aprofile records those entries, restores them when you edit them, and removes exactly those when the profile no longer sets them, and it leaves everything else in the files alone.
 
-## Check which profile owns the session
+1. Read the folder lines of the profile.
 
-If a conversation is missing after you switch profiles, inspect the original profile and its history-group membership. An isolated profile keeps its history to itself. Members of a group use that group's shared history store. Leaving a group removes the profile's history links and gives it fresh, empty history. A share level or profile copy does not transfer history.
-
-1. Inspect the profile you originally used. The example assumes you started through `claude-team`:
+   Check: the report has a `folder:` line and a `folder sync:` line.
 
    ```sh
    ./bin/aprofile show claude/team
    ```
+   <!-- expect: contains "folder sync:" -->
 
-   Check: the report identifies the profile and shows its history entries and their status.
-   <!-- expect: contains "claude/team" -->
+2. Run sync when the folder is stale, or when doctor reports `profile folder is stale`. Sync re-places the launch entries aprofile recorded.
 
-2. If the profile belongs to a group, inspect it to see its members and history entries. This example uses `shared`; replace it with the group shown for the profile:
+   Check: `show` then reports the folder and its wrapper as `synced`.
+
+   ```sh
+   ./bin/aprofile sync
+   ./bin/aprofile show claude/team
+   ```
+   <!-- expect: contains "synced" -->
+
+3. Remove an entry doctor names as unplaced when a settings file sets a launch value the profile does not set, or set that value on the profile with `aprofile edit`. The finding names the file and the location, never the value. For a linked file, the fix is to remove the entry from the default setup or to use share level `content`.
+
+4. Fix a settings file that aprofile cannot read or parse. Sync reports a problem, exits non-zero, and leaves that profile's wrapper and registry entry unchanged until the file is valid, so the profile keeps working with its previous wrapper.
+
+## Check which profile owns the session
+
+A conversation lives in one history store, and group membership decides which profiles can resume it. An isolated profile keeps its history to itself. The members of a history group share that group's store. Leaving a group removes the profile's history links and gives it fresh, empty history. Changing the share level leaves membership alone, and a copied profile never carries the source's history.
+
+1. Inspect the profile you originally used. Its history line names the group, and its history entries appear under `history, linked to the history group store`.
+
+   Check: the report names the profile and the group it shares history with.
+
+   ```sh
+   ./bin/aprofile show claude/team
+   ```
+   <!-- expect: contains "shares history with the members of history group" -->
+
+2. Inspect the group to see its members, store, and history entries with their merge mode. Replace `shared` with the group that `show` named.
+
+   Check: the report starts with the group and prints its store, members, and history entries.
 
    ```sh
    ./bin/aprofile group show claude/shared
    ```
+   <!-- expect: contains "history group claude/shared" -->
 
-   Check: the report shows the group members, store, and history entries.
-   <!-- expect: contains "history group" -->
+3. Repair a group name that does not exist. Doctor reports the profile's group error together with the groups the harness has, and the fix is an existing group or no group at all.
 
-3. If the profile names a group that does not exist, replace `shared` with an existing group or leave the group:
+   Check: aprofile reports that the profile left its group and now keeps its history to itself.
 
    ```sh
-   ./bin/aprofile edit claude/team --group shared
+   ./bin/aprofile edit claude/team --no-group
    ```
+   <!-- expect: contains "left history group" -->
 
-   Or use `./bin/aprofile edit claude/team --no-group` to make its history isolated. A wrong history link is repaired by `./bin/aprofile sync`; a missing history link is recreated by sync. Sync does not move data. If a real file replaced the link, use `./bin/aprofile sync --relink` to back it up and restore the link, or use `./bin/aprofile edit <harness>/<name> --group <group>` to merge eligible history into that group.
+4. Run sync when a history entry links somewhere other than the group's store, or when the link is missing. Sync relinks the entry or recreates the missing link, and it recreates a store entry that was removed by hand. Sync never moves data, and it never writes into your default setup unless you join that group explicitly.
 
-4. To find set-aside entries from a group change, use `./bin/aprofile show <harness>/<name>` to list the set-aside run directories, or inspect `<data dir>/aprofile/set-aside/<harness>/<name>/<timestamp>/manifest.json`. The manifest records each profile-relative path and why it was set aside. aprofile does not automatically restore these entries; `doctor` suggests moving items back by hand if you need them. Use the manifest to decide what to recover.
+   Check: `show` lists the entry under `history, linked to the history group store` again.
 
-   Check: the manifest identifies each set-aside entry and its reason.
+   ```sh
+   ./bin/aprofile sync
+   ./bin/aprofile show claude/team
+   ```
+   <!-- expect: contains "history, linked to the history group store" -->
 
-See [Share conversation history with a group](history-groups.md) for how group membership and leaving affect history.
+5. Restore a history entry that became a real entry with `sync --relink`, which backs it up and asks first, or merge its eligible history into the group with `aprofile edit <harness>/<name> --group <group>`. Doctor names the entry and both options.
 
-Continue with the [command reference](../reference/commands.md) for command syntax.
+6. Recreate a missing group store with `aprofile sync`. Doctor reports the missing store and says that the history it held is gone; sync recreates the store's entries empty.
+
+7. Add the allow rule that doctor names when a member's settings file lacks it. Claude Code asks before each auto-memory write through the history link until the rule for the group store is present. The finding quotes the rule to add and the file to add it to, under `permissions.allow`. This finding is informational.
+
+   Check: doctor reports the finding with the rule to add.
+
+   ```sh
+   ./bin/aprofile doctor
+   ```
+   <!-- expect: contains "permissions.allow" -->
+
+8. Find set-aside history when a join moved data aside. `show` lists each set-aside run directory with its item count, and the manifest in that directory records each profile-relative path and why it was set aside. aprofile does not restore these entries automatically; doctor reports them as information and suggests moving items back by hand if you need them, and `aprofile remove --purge` deletes them with the profile.
+
+   Check: the report has a set-aside history block with one line per run.
+
+   ```sh
+   ./bin/aprofile show claude/team
+   ```
+   <!-- expect: contains "set-aside history" -->
+
+See [Share conversation history with a group](history-groups.md) for how membership and leaving affect history. Continue with the [command reference](../reference/commands.md) for command syntax.

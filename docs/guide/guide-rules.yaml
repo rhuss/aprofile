@@ -31,9 +31,9 @@ rules:
   forbid: ["\\u2013|\\u2014", "brainstorm", "aprofile flavor (create|rename|copy|show|unset|yolo)\\b"]
   require_order: ["^## Add a flavor and start it$", "^## Turn on yolo$", "^## Manage flavors$", "^## When the flavor name is unknown$", "^## Nested starts and the environment contract$", "^## After an upgrade$"]
 - glob: docs/user/troubleshooting.md
-  require: ["aprofile show", "aprofile doctor", "PATH", "unclassified", "history-groups.md", "history group", "group membership", "set-aside", "manifest", "auth-status", "orphan", "temporary", "sync --relink"]
-  forbid: ["\\u2013|\\u2014"]
-  require_order: ["^## Inspect the profile$", "^## Run doctor$", "^## Follow a reported fix$"]
+  require: ["aprofile show", "aprofile doctor", "PATH", "unclassified", "history-groups\\.md", "history group", "group membership", "set-aside", "manifest", "auth-status", "leftover", "temp entries", "sync --relink", "sync --fix-links", "hook-sets reapply", "permissions\\.allow", "never moves data", "severity", "^\\s*Check:"]
+  forbid: ["\\u2013|\\u2014", "orphan wrapper", "(?i)sync (moves|transfers) (the |your )?(history|data)"]
+  require_order: ["^## Inspect the profile$", "^## Run doctor$", "^## Follow a reported fix$", "^## Check the profile folder$", "^## Check which profile owns the session$"]
 - glob: docs/reference/commands.md
   require: ["aprofile add", "aprofile list", "aprofile show", "aprofile edit", "aprofile sync", "aprofile doctor", "--help", "aprofile group list", "aprofile group show", "aprofile group create", "aprofile group delete", "cannot be renamed.*aprofile group rename", "--group", "--no-group", "history-groups\\.md"]
   forbid: ["\\u2013|\\u2014"]
