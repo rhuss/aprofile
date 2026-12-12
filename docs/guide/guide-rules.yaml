@@ -23,8 +23,8 @@ rules:
   forbid: ["\\u2013|\\u2014", "(?i)(converts?|mirrors?|transfers?|copies?) (the |your )?(transcripts|conversations|history) (to|into|between|across)", "(?i)(cross-harness|cross harness) (history |transcript |conversation )?(conversion|mirroring|transfer|copying)"]
   require_order: ["^## Choose who shares history$", "^## Create and join a group$", "^## Resume in another member$", "^## Leave a group$", "^## Limits and recovery$"]
 - glob: docs/user/manage-profiles.md
-  require: ["aprofile list", "aprofile show", "aprofile edit", "aprofile copy", "aprofile sync", "hook-sets", "mcp copy", "login <harness>/<name>", "--group", "history-groups\\.md", "never carries source history", "rename.*refused", "credential", "--purge", "imported credential files"]
-  forbid: ["\\u2013|\\u2014"]
+  require: ["aprofile list", "aprofile show", "aprofile edit", "aprofile copy", "aprofile sync", "hook-sets", "mcp copy", "login <harness>/<name>", "--group", "history-groups\\.md", "never carries source history", "rename.*refused", "credential", "--purge", "imported credential files", "^\\s*Check:"]
+  forbid: ["\\u2013|\\u2014", 'aprofile (add|remove) [a-z][a-z0-9-]* [a-z][a-z0-9-]*\s*(?:--|$)', "--verbose|--quiet|--debug|--no-color|--output|--format|--all\\b"]
   require_order: ["^## Inspect profiles$", "^## Change profiles$", "^## Copy profile data$", "^## Manage hooks and MCP servers$"]
 - glob: docs/user/troubleshooting.md
   require: ["aprofile show", "aprofile doctor", "PATH", "unclassified", "history-groups.md", "history group", "group membership", "set-aside", "manifest", "auth-status", "orphan", "temporary", "sync --relink"]
