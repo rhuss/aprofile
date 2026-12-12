@@ -3,9 +3,9 @@ rules:
   require: ["Historical create plan", "evolved guide specification", "plans/2026-11-08-evolve.md"]
   forbid: ["\\u2013|\\u2014"]
 - glob: docs/README.md
-  require: ["^## What you get$", "^## What the parts are$", "^## How they fit$", "^## Ways to run it$", "^## Status and limits$", "^## Where to go next$", "history-groups\\.md"]
-  forbid: ["\\u2013|\\u2014"]
-  require_order: ["^## What you get$", "^## What the parts are$", "^## How they fit$", "^## Ways to run it$", "^## Status and limits$", "^## Where to go next$"]
+  require: ["^## Start here$", "^## Use cases$", "^## What the parts are$", "^## How they fit and why together$", "^## Ways to run it$", "^## Status and limits$", "^## Where to go next$", "user/getting-started\\.md", "history-groups\\.md", "corgi\\.md", "commands\\.md", "why:problem@f317daab", "why:outcome@09ea6b7f", "why:use-cases@17ff2fb7"]
+  forbid: ["\\u2013|\\u2014", "release packaging is not included"]
+  require_order: ["^## Start here$", "^## Use cases$", "^## What the parts are$", "^## How they fit and why together$", "^## Ways to run it$", "^## Status and limits$", "^## Where to go next$"]
 - glob: docs/overview/profile-basics.md
   require: ["^## Why this matters$", "^## What a profile is$", "^## What stays private$", "^## What a share level changes$", "history group", "history-groups\\.md"]
   forbid: ["\\u2013|\\u2014"]

@@ -1,66 +1,117 @@
 # aprofile User Guide
 
 <!-- Sources:
-aprofile:README.md:3-9,13-23,25-48,81,112-120,140,199-203,286
+why:problem@f317daab
+why:outcome@09ea6b7f
+why:use-cases@17ff2fb7
+aprofile:README.md:3-9,11-21,23-42
 aprofile:internal/cli/group.go:54-62
+aprofile:internal/cli/levels.go:14-21
+aprofile:internal/cli/ui.go:17-27
+aprofile:internal/cli/features.go:41-55
+aprofile:specs/006-profile-features/spec.md:10
+aprofile:internal/launch/plan.go:41-77
+aprofile:specs/004-corgi-integration/spec.md:1-26
+aprofile:specs/003-history-groups/spec.md:504
+aprofile:go.mod:3
+aprofile:docs/README.md:30-38,58,69,75-77,120,197
+aprofile:.goreleaser.yaml:12-49
+aprofile:.github/workflows/release.yml:1-28
 claude-code:README.md:7
 codex:README.md:1
 opencode:README.md:10
 pi:README.md:13-17
-aprofile:go.mod:1-3
 -->
 
-## What you get
+You use Claude Code, Codex, OpenCode, or Pi with more than one account: work and personal, a client, a company gateway, a local model. Each of these tools keeps its login, settings, and history in a single directory, so you probably switch that directory or a few environment variables by hand. Pick the wrong one and you're logged in as the wrong person, or you find a work conversation in your personal history.
 
-With aprofile, you can launch work, personal, and client accounts through named commands such as `claude-work`. Each profile uses its own login and can keep its conversations separate by default, while selected profiles can share history when they need to continue one another's work. This avoids switching configuration directories by hand, which can mix conversations, memory, or billing.
+aprofile gives every account its own command, such as `claude-work` or `claude-personal`, with its own copy of the configuration directory. You decide per profile what the profiles share, and whether selected profiles can continue one another's conversations.
+
+## Start here
+
+Start here if you are an End user: [Get started](user/getting-started.md) builds or installs aprofile and launches your first profile.
+
+The guide has three sections. Overview explains the concepts behind profiles and sharing, the End user guide walks you through the tasks, and the Reference lists the commands.
+
+## Use cases
+
+**Two accounts on one machine.** You need a work and a personal Claude Code account. Create both, join the personal one to the built-in `home` group, and write the launchers:
+
+```sh
+aprofile add claude/work --auth-kind oauth-login
+aprofile add claude/personal --auth-kind oauth-login --group home
+aprofile sync
+```
+
+Each profile signs in on first start and keeps its own history. `claude-personal` can resume conversations you started with plain `claude`.
+
+**A company endpoint for a team.** Your team talks to a company gateway, and each developer runs the same few commands once. A profile takes the endpoint, a token from your environment, and a team model:
+
+```sh
+aprofile add claude/corp --endpoint https://llm.example.com \
+  --auth-kind auth-token --auth-key env:CORP_LLM_TOKEN --model team-default
+```
+
+A `work` group then lets work profiles continue one another's conversations apart from your personal ones:
+
+```sh
+aprofile group create claude/work
+aprofile edit claude/corp --group work
+aprofile sync
+```
+
+**A tool that starts the harness from its folder.** Corgi, a terminal agent manager, and similar tools start an agent by setting only the harness's configuration folder. aprofile writes the launch settings the harness can read from that folder, so the tool starts the same profile without the wrapper. [Register profiles with Corgi](user/corgi.md) explains the setup.
 
 ## What the parts are
 
-This guide calls a supported coding agent command-line program a **harness**.
+aprofile is a command-line tool that gives every account of a coding tool its own configuration directory and a command to start it. This guide calls a supported coding agent command-line program a **harness**. A **profile** is one account or configuration of one harness, identified by the harness and a name, such as `claude/work`. A **wrapper** is the launcher aprofile creates for a profile, such as `claude-work`.
 
-aprofile is a command-line tool for managing named accounts or configurations of coding tools. A **profile** is one account or configuration of one harness, identified by the harness and a name, such as `claude/work`.
+The guide covers four harnesses:
 
-| Tool | What it does |
-|---|---|
-| Claude Code | A coding tool in your terminal that understands your codebase and carries out tasks through natural language commands. |
-| Codex CLI | OpenAI's coding agent that runs locally on your computer. |
-| OpenCode | An open source AI coding agent. |
-| Pi | A minimal, extensible agent harness that you can customize with extensions, skills, prompt templates, and themes. |
+- **Claude Code** is a coding tool in your terminal that understands your codebase and helps you code through natural language.
+- **Codex CLI** is a coding agent from OpenAI that runs locally on your computer.
+- **OpenCode** is the open source AI coding agent.
+- **Pi** is a minimal, extensible agent harness that you can customize with extensions, skills, prompt templates, and themes.
 
-A **wrapper** is the launcher aprofile creates for a profile, such as `claude-work`.
+## How they fit and why together
 
-## How they fit
+You create profiles, then run `aprofile sync` to prepare each profile's configuration and write its wrapper. A wrapper is a self-contained launcher: at launch it needs only a POSIX shell and the harness binary. It starts the harness with the profile's login, endpoint, and model, where the profile sets them. Each profile's share level controls how much of the harness's default setup it reuses.
 
-You create profiles, then run `./bin/aprofile sync` from the repository checkout root to prepare their configuration and write wrappers. A wrapper starts its harness with the profile's login, endpoint, and model, where configured. Each profile's **share level** controls how much of the harness's default setup it reuses.
+Only `aprofile sync` writes or removes wrappers, so after `add`, `edit`, `rename`, `copy`, `remove`, or `import`, the affected wrappers are stale until the next `aprofile sync`.
 
-History is separate from share level. A profile in no history group keeps its history to itself, which is the default for new profiles. You can optionally put profiles of the same harness in a history group so they can resume one another's conversations. Group membership selects history; the share level continues to control setup reuse. Logins stay private in a group. See [History groups](user/history-groups.md) for details.
+History is separate from the share level. A profile in no history group keeps its history to itself, which is the default for new profiles. Put profiles of the same harness in a history group and they can resume one another's conversations, while logins stay private. Group membership selects history; the share level keeps controlling setup reuse.
 
-Profile changes can leave wrappers stale. Run `./bin/aprofile sync` after adding, editing, renaming, copying, importing, or removing profiles to bring the launchers up to date.
+This combination lets you keep unrelated accounts separate and still let selected profiles continue one another's conversations. Group membership doesn't depend on the share level, so each choice stays meaningful on its own.
 
-Curated capability toggles live one layer above the launch settings: `./bin/aprofile features <harness>/<name>` turns harness capabilities such as OTel telemetry or the Auto-mode decision log on or off for one profile, mapping them to whatever mechanism the harness itself uses (no hand-editing of its settings file). Run it without flags to list what the harness supports. Anything outside the catalog is still reachable through the raw `--env` and `--env-literal` escape hatch on `add` and `edit`.
-
-Tools such as Corgi can also start a profile from its folder alone. `sync` writes the launch settings the folder can hold (`login` writes them too, before it starts the login flow), and for Claude profiles with their own settings it blocks provider switches and keys exported by the launching tool. A Claude login profile at share level `all` gets no such protection; [Register profiles with Corgi](user/corgi.md) explains the details.
+`aprofile features` turns a harness capability such as telemetry or the Auto-mode decision log on or off for one profile. The [Command reference](reference/commands.md) documents it.
 
 ## Ways to run it
 
-Choose a share level for how much setup a profile should reuse: `content` reuses instructions and skills, `all` uses the default setup live, and `none` starts clean. Then choose history separately: leave the profile out of a group to keep its history isolated, or join a same-harness group to share its conversations. [Compare share levels](user/share-levels.md) and [learn about history groups](user/history-groups.md) before choosing.
+Choose a share level for how much of your normal setup a profile reuses:
 
-You can manage profiles with `./bin/aprofile` commands or use `./bin/aprofile ui` to browse and edit them. The same operations are available for scripts.
+- `all` uses your whole setup live; logins stay private, and history too unless grouped.
+- `content` uses your instructions and skills and keeps its own settings and hooks.
+- `none` shares nothing with your setup and starts clean, with only named hook sets.
+
+Then choose history separately: leave the profile out of a group to keep its history isolated, or join a same-harness group to share its conversations. [Compare share levels](user/share-levels.md) and [learn about history groups](user/history-groups.md) before choosing.
+
+You can manage profiles with `aprofile` commands or use `aprofile ui` to browse and edit them. The same operations are available for scripts.
 
 ## Status and limits
 
-aprofile runs on Linux and macOS. Building from source requires Go <!-- guide:attr aprofile-go-minimum -->1.24.0<!-- /guide:attr --> or newer. Building from source is the supported installation path; release packaging is not included in this baseline. See [Get started](user/getting-started.md) for build steps.
+aprofile runs on Linux and macOS. Releases are built for both platforms as tar.gz archives with checksums, and a Homebrew formula is published to the `rhuss/homebrew-tap` repository. Building from source requires Go <!-- guide:attr aprofile-go-minimum -->1.24.0<!-- /guide:attr --> or newer. [Get started](user/getting-started.md) has the install and build steps.
 
-History groups are supported for Claude Code, Codex CLI, and Pi. OpenCode does not support them. Resuming the same conversation in two profiles at once can interleave its transcript, so use one member at a time. History groups do not convert conversations between harnesses.
+History groups are supported for Claude Code, Codex CLI, and Pi. OpenCode keeps sessions and logins in one database, so it doesn't support history groups. Resuming the same conversation in two profiles at once can interleave its transcript, so resume a conversation in one profile at a time. A history group doesn't convert conversations between harnesses.
 
 ## Where to go next
 
-- **End user:** [Get started](user/getting-started.md) to build aprofile and launch your first profile.
+- **End user:** [Get started](user/getting-started.md) to build or install aprofile and launch your first profile.
 - Read [Profile basics](overview/profile-basics.md) for the concepts behind profiles and sharing.
 - Compare [share levels](user/share-levels.md), then configure [history groups](user/history-groups.md) if selected profiles should share conversations.
 - Manage existing accounts with [Manage profiles](user/manage-profiles.md).
+- Start a profile in [named variants](user/flavors.md), or register it with [Corgi](user/corgi.md).
 - Diagnose problems with [Troubleshoot profiles](user/troubleshooting.md).
-- Look up syntax in the [Command reference](reference/commands.md).
+- Look up syntax in the [Command reference](reference/commands.md), including `aprofile features`.
 - Use the [table of contents](SUMMARY.md) to follow the guide in order.
 
 This guide describes the sources pinned on <!-- guide:attr baseline-date -->2026-11-08<!-- /guide:attr -->: <!-- guide:attr baseline-sources -->aprofile 4a743a4, claude-code 0ed9469, codex 748ab55, opencode da8c021, pi 6e2222a<!-- /guide:attr -->.
