@@ -14,6 +14,7 @@ Last updated: 2026-12-12
 | 007 | 2026-11-13 | profile-features | active | - | - |
 | 008 | 2026-12-07 | corgi-account-inventory | active | - | [tals/corgi#270](https://github.com/tals/corgi/issues/270) |
 | 009 | 2026-12-12 | tui-polish | idea | - | - |
+| 010 | 2026-12-12 | flavor-tier-pins | idea | - | - |
 
 ## Open Threads
 
@@ -60,6 +61,8 @@ Last updated: 2026-12-12
 - Should the UI run `sync` itself after a change, offer it as an action, or keep it manual? (from #009)
 - How should variables with literal values be shown and edited in the TUI? (from #009)
 - Which spec 007 TUI findings (R-17, `tui-obsolete-flavor-settings`) belong in this work? (from #009)
+- Which `launch_clear` names a flavor may set (all but the model and endpoint variables?), and where a start flavor lives (profile, registry, `APROFILE_*` contract). (from #010)
+- Built-in Pi definition: declare `model_arg`, `flavor_model_arg` and `effort_arg` (`--model`, `--thinking`) and classify `agent/models.json` as owned. (from #010)
 
 ## Parked Ideas
 
