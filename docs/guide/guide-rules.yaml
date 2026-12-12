@@ -26,6 +26,10 @@ rules:
   require: ["aprofile list", "aprofile show", "aprofile edit", "aprofile copy", "aprofile sync", "hook-sets", "mcp copy", "login <harness>/<name>", "--group", "history-groups\\.md", "never carries source history", "rename.*refused", "credential", "--purge", "imported credential files", "^\\s*Check:"]
   forbid: ["\\u2013|\\u2014", 'aprofile (add|remove) [a-z][a-z0-9-]* [a-z][a-z0-9-]*\s*(?:--|$)', "--verbose|--quiet|--debug|--no-color|--output|--format|--all\\b"]
   require_order: ["^## Inspect profiles$", "^## Change profiles$", "^## Copy profile data$", "^## Manage hooks and MCP servers$"]
+- glob: docs/user/flavors.md
+  require: ["aprofile flavor add", "aprofile flavor edit", "aprofile flavor remove", "aprofile flavor list", "aprofile edit .*--yolo", "aprofile show", "aprofile ui", "aprofile sync", "--unset-env", "APROFILE_FLAVOR", "APROFILE_ACTIVE_FLAVOR", "APROFILE_FLAVOR_VARS", "--no-yolo", "exit status 2", "OpenCode", "HERDR_AGENT", "^\\s*Check:"]
+  forbid: ["\\u2013|\\u2014", "brainstorm", "aprofile flavor (create|rename|copy|show|unset|yolo)\\b"]
+  require_order: ["^## Add a flavor and start it$", "^## Turn on yolo$", "^## Manage flavors$", "^## When the flavor name is unknown$", "^## Nested starts and the environment contract$", "^## After an upgrade$"]
 - glob: docs/user/troubleshooting.md
   require: ["aprofile show", "aprofile doctor", "PATH", "unclassified", "history-groups.md", "history group", "group membership", "set-aside", "manifest", "auth-status", "orphan", "temporary", "sync --relink"]
   forbid: ["\\u2013|\\u2014"]
