@@ -34,6 +34,10 @@ rules:
   require: ["aprofile show", "aprofile doctor", "PATH", "unclassified", "history-groups\\.md", "history group", "group membership", "set-aside", "manifest", "auth-status", "leftover", "temp entries", "sync --relink", "sync --fix-links", "hook-sets reapply", "permissions\\.allow", "never moves data", "severity", "^\\s*Check:"]
   forbid: ["\\u2013|\\u2014", "orphan wrapper", "(?i)sync (moves|transfers) (the |your )?(history|data)"]
   require_order: ["^## Inspect the profile$", "^## Run doctor$", "^## Follow a reported fix$", "^## Check the profile folder$", "^## Check which profile owns the session$"]
+- glob: docs/user/corgi.md
+  require: ["^## Check which profiles launch from their folder$", "^## Register each profile$", "^## Clean up old Corgi rows once$", "^## What the folder blocks from the launching environment$", "^## What stays with the wrapper$", "^## Known differences$", "self-contained", "wrapper-only", "folder sync", "auth-clearing", "aprofile sync", "corgi account add", "corgi account remove", "config_dir", "share level `all`", "OpenCode", "APROFILE_FLAVOR", "^\\s*Check:"]
+  forbid: ["\\u2013|\\u2014", "(?i)(protect|neutraliz|block|clear)\\w* (a |the )?login profile (at|with) (share level )?`?all`?", "(?i)login profile (at|with) (share level )?`?all`? (is|gets|stays|remains) (protected|neutralized|blocked|cleared)", "(?i)login profile (at|with) (share level )?`?all`?[^.]{0,60}(neutralizes|protects|blocks|clears) (the )?(exported|provider|providers|keys|switches)"]
+  require_order: ["^## Check which profiles launch from their folder$", "^## Register each profile$", "^## Clean up old Corgi rows once$", "^## What the folder blocks from the launching environment$", "^## What stays with the wrapper$", "^## Known differences$"]
 - glob: docs/reference/commands.md
   require: ["aprofile add", "aprofile list", "aprofile show", "aprofile edit", "aprofile sync", "aprofile doctor", "--help", "aprofile group list", "aprofile group show", "aprofile group create", "aprofile group delete", "cannot be renamed.*aprofile group rename", "--group", "--no-group", "history-groups\\.md"]
   forbid: ["\\u2013|\\u2014"]

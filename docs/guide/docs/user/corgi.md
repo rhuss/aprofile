@@ -1,16 +1,26 @@
 # Register profiles with Corgi
 
 <!-- Sources:
-aprofile:specs/004-corgi-integration/spec.md
-aprofile:specs/005-neutralize-provider-switches/spec.md
-aprofile:internal/launch/carrier.go
-aprofile:internal/launch/plan.go
-aprofile:internal/harness/builtin/claude.yaml
-aprofile:internal/harness/builtin/codex.yaml
-aprofile:specs/007-profile-flavors/spec.md
+aprofile:README.md:82,90
+aprofile:docs/README.md:21-28,89,113
+aprofile:specs/001-aprofile-standalone-profile-cli/spec.md:402-409
+aprofile:specs/004-corgi-integration/spec.md:16-20,73-80,84-85,110-112,155-157,160-184,188-207,225-226,243-244,262-283,308-333,349-373,377-382,385-399,412-415,478-483
+aprofile:specs/004-corgi-integration/tasks.md:122
+aprofile:specs/005-neutralize-provider-switches/spec.md:15-33,48-73,107-134,159-186,192-233,235-246,254-262,280-299
+aprofile:specs/007-profile-flavors/spec.md:338-346,389-397,403-419,441-453,461-464,499-507
+aprofile:internal/harness/builtin/claude.yaml:10-13,25-45,47-62,68-107
+aprofile:internal/harness/builtin/codex.yaml:10-12,15-46,48-55,57-66,73-79,94-97
+aprofile:internal/launch/carrier.go:11-45,47-61,85-149,165-175,200-239,255-277
+aprofile:internal/launch/plan.go:239-273
+aprofile:internal/launch/apply.go:18-24,30-37,45-59
+aprofile:internal/launch/report.go:36-85,87-123,125-154
+aprofile:internal/cli/list_show.go:40-48,355-362,465-490,527-570
+aprofile:internal/doctor/doctor.go:748-783
+aprofile:internal/sync/sync.go:428-442,600-620
+aprofile:internal/registry/registry.go:28-50
 -->
 
-Corgi, and any tool that starts an agent by setting only the harness's config-folder variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), can launch an aprofile profile directly from its folder. `aprofile sync` writes each profile's launch settings into the harness's own files wherever the harness can read them there, so the folder carries its endpoint, model, model aliases and a command that reads the key. aprofile never runs, configures or writes into Corgi; registration is a one-time manual step. The commands below assume you are in the aprofile checkout root and use `./bin/aprofile`.
+Corgi, and any tool that starts an agent by setting only the harness's config-folder variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), can launch an aprofile profile directly from its folder. `aprofile sync` writes each profile's launch settings into the harness's own files wherever the harness can read them there, so the folder carries its model, endpoint, literal extra variables and a command that reads the key. aprofile never runs, configures or writes into Corgi. Registration stays a one-time manual step that you do in Corgi itself. The commands below assume you are in the aprofile checkout root and use `./bin/aprofile`.
 
 ## Check which profiles launch from their folder
 
@@ -20,7 +30,7 @@ Corgi, and any tool that starts an agent by setting only the harness's config-fo
    ./bin/aprofile sync
    ```
 
-   Check: sync lists the launch entries it places (`settings.json: set env ANTHROPIC_MODEL`, `config.toml: set model_providers.<p>.auth`) and never prints a value.
+   Check: sync exits 0. When it places launch entries, it lists them (`settings.json: set env ANTHROPIC_MODEL`, `config.toml: set model_providers.<p>.auth`) and never prints a value.
    <!-- expect: exit 0 -->
 
 2. Look at each profile's folder status.
@@ -42,7 +52,7 @@ corgi account add claude work-deepseek --dir "$(./bin/aprofile show claude/work-
 corgi account add codex work-glm --dir "$(./bin/aprofile show codex/work-glm --json | jq -r .config_dir)"
 ```
 
-The registry (`./bin/aprofile registry path`) lists every profile with its `config_dir`, `label`, `color`, `icon` and `model`, so a script can register all of them at once.
+The registry (`./bin/aprofile registry path`) lists every profile with its `config_dir`, `label`, `color`, `icon` and `model`, plus its harness, name, auth kind, primary flag, wrapper path, share level and history group, so a script can register all of them from one file.
 
 ## Clean up old Corgi rows once
 
@@ -52,7 +62,7 @@ The registry (`./bin/aprofile registry path`) lists every profile with its `conf
 
 ## What the folder blocks from the launching environment
 
-A launching tool can carry stale exports, such as `CLAUDE_CODE_USE_VERTEX=1` or `ANTHROPIC_API_KEY` from an old shell. The wrapper clears these before it starts the harness. For a folder launch, `aprofile sync` writes an empty `env` entry into the profile's own `settings.json` for each provider switch and auth variable on Claude Code's clearing list. Claude Code treats an empty entry as unset, so the exported value has no effect. This applies to every Claude profile at share level `content` or `none`, whatever its auth kind, so a Claude subscription login stays on its login.
+A launching tool can carry stale exports, such as `CLAUDE_CODE_USE_VERTEX=1` or `ANTHROPIC_API_KEY` from an old shell. The wrapper clears these before it starts the harness. For a folder launch, `aprofile sync` writes an empty `env` entry into the profile's own `settings.json` for each provider switch and auth variable on Claude Code's clearing list. An empty entry neutralizes the exported value, so it has no effect. This applies to every Claude profile at share level `content` or `none`, whatever its auth kind, so a Claude subscription login stays on its login.
 
 Names the profile sets itself are left alone: its extra variables (a provider switch set with `--env` keeps its value), exec-hook variables and the token or key the wrapper supplies (`CLAUDE_CODE_OAUTH_TOKEN` of an `oauth-token` profile).
 
@@ -62,7 +72,7 @@ Codex needs no such entries: a Codex login profile started from `CODEX_HOME` alo
 
 ## What stays with the wrapper
 
-Some settings cannot live in the folder. They are named by `show` and `doctor` with the reason:
+Some settings cannot live in the folder. `show` and `doctor` name each one with the reason:
 
 | Setting | Why it stays with the wrapper |
 | --- | --- |
@@ -73,15 +83,15 @@ Some settings cannot live in the folder. They are named by `show` and `doctor` w
 | A Codex key without a custom provider in `config.toml` | The folder has no provider block to carry it |
 | A key read from a variable aprofile clears (`env:ANTHROPIC_AUTH_TOKEN`, `env:OPENAI_API_KEY`) | The folder would read an emptied variable |
 | The Codex model | Codex saves `/model` picks into `config.toml`, so the wrapper passes `-c model="..."` instead |
-| A variable from the exec hook's `env` operation | The hook runs at launch time, so only the wrapper has its output |
+| A variable from the exec hook's `env` operation | The hook's output is part of the wrapper that `sync` renders, so the folder never carries it |
 | An extra variable named `PATH` (`bootstrap`) | The harness program is looked up with `PATH` before it starts, so a value in its own `settings.json` would come too late |
 | Any setting of an OpenCode or pi profile | These harnesses read no launch settings from their folder |
 | The profile's yolo setting | The wrapper adds the harness's yolo option at launch; aprofile never writes yolo into the harness's settings |
-| Flavors | A start chooses a flavor with `APROFILE_FLAVOR`, which only the wrapper reads |
+| Flavors | A start chooses a flavor with `APROFILE_FLAVOR`, which only the wrapper reads and never passes on |
 
 A key referenced as `env:NAME` is carried by the folder, but the launching tool must have `NAME` in its environment.
 
-Yolo and flavors apply only when a profile starts through its wrapper, so `show` lists yolo as a `wrapper-only:` line and lists flavors apart from the folder verdict. A launcher that wants a flavor starts the wrapper with `APROFILE_FLAVOR=<name>` set; see [Start a profile in named variants](flavors.md).
+Yolo and flavors apply only when a profile starts through its wrapper. `show` lists yolo as a `wrapper-only:` line and lists flavors apart from the folder verdict. A flavor's model takes effect through the wrapper even when the folder carries the profile's model, and the registry's `model` stays the profile's configured model. A launcher that wants a flavor starts the wrapper with `APROFILE_FLAVOR=<name>` set; see [Start a profile in named variants](flavors.md).
 
 ## Known differences
 
