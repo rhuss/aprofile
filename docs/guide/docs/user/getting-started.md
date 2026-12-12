@@ -126,6 +126,8 @@ Run `sync` to prepare the profile configuration, write its wrapper, write the la
 
 2. Confirm the exported token remains available in the shell where you launch the wrapper.
 
+   If you opened a new shell after `sync`, export `WORK_TOKEN` again first: shell exports do not carry over to a new terminal.
+
    Check: a child shell can read the same nonempty value.
 
    ```sh

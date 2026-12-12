@@ -21,7 +21,7 @@ pi:README.md:13-17
 
 ## Why this matters
 
-You use Claude Code, Codex, OpenCode, or Pi with more than one account: work and personal, a client, a company gateway, a local model. Switching the configuration directory or a few environment variables by hand can log you in as the wrong person or mix a work conversation into your personal history. aprofile gives every account its own command and its own copy of the configuration directory, and you decide what the profiles share.
+Your work, a client's account, and your company's gateway can all need the same coding agent, each with its own login, settings, and history. The concepts on this page keep those accounts from spilling into one another: a profile, its harness, the wrapper that starts it, the setup it borrows, and the history it shares.
 
 This page gives you the terms and the two choices the rest of the End user guide builds on: how much of your usual setup a profile reuses, and whether selected profiles can continue one another's conversations. Read it once, then continue with [Get started](../user/getting-started.md) to create your first profile.
 

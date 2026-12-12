@@ -120,7 +120,7 @@ Copy a profile to make a second setup or to move its owned configuration to anot
    ```sh
    ./bin/aprofile copy claude/team codex/copied-work
    # To place a new Claude Code target in an existing Claude Code group:
-   ./bin/aprofile copy claude/team claude/lab-copy --group shared
+   ./bin/aprofile copy claude/team claude/lab-copy --group home
    ```
 
    The cross-harness example creates a Codex profile with Codex's default login kind, `chatgpt-login`, an interactive login that needs no key reference. Run `./bin/aprofile login codex/copied-work` to sign in to it. For a cross-harness target whose auth kind does need one, pass `--auth <kind>` and `--auth-key env:NAME` (or `file:/abs/path`); `--auth-key` works only across harnesses. The target's share level defaults to the source's, and `--share` overrides it. Hook sets travel with the copy where the target harness has a body for them, and `--hook-sets` and `--exclude-hook-sets` replace them.

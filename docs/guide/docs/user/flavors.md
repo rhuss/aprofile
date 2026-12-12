@@ -19,7 +19,7 @@ A profile normally starts its harness one way: one model, the harness's own effo
 
 The profile's wrapper applies flavors and yolo. aprofile never writes them into the harness's own settings files, so only a start through the wrapper uses them. A tool that starts the profile from its config folder alone, such as Corgi, gets neither.
 
-The commands below assume `claude/work` exists and that you are in the repository checkout root, as [Get started](getting-started.md) sets up; run manager commands as `./bin/aprofile`.
+The commands below assume `claude/work` exists and that you are in the repository checkout root, as [Get started](getting-started.md) sets up; run manager commands as `./bin/aprofile`. If you renamed the profile in [Manage profiles](manage-profiles.md), use `claude/team` instead.
 
 ## Add a flavor and start it
 
@@ -70,11 +70,11 @@ Yolo is each harness's full bypass mode. Claude Code skips every permission prom
 1. Turn yolo on for every start of a profile:
 
    ```sh
-   ./bin/aprofile edit claude/sandbox --yolo
+   ./bin/aprofile edit claude/work --yolo
    ```
 
-   Check: the command prints `updated profile claude/sandbox (run: aprofile sync)`.
-   <!-- expect: contains "updated profile claude/sandbox (run: aprofile sync)" -->
+   Check: the command prints `updated profile claude/work (run: aprofile sync)`.
+   <!-- expect: contains "updated profile claude/work (run: aprofile sync)" -->
 
 2. To keep the prompts on a profile but skip them now and then, add a yolo flavor instead:
 
@@ -88,11 +88,11 @@ Yolo is each harness's full bypass mode. Claude Code skips every permission prom
 3. On a yolo profile, add a flavor for the occasional run with prompts, then sync:
 
    ```sh
-   ./bin/aprofile flavor add claude/sandbox careful --no-yolo
+   ./bin/aprofile flavor add claude/work careful --no-yolo
    ./bin/aprofile sync
    ```
 
-   Check: `APROFILE_FLAVOR=careful claude-sandbox` starts without `--dangerously-skip-permissions`.
+   Check: `APROFILE_FLAVOR=careful claude-work` starts without `--dangerously-skip-permissions`.
 
 A flavor's explicit `--no-yolo` wins over the profile's yolo. A flavor that does not mention yolo follows the profile. To turn the profile's yolo off, run `./bin/aprofile edit <harness>/<name> --no-yolo`. Yolo off only means the wrapper adds no bypass option; the harness's own settings, such as a default permission mode in its settings file, can still skip prompts.
 
@@ -117,7 +117,7 @@ Change flavors from the command line and check the result with `show`:
 ./bin/aprofile flavor list claude/work
 ./bin/aprofile flavor edit claude/work deep --effort xhigh
 ./bin/aprofile flavor edit claude/work deep --unset model
-./bin/aprofile flavor remove claude/work quick
+./bin/aprofile flavor remove claude/work yolo
 ./bin/aprofile show claude/work
 ```
 

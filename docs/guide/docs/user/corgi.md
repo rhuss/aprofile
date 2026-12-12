@@ -33,7 +33,7 @@ Corgi, and any tool that starts an agent by setting only the harness's config-fo
    Check: sync exits 0. When it places launch entries, it lists them (`settings.json: set env ANTHROPIC_MODEL`, `config.toml: set model_providers.<p>.auth`) and never prints a value.
    <!-- expect: exit 0 -->
 
-2. Look at each profile's folder status.
+2. Look at each profile's folder status. If you renamed `claude/work` in [Manage profiles](manage-profiles.md), use `claude/team` instead.
 
    ```sh
    ./bin/aprofile show claude/work
@@ -45,7 +45,7 @@ Corgi, and any tool that starts an agent by setting only the harness's config-fo
 
 ## Register each profile
 
-Use Corgi's own account command with the folder path from `aprofile show <harness>/<name>` (`config dir:`) or from the registry (`config_dir`):
+Use Corgi's own account command with the folder path from `aprofile show <harness>/<name>` (`config dir:`) or from the registry (`config_dir`). Replace the example profiles with your own names; the walkthrough has `claude/work`:
 
 ```sh
 corgi account add claude work-deepseek --dir "$(./bin/aprofile show claude/work-deepseek --json | jq -r .config_dir)"

@@ -97,7 +97,7 @@ Joining makes the profile's harness history entries point to the group's store. 
 4. Add `claude/lab` to the same group with the token reference from Get started.
 
    ```sh
-   ./bin/aprofile add claude lab --label "Lab" --auth-kind oauth-token \
+   ./bin/aprofile add claude/lab --label "Lab" --auth-kind oauth-token \
      --auth-key env:WORK_TOKEN --group shared
    ./bin/aprofile sync
    ```
