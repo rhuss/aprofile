@@ -13,6 +13,7 @@ Last updated: 2026-12-12
 | 006 | 2026-11-10 | neutralize-provider-switches | active | - | - |
 | 007 | 2026-11-13 | profile-features | active | - | - |
 | 008 | 2026-12-07 | corgi-account-inventory | active | - | [tals/corgi#270](https://github.com/tals/corgi/issues/270) |
+| 009 | 2026-12-12 | tui-polish | idea | - | - |
 
 ## Open Threads
 
@@ -54,6 +55,11 @@ Last updated: 2026-12-12
 - Corgi's inventory has no version field and rejects unknown keys: raise forward compatibility with tals? (from #008)
 - Adapter language and install path in corgi-extensions. (from #008)
 - Before trying the Corgi export: rebuild debaser with tals/corgi#285. (from #008)
+- What is the main job of `aprofile ui`: an overview, an editor, a launcher, or all three? (from #009)
+- Keep huh forms inside a redrawn full-screen view, or move to a Bubble Tea app with its own views? (from #009)
+- Should the UI run `sync` itself after a change, offer it as an action, or keep it manual? (from #009)
+- How should variables with literal values be shown and edited in the TUI? (from #009)
+- Which spec 007 TUI findings (R-17, `tui-obsolete-flavor-settings`) belong in this work? (from #009)
 
 ## Parked Ideas
 
