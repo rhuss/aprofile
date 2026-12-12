@@ -16,7 +16,7 @@ aprofile:go.mod:1-3
 claude-code:README.md:7
 codex:README.md:1
 opencode:README.md:10
-pi:README.md:13-21
+pi:README.md:13-17
 url:https://github.com/rhuss/aprofile
 -->
 
@@ -60,30 +60,32 @@ aprofile runs on Linux and macOS and builds from source with Go <!-- guide:attr 
 
 ### Purpose
 
-Help end users build aprofile, create and launch profiles, choose share levels and history groups, manage profiles, diagnose common problems, and find command syntax.
+Help End users build aprofile from source, create and launch profiles through their wrappers, choose share levels and history groups, manage profiles and hook sets, start profiles in named variants, register them with folder-based launchers such as Corgi, and look up command syntax.
 
 ### Persona and journey
 
-- **End user**: learns what a profile separates, builds aprofile from source, creates and syncs a profile, launches its wrapper, chooses a share level and history group, manages profiles and hook sets, and uses `show` or `doctor` to inspect problems.
+- **End user**: learns what a profile separates, builds aprofile from source, creates and syncs a profile, launches its wrapper, chooses a share level and history group, manages profiles and hook sets, starts named variants, registers a profile with a folder-based launcher such as Corgi, and uses `show` or `doctor` to inspect problems.
 
 ### Sections and pages
 
 #### Overview
 
-- `docs/README.md` is the start page. It carries the six-part Why card, defines aprofile and each named coding tool from its own pinned source, explains how the wrapper and profile fit together, and links readers to setup and reference pages.
-- `docs/overview/profile-basics.md` is the overview section page. It explains the terms profile, harness, default setup, wrapper, and share level, then introduces the three share levels and the data that remains private at each level.
+- `docs/README.md` is the start page. It carries the Why card, defines aprofile and each named coding tool from its own pinned source, explains how the wrapper and profile fit together, and links readers to setup and reference pages.
+- `docs/overview/profile-basics.md` is the overview section page. It explains the terms profile, harness, default setup, wrapper, and share level, then introduces the three share levels and the data that remains private at each level, including how history stays private unless profiles join a group.
 
 #### End user guide
 
-- `docs/user/getting-started.md` is the End user entry page. It starts with the outcome for this persona, then shows the supported build-from-source path, profile creation, `sync`, and launching a generated wrapper.
-- `docs/user/share-levels.md` helps the reader choose `all`, `content`, or `none`. It explains what each level shares, what always stays private, and the documented differences and limits across supported tools.
+- `docs/user/getting-started.md` is the End user entry page. It starts with the outcome for this persona, then shows the supported build-from-source path, profile creation with an auth reference, `sync`, and launching a generated wrapper.
+- `docs/user/share-levels.md` helps the reader choose `all`, `content`, or `none`. It explains what each level shares, what always stays private, the launch settings each level leaves in the profile folder, and the documented differences and limits across supported tools.
 - `docs/user/history-groups.md` explains how profiles of one harness can share conversation history through `home` or a custom group, or keep history isolated without group membership. It covers the relationship between history membership and share levels, supported harnesses, and the known limits.
-- `docs/user/manage-profiles.md` covers listing and inspecting profiles, editing and renaming, removal and its `--purge` confirmation, copying profiles, login, MCP server copy, hook sets, and running `sync` after changes.
-- `docs/user/troubleshooting.md` uses `show` and `doctor` to inspect stale wrappers, PATH problems, missing harness binaries, unresolved references, and unclassified entries. It gives only fixes supported by the pinned aprofile source.
+- `docs/user/manage-profiles.md` covers listing and inspecting profiles, signing in, editing and renaming, removal and its `--purge` confirmation, copying profiles, MCP servers, hook sets, and running `sync` after changes.
+- `docs/user/flavors.md` explains flavors, named launch variants chosen at start with `APROFILE_FLAVOR`, and the per-profile yolo setting. It covers adding and starting a flavor, turning yolo on, managing flavors, the wrapper-only behavior, the unknown-name exit, and the steps after an upgrade.
+- `docs/user/troubleshooting.md` uses `show` and `doctor` to inspect stale wrappers, PATH problems, missing harness binaries, unresolved references, unclassified entries, and the profile that owns a session. It gives only fixes supported by the pinned aprofile source.
+- `docs/user/corgi.md` explains how a folder-based launcher such as Corgi starts a profile from its config folder without the wrapper. It covers checking a folder's launch status, registering profiles with `corgi account add`, what the folder blocks from the launching environment, what stays with the wrapper, and the known differences.
 
 #### Reference
 
-- `docs/reference/commands.md` is a concise command index for the end user. It groups profile, sharing, history-group, hook, MCP, and diagnostic commands and points to the harness-specific documentation where appropriate.
+- `docs/reference/commands.md` is a concise command index for the End user. It groups profile, sharing, hook, MCP, flavor, feature, and diagnostic commands and points to the harness-specific documentation where appropriate.
 
 ### Diagrams
 
@@ -91,15 +93,15 @@ No diagrams are planned. The profile setup path is short enough to explain with 
 
 ### Experimental content
 
-No upstream change requests were supplied, so the guide has no experimental sections.
+The baseline contains no change requests, so the guide has no experimental sections.
 
 ### Internal part
 
-There is no internal part. The guide contains no confidential input claims.
+The internal part is disabled. The guide ships no internal module and contains no confidential claims.
 
 ### Sources
 
-The guide pins this checkout and the four upstream sources that define the supported coding tools. The local source field remains `../..`; the public repository is [github.com/rhuss/aprofile](https://github.com/rhuss/aprofile).
+The guide pins this checkout and the four upstream sources that define the supported coding tools. The local source field remains `../..`; the public repository is [github.com/rhuss/aprofile](https://github.com/rhuss/aprofile). The pins in the table come from the baseline through generated attributes, so no commit is typed into the page.
 
 | ID | Repository | Commit |
 |---|---|---|
@@ -113,4 +115,4 @@ No additional inputs were registered.
 
 ### Open questions
 
-- The weekly drift workflow is committed at the parent repository's `.github/workflows/guide-drift.yml`, because GitHub discovers workflows only at the repository root.
+No content questions are open. The weekly drift workflow is committed at the parent repository's `.github/workflows/guide-drift.yml`, because GitHub discovers workflows only at the repository root.

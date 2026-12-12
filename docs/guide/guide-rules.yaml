@@ -2,6 +2,10 @@ rules:
 - glob: docs/guide/plan.md
   require: ["Historical create plan", "evolved guide specification", "plans/2026-11-08-evolve.md"]
   forbid: ["\\u2013|\\u2014"]
+- glob: docs/guide/spec.md
+  require: ["^### Problem$", "^### Outcome$", "^### Use cases$", "^### Components$", "^### Fit$", "^### Why this combination$", "^### Status and limits$", "user/flavors\\.md", "user/corgi\\.md"]
+  forbid: ["\\u2013|\\u2014"]
+  require_order: ["^### Problem$", "^### Outcome$", "^### Use cases$", "^### Components$", "^### Fit$", "^### Why this combination$", "^### Status and limits$"]
 - glob: docs/README.md
   require: ["^## Start here$", "^## Use cases$", "^## What the parts are$", "^## How they fit and why together$", "^## Ways to run it$", "^## Status and limits$", "^## Where to go next$", "user/getting-started\\.md", "history-groups\\.md", "corgi\\.md", "commands\\.md", "why:problem@f317daab", "why:outcome@09ea6b7f", "why:use-cases@17ff2fb7"]
   forbid: ["\\u2013|\\u2014", "release packaging is not included"]
