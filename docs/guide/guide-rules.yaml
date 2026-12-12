@@ -7,9 +7,9 @@ rules:
   forbid: ["\\u2013|\\u2014", "release packaging is not included"]
   require_order: ["^## Start here$", "^## Use cases$", "^## What the parts are$", "^## How they fit and why together$", "^## Ways to run it$", "^## Status and limits$", "^## Where to go next$"]
 - glob: docs/overview/profile-basics.md
-  require: ["^## Why this matters$", "^## What a profile is$", "^## What stays private$", "^## What a share level changes$", "history group", "history-groups\\.md"]
+  require: ["^## Why this matters$", "^## What a profile is$", "^## What a share level changes$", "^## What stays private$", "A \\*\\*harness\\*\\* is", "A \\*\\*profile\\*\\* is", "A \\*\\*wrapper\\*\\* is", "The \\*\\*default setup\\*\\* is", "`all`", "`content`", "`none`", "history group", "history-groups\\.md"]
   forbid: ["\\u2013|\\u2014"]
-  require_order: ["^## Why this matters$", "^## What a profile is$", "^## What stays private$", "^## What a share level changes$"]
+  require_order: ["^## Why this matters$", "^## What a profile is$", "^## What a share level changes$", "^## What stays private$"]
 - glob: docs/user/getting-started.md
   require: ["^## Build aprofile$", "^## Create a profile$", "^## Sync and launch$", "isolated", "history-groups\\.md", "aprofile-go-minimum"]
   forbid: ["\\u2013|\\u2014", "sk-[A-Za-z0-9]{8,}", "ghp_[A-Za-z0-9]{8,}"]
