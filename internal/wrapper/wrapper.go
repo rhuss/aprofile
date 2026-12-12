@@ -38,6 +38,12 @@ func ShellQuote(s string) string { return secret.ShellQuote(s) }
 // already prefix-checked (FR-011); it is rendered like a profile's extra variables.
 type RenderOptions struct {
 	HookEnv []harness.EnvVar
+	// Projected, under sync --dry-run, gives the content of a folder_launch file
+	// the dry run's config-dir preparation would create (the projection sync also
+	// passes to the launch planner, launch.ApplyOptions.Projected), so the wrapper
+	// and the folder take their carrier decision from the same file state (spec
+	// 004 FR-021). It is never used for a file that exists.
+	Projected func(file string) ([]byte, bool)
 }
 
 // RenderWith produces the wrapper script for one profile, weaving in the exec-hook
@@ -56,7 +62,7 @@ func RenderWith(p *profile.Profile, def *harness.Definition, configDir string, o
 	w("# Managed by aprofile. Do not edit; regenerate with: aprofile sync")
 	w("")
 
-	m := newModel(p, def, configDir, opts.HookEnv)
+	m := newModel(p, def, configDir, opts)
 
 	renderSelection(w, p, m)
 	renderCapture(w, m)

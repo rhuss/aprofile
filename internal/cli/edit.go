@@ -280,6 +280,11 @@ func applyEditFields(a *app, cmd *cobra.Command, p *profile.Profile, def *harnes
 		} else if _, err := secret.ParseReference(val); err != nil {
 			return fmt.Errorf("--env %s: %w", name, err)
 		}
+		// Spec 006 FR-015: an extra env variable named like a feature's entry is
+		// rejected in this direction too, naming the variable.
+		if err := checkFeatureEnvCollision(p, def, name); err != nil {
+			return fmt.Errorf("--env %s: %w", name, err)
+		}
 		upsertEnv(p, profile.ExtraEnvVar{Name: name, Value: val})
 	}
 	for _, kv := range f.envLiteral {
@@ -293,11 +298,23 @@ func applyEditFields(a *app, cmd *cobra.Command, p *profile.Profile, def *harnes
 		if err := secret.ValidateValue(val, true); err != nil {
 			return fmt.Errorf("--env-literal %s: %w", name, err)
 		}
+		if err := checkFeatureEnvCollision(p, def, name); err != nil {
+			return fmt.Errorf("--env-literal %s: %w", name, err)
+		}
 		upsertEnv(p, profile.ExtraEnvVar{Name: name, Value: val, Literal: true})
 	}
 	p.Share = newLevel
 	if shareGiven {
 		p.ShareImplicit = false // the user set the level: it is stored from now on (FR-033)
+	}
+	// Spec 006 FR-014: a profile at share level all carries no feature entries;
+	// the move clears the feature state so none is left stranded as unrepairable
+	// drift (sync removes the orphaned placed entries through normal record
+	// maintenance).
+	var clearedFeatures []string
+	if newLevel == profile.ShareAll && len(p.Features) > 0 {
+		clearedFeatures = featureNames(p.Features)
+		p.Features = nil
 	}
 	if err := a.applyHookSetFlags(p, def, f.hookSets, f.excludeHookSets, changed("hook-sets"), changed("exclude-hook-sets"), newLevel != oldLevel); err != nil {
 		return err
@@ -322,7 +339,7 @@ func applyEditFields(a *app, cmd *cobra.Command, p *profile.Profile, def *harnes
 		// group change alone: the share plan leaves them untouched, so the join is
 		// planned against the same entries in the dry run and in the real run
 		// (FR-013, SC-005).
-		done, err := a.changeShare(cmd, p, def, oldLevel, newLevel, f.dryRun, f.yes, groupGiven)
+		done, err := a.changeShare(cmd, p, def, oldLevel, newLevel, f.dryRun, f.yes, groupGiven, clearedFeatures)
 		if err != nil {
 			return err
 		}
@@ -363,6 +380,9 @@ func applyEditFields(a *app, cmd *cobra.Command, p *profile.Profile, def *harnes
 		fmt.Fprintf(a.out, "  share level: %s -> %s: %s\n", oldLevel, newLevel, levelDescription(newLevel))
 		fmt.Fprintln(a.out, "  the wrapper and the registry are updated by: aprofile sync")
 	}
+	if len(clearedFeatures) > 0 {
+		fmt.Fprintf(a.out, "  features disabled: %s (share level all carries no feature entries; their placed entries are removed by the next sync)\n", strings.Join(clearedFeatures, ", "))
+	}
 	return nil
 }
 
@@ -371,7 +391,9 @@ func applyEditFields(a *app, cmd *cobra.Command, p *profile.Profile, def *harnes
 // plan, refuses while the profile runs, asks once (or requires --yes) when a step
 // replaces profile data, backs that data up, and applies exactly the listed steps.
 // It returns done=false when nothing should be saved (dry run or declined).
-func (a *app) changeShare(cmd *cobra.Command, p *profile.Profile, def *harness.Definition, from, to profile.Share, dryRun, yes, skipHistory bool) (bool, error) {
+// clearedFeatures are the features the change clears (spec 006 FR-014): the plan
+// names them before anything is confirmed or applied.
+func (a *app) changeShare(cmd *cobra.Command, p *profile.Profile, def *harness.Definition, from, to profile.Share, dryRun, yes, skipHistory bool, clearedFeatures []string) (bool, error) {
 	configDir := a.paths.ProfileConfigDir(p.Harness, p.Name)
 	// A member's history links stay as they are: membership is independent of the
 	// share level (FR-012, FR-018). skipHistory leaves every history entry to a
@@ -417,7 +439,7 @@ func (a *app) changeShare(cmd *cobra.Command, p *profile.Profile, def *harness.D
 	}
 	// Spec 004 FR-008a: what the level change means for the launch settings the
 	// profile folder carries.
-	launchEffects, linkedNow := launchLevelEffects(def, p, from, to)
+	launchEffects, linkedNow := launchLevelEffects(def, p, from, to, clearedFeatures)
 	for _, l := range launchEffects {
 		fmt.Fprintln(a.out, "  "+l)
 	}
@@ -514,14 +536,23 @@ func hasFolderLaunchSetting(settings []launch.Setting) bool {
 }
 
 // launchLevelEffects returns the plan lines for the launch settings of a share level
-// change and the folder_launch files that become links (spec 004 FR-008a). A
-// profile without launch settings gets no lines.
-func launchLevelEffects(def *harness.Definition, p *profile.Profile, from, to profile.Share) (lines, linkedNow []string) {
-	if def.FolderLaunch == nil || !hasFolderLaunchSetting(launch.Decide(p, def, launch.Doc{Files: map[string]launch.FileDoc{}})) {
-		return nil, nil
+// change and the folder_launch files that become links (spec 004 FR-008a), led by
+// the features the change clears (cleared, spec 006 FR-014: moving to share level
+// all clears the feature state, so no state is left stranded as unrepairable
+// drift). A profile without launch settings gets no launch lines, unless the
+// folder neutralizes the auth-clearing list for it (spec 005 FR-001: every
+// profile with a folder env location and its own settings file carries those
+// entries, launch settings or not).
+func launchLevelEffects(def *harness.Definition, p *profile.Profile, from, to profile.Share, cleared []string) (lines, linkedNow []string) {
+	if len(cleared) > 0 {
+		lines = append(lines, fmt.Sprintf("features disabled: %s (a profile at share level all carries no feature entries)", strings.Join(cleared, ", ")))
 	}
-	linkedAt := func(rule *harness.EntryRule, level profile.Share) bool {
-		return rule.Layer.Borrowable() && def.Treatment(rule.Layer, string(level)) == harness.TreatLink
+	if def.FolderLaunch == nil {
+		return lines, nil
+	}
+	neutralizes := def.FolderLaunch.Env != "" && len(def.UnsetAuthVars()) > 0
+	if !neutralizes && !hasFolderLaunchSetting(launch.Decide(p, def, launch.Doc{Files: map[string]launch.FileDoc{}})) {
+		return lines, nil
 	}
 	seen := map[string]bool{}
 	for _, f := range []string{def.FolderLaunch.EnvFile(), keyCommandFile(def)} {
@@ -529,18 +560,12 @@ func launchLevelEffects(def *harness.Definition, p *profile.Profile, from, to pr
 			continue
 		}
 		seen[f] = true
-		for i := range def.Classification {
-			r := &def.Classification[i]
-			if r.IsGlob() || r.Path() != f {
-				continue
-			}
-			switch was, now := linkedAt(r, from), linkedAt(r, to); {
-			case !was && now:
-				lines = append(lines, fmt.Sprintf("launch settings become wrapper-only (%s is linked)", f))
-				linkedNow = append(linkedNow, f)
-			case was && !now:
-				lines = append(lines, fmt.Sprintf("launch settings will be placed into %s by the next sync", f))
-			}
+		switch was, now := def.LinkedAt(f, string(from)), def.LinkedAt(f, string(to)); {
+		case !was && now:
+			lines = append(lines, fmt.Sprintf("launch settings become wrapper-only (%s is linked)", f))
+			linkedNow = append(linkedNow, f)
+		case was && !now:
+			lines = append(lines, fmt.Sprintf("launch settings will be placed into %s by the next sync", f))
 		}
 	}
 	return lines, linkedNow
@@ -555,23 +580,20 @@ func keyCommandFile(def *harness.Definition) string {
 
 // dropLaunchRecordFiles removes the record entries of the given files.
 func dropLaunchRecordFiles(path string, files []string) error {
-	rec, err := launch.Load(path)
-	if err != nil {
-		return err
-	}
-	drop := map[string]bool{}
-	for _, f := range files {
-		drop[f] = true
-	}
-	kept := rec.Entries[:0]
-	for _, e := range rec.Entries {
-		if !drop[e.File] {
-			kept = append(kept, e)
+	return launch.UpdateRecord(path, func(rec *launch.Record) error {
+		drop := map[string]bool{}
+		for _, f := range files {
+			drop[f] = true
 		}
-	}
-	rec.Entries = kept
-	_, err = rec.Save(path)
-	return err
+		kept := rec.Entries[:0]
+		for _, e := range rec.Entries {
+			if !drop[e.File] {
+				kept = append(kept, e)
+			}
+		}
+		rec.Entries = kept
+		return nil
+	})
 }
 
 // sameSteps reports whether two plans list the same steps, in order.

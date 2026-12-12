@@ -53,6 +53,10 @@ type Result struct {
 	Reencoded []string
 
 	writes map[string][]byte
+	// featPlaced holds the "file#location" keys of the entries the plan places for
+	// the profile's features (not every location a feature could use), which
+	// writeAhead records before the files are written.
+	featPlaced map[string]bool
 }
 
 // Writes returns the new content of every file the plan changes.
@@ -84,31 +88,68 @@ type desired struct {
 
 // PlanWith is Plan with the exec hook's env output (listed in APROFILE_SET_VARS).
 func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, hookEnv []harness.EnvVar) (Result, error) {
+	if err := rec.validatePaths(); err != nil {
+		return Result{}, err
+	}
+	rec = rec.migrated()
+	if err := ValidateFeatures(def, p); err != nil {
+		return Result{}, err
+	}
 	res := Result{Settings: DecideWith(p, def, doc, hookEnv), NewRecord: Record{FormatVersion: RecordFormatVersion}}
+	// FR-015: a collision between a feature's entries and a variable the profile
+	// sets itself (exec hook output included) is never silently resolved; at plan
+	// time (a hand-edited record, or a hook variable) it is a problem naming the
+	// variable, the feature and what sets the variable.
+	for _, fs := range p.Features {
+		if s, collides := FeatureEnvCollision(def, res.Settings, fs.Feature); collides {
+			source, fix := CollisionSource(s, def, p.ID(), "the profile's")
+			return res, fmt.Errorf("features: env %s, which the %s feature places, is also set by %s; disable the feature (aprofile features %s --disable %s) or %s", s.Variable, fs.Feature, source, p.ID(), fs.Feature, fix)
+		}
+	}
 	fl := def.FolderLaunch
+	featAll := FeatureDesired(def, p)
 	if fl == nil {
-		if len(rec.Entries) == 0 {
+		if len(rec.Entries) == 0 && len(featAll) == 0 {
 			return res, nil
 		}
 		// The definition no longer declares folder locations (a harnesses.d override
 		// removed them): the placed entries are removed all the same (FR-005).
 		fl = &harness.FolderLaunch{}
 	}
-	want, err := desiredState(p, def, res.Settings)
+	// Feature-derived desired entries (spec 006): those targeting the folder env
+	// block ride the env placement path (and are listed in APROFILE_SET_VARS); the
+	// rest go to the generic nested paths.
+	featEnv, featRest := envFeatureEntries(fl, featAll)
+	want, err := desiredState(def, res.Settings, canCarryEnv(p, def, doc), featEnv)
 	if err != nil {
 		return res, err
+	}
+	featEnvNames := map[string]bool{}
+	res.featPlaced = map[string]bool{}
+	for _, e := range featEnv {
+		featEnvNames[e.name] = true
+		want.env = append(want.env, e)
+		res.featPlaced[fl.EnvFile()+"#"+fl.EnvKey()+"."+e.name] = true
+	}
+	for _, e := range featRest {
+		res.featPlaced[e.File+"#"+e.Location] = true
 	}
 
 	// Every file the definition names or the record lists.
 	fileSet := map[string]bool{}
-	for _, f := range files(&harness.Definition{FolderLaunch: fl}) {
+	named := map[string]bool{}
+	for _, f := range files(fl, def) {
 		fileSet[f] = true
+		named[f] = true
 	}
 	for _, e := range rec.Entries {
 		fileSet[e.File] = true
 	}
 	var all []string
 	for f := range fileSet {
+		if !relPathSafe(f) {
+			return res, fmt.Errorf("unsafe launch settings path %q", f)
+		}
 		all = append(all, f)
 	}
 	sort.Strings(all)
@@ -119,9 +160,16 @@ func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 		kc := fl.KeyCommand
 		keyHere := kc != nil && kc.File() == f
 		recHere := recordIn(rec, f)
-		hasWant := (envHere && len(want.env) > 0) || (keyHere && (want.shellCmd != "" || want.auth != nil))
+		featHere := featureEntriesIn(featRest, f)
+		hasWant := (envHere && len(want.env) > 0) || (keyHere && (want.shellCmd != "" || want.auth != nil)) || len(featHere) > 0
 
 		if fd.Linked {
+			if len(featHere) > 0 || (envHere && len(featEnv) > 0) {
+				// Spec 006 edge case: feature entries are never written into a file
+				// linked to the default setup; a level change by other means leaves
+				// them unplaceable and sync reports a problem.
+				return res, fmt.Errorf("%s: is linked to the default setup; the profile's feature entries cannot be placed (fix: aprofile edit %s --share content)", f, p.ID())
+			}
 			// Never written through; its record entries are dropped (FR-008, FR-008a).
 			res.Unplaced = append(res.Unplaced, unplaced(p, def, fl, f, fd, Record{}, want)...)
 			continue
@@ -137,20 +185,37 @@ func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 			}
 			return res, fmt.Errorf("%s: cannot place launch settings: %v (key %s)", f, fd.Err, key)
 		}
-		if isTOML(f) {
+		switch harness.FormatOf(f) {
+		case harness.FormatTOML:
 			if envHere || (keyHere && kc.Form != harness.KeyFormProviderAuth) {
 				return res, fmt.Errorf("%s: cannot place launch settings: env entries and shell key commands need a JSON file", f)
 			}
-			if err := planTOML(&res, fl, f, fd, rec, want, keyHere); err != nil {
+			if err := planTOML(&res, fl, f, fd, rec, want, keyHere, featureLocationSet(def), featHere); err != nil {
 				return res, err
 			}
-		} else {
+		case harness.FormatJSON:
 			if keyHere && kc.Form == harness.KeyFormProviderAuth {
 				return res, fmt.Errorf("%s: cannot place launch settings: the provider-auth form needs a TOML file", f)
 			}
-			if err := planJSON(&res, fl, f, fd, rec, want, envHere, keyHere); err != nil {
+			if err := planJSON(&res, p.ID(), fl, f, fd, rec, want, envHere, keyHere, featEnvNames, featHere); err != nil {
 				return res, err
 			}
+		default:
+			// Absent (an existing file has fd.Err): nothing can be placed in it or
+			// removed from it.
+			if !hasWant && len(recHere) == 0 {
+				continue
+			}
+			if !fd.Exists && !named[f] {
+				// Record entries left from an older definition in a file that is
+				// gone and that the definition no longer names: there is nothing
+				// to remove, so they are dropped from the record (FR-005).
+				for _, e := range recHere {
+					res.Steps = append(res.Steps, Step{Kind: StepRemove, File: f, Location: e.Location, Note: "the file no longer exists"})
+				}
+				continue
+			}
+			return res, fmt.Errorf("%s: cannot place launch settings: %v", f, errUnknownFormat)
 		}
 		res.Unplaced = append(res.Unplaced, unplaced(p, def, fl, f, fd, rec, want)...)
 	}
@@ -165,38 +230,38 @@ func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 }
 
 // desiredState computes the desired placed entries from the settings
-// (data-model.md "Desired entries for a profile").
-func desiredState(p *profile.Profile, def *harness.Definition, settings []Setting) (desired, error) {
+// (data-model.md "Desired entries for a profile"). envOK says whether the folder
+// can carry env entries (a folder env location and an env file that is the
+// profile's own, not linked to the default setup). featEnv are the feature env
+// entries the folder places (the caller adds them); they are listed in
+// APROFILE_SET_VARS (setVars), so the folder carries that list whenever it
+// carries any of them.
+func desiredState(def *harness.Definition, settings []Setting, envOK bool, featEnv []envEntry) (desired, error) {
 	var d desired
-	var names []string
-	folderVar := false
 	var key *Setting
 	for i, s := range settings {
-		if s.IsVariable() {
-			names = append(names, s.Variable)
-			if s.Carrier == CarrierFolder {
-				folderVar = true
-				d.env = append(d.env, envEntry{s.Variable, s.Value})
-			}
+		if s.IsVariable() && s.Carrier == CarrierFolder {
+			d.env = append(d.env, envEntry{s.Variable, s.Value})
 		}
 		if s.Kind == KindKey && s.Carrier == CarrierFolder {
 			key = &settings[i]
 		}
 	}
-	if folderVar {
+	if names, folder := setVars(settings, featEnv, envOK); folder {
 		d.env = append(d.env, envEntry{"APROFILE_SET_VARS", strings.Join(names, " ")})
 	}
-	fl := def.FolderLaunch
-	if key == nil {
-		return d, nil
-	}
-	// FR-006a: the folder neutralizes the auth-clearing list, except names the
-	// profile supplies itself (extra or exec-hook variables, whichever carrier): an
-	// empty folder entry would beat the value the wrapper sets.
-	if fl.Env != "" {
+	// Spec 004 FR-006a, widened by spec 005 FR-001: whenever the folder can carry
+	// env entries, it neutralizes the auth-clearing list, whatever the auth kind and
+	// whether or not it carries the key, except names the profile supplies itself
+	// (spec 005 FR-002): an empty folder entry would beat the value the wrapper sets.
+	if envOK {
+		// Supplied names: every launch variable of the profile (model, endpoint, extra
+		// and exec-hook variables, whichever carrier) and the variable of a key the
+		// wrapper carries. A folder-carried key's own variable stays blanked: the key
+		// command serves it (spec 004 research R2).
 		supplied := map[string]bool{}
 		for _, s := range settings {
-			if s.IsVariable() {
+			if s.IsVariable() || (s.Kind == KindKey && s.Carrier == CarrierWrapper && s.Variable != "") {
 				supplied[s.Variable] = true
 			}
 		}
@@ -206,6 +271,10 @@ func desiredState(p *profile.Profile, def *harness.Definition, settings []Settin
 			}
 		}
 	}
+	if key == nil {
+		return d, nil
+	}
+	fl := def.FolderLaunch
 	switch fl.KeyCommand.Form {
 	case harness.KeyFormShell:
 		cmd, err := ShellCommand(*key.Ref)
@@ -251,6 +320,12 @@ func placeKind(exists, equal, recorded bool) (StepKind, bool) {
 	}
 }
 
+// jsonEmptyValue reports whether raw is null or the empty JSON string.
+func jsonEmptyValue(raw json.RawMessage) bool {
+	t := bytes.TrimSpace(raw)
+	return bytes.Equal(t, []byte("null")) || bytes.Equal(t, []byte(`""`))
+}
+
 // jsonStringEqual reports whether raw is the JSON string s.
 func jsonStringEqual(raw json.RawMessage, s string) bool {
 	var v any
@@ -261,7 +336,7 @@ func jsonStringEqual(raw json.RawMessage, s string) bool {
 	return ok && str == s
 }
 
-func planJSON(res *Result, fl *harness.FolderLaunch, f string, fd FileDoc, rec Record, want desired, envHere, keyHere bool) error {
+func planJSON(res *Result, id string, fl *harness.FolderLaunch, f string, fd FileDoc, rec Record, want desired, envHere, keyHere bool, featEnvNames map[string]bool, featHere []DesiredEntry) error {
 	handled := map[string]bool{} // record locations the env and key steps decided
 	top := map[string]json.RawMessage{}
 	for k, v := range fd.JSON {
@@ -292,10 +367,37 @@ func planJSON(res *Result, fl *harness.FolderLaunch, f string, fd FileDoc, rec R
 			wantNames[e.name] = true
 			loc := ek + "." + e.name
 			cur, exists := envObj[e.name]
-			kind, ok := placeKind(exists, exists && jsonStringEqual(cur, e.value), rec.Has(f, loc))
-			res.NewRecord.Entries = append(res.NewRecord.Entries, Entry{File: f, Location: loc})
+			recorded := rec.Has(f, loc)
+			kind, ok := placeKind(exists, exists && jsonStringEqual(cur, e.value), recorded)
+			entry := Entry{File: f, Location: loc}
+			if featEnvNames[e.name] {
+				// A feature entry keeps the original it replaced across syncs, so a
+				// disable restores it (SC-002) however many syncs ran in between.
+				if old, has := rec.Get(f, loc); has {
+					entry.Original = old.Original
+				}
+				if exists && !recorded && !entry.HasOriginal() {
+					// A feature entry replaces a hand-written value (an equal one
+					// too, and an explicit empty or null one, which can override an
+					// inherited value): recorded for restore on disable, and said so
+					// when it differs, naming the variable but never its value (spec
+					// 006 FR-011, T011, SC-002).
+					entry.Original = string(bytes.TrimSpace(cur))
+					if !jsonStringEqual(cur, e.value) {
+						res.Notes = append(res.Notes, fmt.Sprintf("%s: env %s held a value the feature replaces; it is restored when the feature is disabled", f, e.name))
+					}
+				}
+			}
+			res.NewRecord.Entries = append(res.NewRecord.Entries, entry)
 			if !ok {
 				continue
+			}
+			if exists && e.value == "" && !jsonEmptyValue(cur) {
+				// A neutralizing entry drops a non-empty value in the profile's own
+				// file (a user entry it replaces, or a hand edit of a placed entry it
+				// restores): say so on its own line, naming the variable but never its
+				// value, with the way to keep it (spec 005 review finding).
+				res.Notes = append(res.Notes, fmt.Sprintf("%s: the profile's own env %s is replaced by an empty entry, so a launch from the folder no longer uses it; to keep it, set it on the profile: aprofile edit %s --env %s=<value>", f, e.name, id, e.name))
 			}
 			raw, _ := json.Marshal(e.value)
 			envObj[e.name] = raw
@@ -309,6 +411,15 @@ func planJSON(res *Result, fl *harness.FolderLaunch, f string, fd FileDoc, rec R
 			}
 			handled[e.Location] = true
 			if wantNames[name] {
+				continue
+			}
+			if e.HasOriginal() {
+				// A removed feature entry restores the hand-written value it
+				// replaced (T011), so disabling is byte-exact (SC-002). Only
+				// feature entries record a whole-value Original.
+				envObj[name] = json.RawMessage(e.Original)
+				envChanged = true
+				step(StepRemove, e.Location, "restored the previous value")
 				continue
 			}
 			if _, exists := envObj[name]; exists {
@@ -351,10 +462,89 @@ func planJSON(res *Result, fl *harness.FolderLaunch, f string, fd FileDoc, rec R
 		}
 	}
 
+	// Feature entries at JSON locations outside the folder env block (spec 006):
+	// placed like env entries, one nesting level (the loader restricts JSON
+	// feature locations to env.<NAME>).
+	for _, e := range featHere {
+		handled[e.Location] = true
+		obj, name, nested := strings.Cut(e.Location, ".")
+		if !nested {
+			return fmt.Errorf("%s: cannot place feature entry %s: the location must be env.<NAME> in a JSON file", f, e.Location)
+		}
+		value, isStr := e.Value.(string)
+		if !isStr {
+			return fmt.Errorf("%s: cannot place feature entry %s: a JSON value must be a string", f, e.Location)
+		}
+		sub := map[string]json.RawMessage{}
+		if raw, ok := top[obj]; ok {
+			m, err := layer.DecodeJSONObject(raw)
+			if err != nil {
+				return fmt.Errorf("%s: cannot place feature entry %s: %s is not an object", f, e.Location, obj)
+			}
+			sub = m
+		}
+		cur, exists := sub[name]
+		recorded := rec.Has(f, e.Location)
+		kind, ok := placeKind(exists, exists && jsonStringEqual(cur, value), recorded)
+		entry := Entry{File: f, Location: e.Location}
+		// Like the env path: the original a feature replaced is kept across syncs
+		// and captured even when it equals the desired value, so a disable
+		// restores it (SC-002).
+		if old, has := rec.Get(f, e.Location); has {
+			entry.Original = old.Original
+		}
+		if exists && !recorded && !entry.HasOriginal() {
+			entry.Original = string(bytes.TrimSpace(cur))
+			if !jsonStringEqual(cur, value) {
+				res.Notes = append(res.Notes, fmt.Sprintf("%s: %s held a value the feature replaces; it is restored when the feature is disabled", f, e.Location))
+			}
+		}
+		res.NewRecord.Entries = append(res.NewRecord.Entries, entry)
+		if ok {
+			raw, _ := json.Marshal(value)
+			sub[name] = raw
+			enc, err := layer.EncodeJSONCompact(sub)
+			if err != nil {
+				return err
+			}
+			top[obj] = enc
+			changed = true
+			step(kind, e.Location, "")
+		}
+	}
+
 	// Placed entries at locations the definition no longer names (an override moved
 	// or removed them) are removed as well (FR-005).
 	for _, e := range recordIn(rec, f) {
 		if handled[e.Location] {
+			continue
+		}
+		if e.HasOriginal() {
+			raw := e.Original
+			// A feature entry that replaced a hand-written value: restore it. A
+			// failed restore must not drop the recovery data: the error propagates
+			// and the record keeps the entry.
+			if obj, name, nested := strings.Cut(e.Location, "."); nested {
+				sub := map[string]json.RawMessage{}
+				if cur, ok := top[obj]; ok {
+					m, err := layer.DecodeJSONObject(cur)
+					if err != nil {
+						return fmt.Errorf("%s: cannot restore the value %s replaced: %v", f, e.Location, err)
+					}
+					sub = m
+				}
+				sub[name] = json.RawMessage(raw)
+				enc, err := layer.EncodeJSONCompact(sub)
+				if err != nil {
+					return fmt.Errorf("%s: cannot restore the value %s replaced: %v", f, e.Location, err)
+				}
+				top[obj] = enc
+				changed = true
+			} else {
+				top[e.Location] = json.RawMessage(raw)
+				changed = true
+			}
+			step(StepRemove, e.Location, "restored the previous value")
 			continue
 		}
 		if obj, name, nested := strings.Cut(e.Location, "."); nested {
@@ -391,7 +581,7 @@ func planJSON(res *Result, fl *harness.FolderLaunch, f string, fd FileDoc, rec R
 	return nil
 }
 
-func planTOML(res *Result, fl *harness.FolderLaunch, f string, fd FileDoc, rec Record, want desired, keyHere bool) error {
+func planTOML(res *Result, fl *harness.FolderLaunch, f string, fd FileDoc, rec Record, want desired, keyHere bool, featLocs map[string]bool, featHere []DesiredEntry) error {
 	kc := fl.KeyCommand
 	top := deepCopy(fd.TOML)
 	if top == nil {
@@ -424,9 +614,91 @@ func planTOML(res *Result, fl *harness.FolderLaunch, f string, fd FileDoc, rec R
 		res.Steps = append(res.Steps, Step{Kind: kind, File: f, Location: l, Note: note})
 	}
 
+	// Feature-derived entries (spec 006, FR-012): nested dotted-path placement
+	// with Replaced subtree capture and restore; sibling hand-written keys are
+	// preserved and only the keys aprofile placed are removed.
+	featWant := map[string]bool{}
+	for _, e := range featHere {
+		featWant[e.Location] = true
+		path := strings.Split(e.Location, ".")
+		cur, exists := getTOMLPath(m, path)
+		recorded := rec.Has(f, e.Location)
+		kind, need := placeKind(exists, exists && tomlEqual(cur, e.Value), recorded)
+		entry := Entry{File: f, Location: e.Location}
+		// Like the env path: the original a feature replaced is kept across syncs
+		// and captured even when it equals the desired value, so a disable
+		// restores it (SC-002).
+		if old, has := rec.Get(f, e.Location); has {
+			entry.Original = old.Original
+		}
+		if exists && !recorded && !entry.HasOriginal() {
+			enc, err := encodeTOMLSubtree(cur)
+			if err != nil {
+				return fmt.Errorf("%s: cannot place feature entry %s: %v", f, e.Location, err)
+			}
+			entry.Original = enc
+			if !tomlEqual(cur, e.Value) {
+				// The replacement is never silent: sync names the key path, never
+				// the value (FR-012).
+				res.Notes = append(res.Notes, fmt.Sprintf("%s: %s held a value the feature replaces; it is restored when the feature is disabled", f, e.Location))
+			}
+		}
+		res.NewRecord.Entries = append(res.NewRecord.Entries, entry)
+		if need {
+			if err := setTOMLPath(m, path, deepCopy(e.Value)); err != nil {
+				return fmt.Errorf("%s: cannot place feature entry %s: %v", f, e.Location, err)
+			}
+			changed = true
+			step(kind, e.Location, "")
+		}
+	}
+	// Remove feature entries the profile no longer wants, restoring what they
+	// replaced; hand-written sibling keys survive. A record entry at a feature
+	// location the mapping no longer names (a harnesses.d override moved or
+	// removed it) is removed the same way, like every placed entry (FR-018,
+	// spec 005's mechanism): never left orphaned while sync claims it removed it.
+	for _, e := range recordIn(rec, f) {
+		featureStyle := featLocs[f+"#"+e.Location] || e.HasOriginal()
+		if !featureStyle || featWant[e.Location] {
+			continue
+		}
+		path := strings.Split(e.Location, ".")
+		note := ""
+		if e.HasOriginal() {
+			// A failed restore must not drop the recovery data: the error
+			// propagates and the record keeps the entry (CodeRabbit finding).
+			old, err := decodeTOMLSubtree(e.Original)
+			if err != nil {
+				return fmt.Errorf("%s: cannot restore the value %s replaced: %v", f, e.Location, err)
+			}
+			if err := setTOMLPath(m, path, old); err != nil {
+				return fmt.Errorf("%s: cannot restore the value %s replaced: %v", f, e.Location, err)
+			}
+			note = "restored the previous value"
+		} else if deleteTOMLPath(m, path) {
+			// The parent tables the placement created are pruned when now empty,
+			// so a disable leaves no stray [otel] header behind (SC-002).
+			pruneEmptyTOMLParents(m, path)
+		}
+		changed = true
+		step(StepRemove, e.Location, note)
+	}
+
 	// Remove placed auth blocks that are no longer desired, restoring what they replaced.
 	for _, e := range recordIn(rec, f) {
+		if featLocs[f+"#"+e.Location] || e.HasOriginal() {
+			continue // a feature entry, handled above
+		}
 		if e.Location == desiredLoc {
+			continue
+		}
+		if !strings.HasSuffix(e.Location, ".auth") {
+			// A stale non-auth location (an older record, or an override moved a
+			// launch entry): remove the value, not just the record entry.
+			if deleteTOMLPath(m, strings.Split(e.Location, ".")) {
+				changed = true
+			}
+			step(StepRemove, e.Location, "")
 			continue
 		}
 		// The record location is "<table>.<provider>.auth"; the table may differ from
@@ -627,6 +899,100 @@ func tomlEqual(a, b any) bool {
 	ja, err1 := json.Marshal(a)
 	jb, err2 := json.Marshal(b)
 	return err1 == nil && err2 == nil && bytes.Equal(ja, jb)
+}
+
+// setTOMLPath sets the value at a dotted path, creating the intermediate tables.
+// It errors when a non-table value blocks the path.
+func setTOMLPath(m map[string]any, path []string, v any) error {
+	cur := m
+	for _, seg := range path[:len(path)-1] {
+		next, ok := cur[seg].(map[string]any)
+		if !ok {
+			if _, exists := cur[seg]; exists {
+				return fmt.Errorf("key %s is not a table", seg)
+			}
+			next = map[string]any{}
+			cur[seg] = next
+		}
+		cur = next
+	}
+	cur[path[len(path)-1]] = v
+	return nil
+}
+
+// getTOMLPath returns the value at a dotted path, or ok=false.
+func getTOMLPath(m map[string]any, path []string) (any, bool) {
+	cur := m
+	for _, seg := range path[:len(path)-1] {
+		next, ok := cur[seg].(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		cur = next
+	}
+	v, ok := cur[path[len(path)-1]]
+	return v, ok
+}
+
+// deleteTOMLPath removes the leaf key at a dotted path, keeping the parent
+// tables. It reports whether anything was removed.
+func deleteTOMLPath(m map[string]any, path []string) bool {
+	cur := m
+	for _, seg := range path[:len(path)-1] {
+		next, ok := cur[seg].(map[string]any)
+		if !ok {
+			return false
+		}
+		cur = next
+	}
+	last := path[len(path)-1]
+	if _, ok := cur[last]; !ok {
+		return false
+	}
+	delete(cur, last)
+	return true
+}
+
+// pruneEmptyTOMLParents removes the now-empty parent tables of a just-deleted
+// path, bottom-up. It is called only for entries that replaced no hand-written
+// value, so the tables were created by the placement itself; a table that still
+// holds anything (a hand-written sibling key) survives.
+func pruneEmptyTOMLParents(m map[string]any, path []string) {
+	tables := []map[string]any{m}
+	cur := m
+	for _, seg := range path[:len(path)-1] {
+		next, ok := cur[seg].(map[string]any)
+		if !ok {
+			return
+		}
+		tables = append(tables, next)
+		cur = next
+	}
+	for i := len(path) - 2; i >= 0; i-- {
+		if len(tables[i+1]) != 0 {
+			return
+		}
+		delete(tables[i], path[i])
+	}
+}
+
+// encodeTOMLSubtree renders a replaced TOML value (scalar or nested table) as
+// TOML source for the record, wrapped under a single key so a table round-trips.
+func encodeTOMLSubtree(v any) (string, error) {
+	data, err := toml.Marshal(map[string]any{"value": v})
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+// decodeTOMLSubtree parses what encodeTOMLSubtree wrote.
+func decodeTOMLSubtree(raw string) (any, error) {
+	m := map[string]any{}
+	if err := toml.Unmarshal([]byte(raw), &m); err != nil {
+		return nil, err
+	}
+	return m["value"], nil
 }
 
 // encodeTOMLValue renders a scalar TOML value as TOML source (a string as a basic

@@ -224,6 +224,12 @@ func TestHistoryGroupUS1HomeSharesDefaultHistory(t *testing.T) {
 	if !strings.Contains(wout, "STUB_ENV: CLAUDE_CONFIG_DIR="+e.configDir("claude", "lab")) {
 		t.Errorf("wrapper environment lacks CLAUDE_CONFIG_DIR")
 	}
+	labEnv := envBlock(t, readSettings(t, filepath.Join(e.configDir("claude", "lab"), "settings.json")))
+	for name, want := range map[string]string{"ANTHROPIC_MODEL": "lab-model", "ANTHROPIC_BASE_URL": "https://lab.example.com"} {
+		if got, ok := labEnv[name]; !ok || got != want {
+			t.Errorf("folder env.%s = %v (present %v), want %q", name, got, ok, want)
+		}
+	}
 	for _, unwanted := range []string{"ANTHROPIC_BASE_URL=", "ANTHROPIC_MODEL="} {
 		if strings.Contains(wout, "STUB_ENV: "+unwanted) {
 			t.Errorf("wrapper exports the folder-carried %s", unwanted)

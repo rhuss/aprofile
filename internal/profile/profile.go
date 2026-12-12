@@ -6,11 +6,14 @@ package profile
 
 import (
 	"fmt"
+	"maps"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 
+	"github.com/rhuss/aprofile/internal/feature"
 	"github.com/rhuss/aprofile/internal/secret"
 )
 
@@ -52,6 +55,11 @@ type Profile struct {
 	// Flavors are the profile's named launch variants, chosen per start with
 	// APROFILE_FLAVOR (spec 007 FR-003). Stored sorted by name.
 	Flavors []Flavor `yaml:"flavors,omitempty"`
+	// Features lists the profile's enabled features with their parameter values
+	// (spec 006, FR-009), stored sorted by feature id beside ExtraEnv. Values are
+	// validated at mutation time; an invalid stored value loads with a warning and
+	// places nothing.
+	Features []FeatureState `yaml:"features,omitempty"`
 
 	// ShareImplicit is true when the file did not store a share level and the
 	// profile was loaded as all (FR-033); show uses it for the upgrade hint.
@@ -103,6 +111,80 @@ func (p *Profile) normalizeLists() {
 	p.ExcludeHookSets = sortedUnique(p.ExcludeHookSets)
 	// Flavors are stored sorted by name (spec 007 data-model.md).
 	sort.SliceStable(p.Flavors, func(i, j int) bool { return p.Flavors[i].Name < p.Flavors[j].Name })
+	p.NormalizeFeatures()
+}
+
+// NormalizeFeatures sorts the feature states by feature id and drops a
+// duplicate id (keeping the first), so the stored file is deterministic (spec
+// 006, data-model "Feature state"). Exported for the features command's
+// mutation path.
+func (p *Profile) NormalizeFeatures() {
+	if len(p.Features) == 0 {
+		return
+	}
+	sort.SliceStable(p.Features, func(i, j int) bool { return p.Features[i].Feature < p.Features[j].Feature })
+	out := p.Features[:0]
+	seen := map[string]bool{}
+	for _, fs := range p.Features {
+		if seen[fs.Feature] {
+			continue
+		}
+		seen[fs.Feature] = true
+		out = append(out, fs)
+	}
+	p.Features = out
+}
+
+// repairFeatures validates the stored feature states against the catalog
+// (repairAppearance's pattern, spec 006): an unknown feature id, a param the
+// feature does not declare, or a param value that fails its catalog type or enum
+// drops the whole feature state with a LoadWarning, so the state is repaired
+// instead of failing the load. Dropping the feature (not just the param)
+// matters: a dropped param would let the harness's default re-supply it at
+// placement time and a malformed state would still place entries. The harness's
+// own capability mapping (supported features, per-harness enums) is checked
+// where features are resolved (mutation and placement), not here: the profile
+// store is harness-independent.
+func (p *Profile) repairFeatures() {
+	var out []FeatureState
+	for _, fs := range p.Features {
+		f, ok := feature.ByID(fs.Feature)
+		if !ok {
+			p.LoadWarnings = append(p.LoadWarnings, fmt.Sprintf("profile %s: unknown feature %q; it was dropped and places nothing (re-enable a feature with: aprofile features %s --enable <feature>)", p.ID(), fs.Feature, p.ID()))
+			continue
+		}
+		drop := func(reason string) {
+			p.LoadWarnings = append(p.LoadWarnings, fmt.Sprintf("profile %s: feature %q %s; it was dropped and places nothing (re-enable it with: aprofile features %s --enable %s)", p.ID(), fs.Feature, reason, p.ID(), fs.Feature))
+		}
+		bad := false
+		// Sorted, so a file with several bad params warns in the same order on
+		// every load.
+		for _, name := range slices.Sorted(maps.Keys(fs.Params)) {
+			v := fs.Params[name]
+			fp, has := f.Param(name)
+			if !has {
+				drop(fmt.Sprintf("has no param %q", name))
+				bad = true
+				continue
+			}
+			if err := fp.Check(v); err != nil {
+				drop(err.Error())
+				bad = true
+			}
+		}
+		if bad {
+			continue
+		}
+		if len(fs.Params) == 0 {
+			fs.Params = nil
+		}
+		out = append(out, fs)
+	}
+	if len(out) == 0 {
+		out = nil
+	}
+	p.Features = out
+	p.NormalizeFeatures()
 }
 
 func sortedUnique(in []string) []string {
@@ -281,6 +363,28 @@ func validateExtraEnv(e ExtraEnvVar) error {
 		return fmt.Errorf("env %q: %w", e.Name, err)
 	}
 	return nil
+}
+
+// FeatureState is one enabled feature of a profile (spec 006, data-model
+// "Feature state"): a catalog id and its parameter values as strings, validated
+// at mutation time against the catalog and the harness's capability mapping.
+type FeatureState struct {
+	Feature string            `yaml:"feature"`
+	Params  map[string]string `yaml:"params,omitempty"`
+}
+
+// SameStored reports whether p and other are the same stored profile: every
+// field but LoadWarnings, which lists what a load repaired and is never saved. A
+// command that reads a profile again to check that no other command saved it
+// meanwhile compares with it, so a difference in the warnings alone is not
+// taken for a change.
+func (p *Profile) SameStored(other *Profile) bool {
+	if p == nil || other == nil {
+		return p == other
+	}
+	a, b := *p, *other
+	a.LoadWarnings, b.LoadWarnings = nil, nil
+	return reflect.DeepEqual(a, b)
 }
 
 // ID returns the canonical "<harness>/<name>" identifier used in messages.

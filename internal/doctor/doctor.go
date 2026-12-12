@@ -116,15 +116,18 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store) ([]Finding
 		case st != nil:
 			hs = st
 		}
+		// The exec hook's env operation runs once per profile: the folder and the
+		// wrapper checks take their carrier decision from the same output (FR-011).
+		hookEnv, hookErr := harness.RunEnvHook(def, launch.HookContextFor(p, configDir))
 		findings = append(findings, fitFindings(def, p)...)
 		findings = append(findings, isolationFindings(def, configDir, p.ID(), p.ShareLevel() != profile.ShareNone, hs)...)
 		findings = append(findings, shareFindings(paths, def, p, lib, configDir, hs)...)
 		findings = append(findings, historyPermissionFindings(def, p.ID(), configDir, hs)...)
-		findings = append(findings, launchFindings(paths, def, p, configDir)...)
+		findings = append(findings, launchFindings(paths, def, p, configDir, hookEnv, hookErr)...)
 		findings = append(findings, flavorFolderFindings(def, p, configDir)...)
 		findings = append(findings, setAsideFindings(paths, p)...)
 		findings = append(findings, binaryFindings(def, p.ID())...)
-		findings = append(findings, wrapperFindings(paths, def, p)...)
+		findings = append(findings, wrapperFindings(paths, def, p, hookEnv, hookErr)...)
 		findings = append(findings, referenceFindings(p)...)
 		findings = append(findings, authStatusFindings(def, configDir, p)...)
 	}
@@ -315,11 +318,12 @@ func binaryFindings(def *harness.Definition, id string) []Finding {
 }
 
 // wrapperFindings reports a missing or stale wrapper and wrapper shadowing (FR-044,
-// FR-006b). It renders what sync would write (weaving in the exec-hook env output, as
-// sync does) and compares it to the on-disk wrapper, so "stale" here matches what sync
-// would regenerate. A failing env operation is reported with the hook's error; a hook
-// that is not installed is reported once per harness by missingHookFindings.
-func wrapperFindings(paths *config.Paths, def *harness.Definition, p *profile.Profile) []Finding {
+// FR-006b). It renders what sync would write (weaving in hookEnv, the exec-hook env
+// output, as sync does) and compares it to the on-disk wrapper, so "stale" here
+// matches what sync would regenerate. A failing env operation (hookErr) is reported
+// with the hook's error; a hook that is not installed is reported once per harness by
+// missingHookFindings.
+func wrapperFindings(paths *config.Paths, def *harness.Definition, p *profile.Profile, hookEnv []harness.EnvVar, hookErr error) []Finding {
 	var out []Finding
 	wrapperName := def.WrapperName(p.Name)
 	path := filepath.Join(paths.BinDir, wrapperName)
@@ -349,14 +353,20 @@ func wrapperFindings(paths *config.Paths, def *harness.Definition, p *profile.Pr
 	}
 
 	// Stale: render what sync would write and compare.
-	want, err := wrapper.Expected(p, def, paths.ProfileConfigDir(p.Harness, p.Name))
+	if errors.Is(hookErr, harness.ErrHookNotFound) {
+		return out // reported once per harness by missingHookFindings
+	}
+	if hookErr != nil {
+		return append(out, Finding{Profile: p.ID(),
+			Message: fmt.Sprintf("cannot tell whether wrapper %q is stale: %v", wrapperName, hookErr),
+			Fix:     hookFix(def, "env")})
+	}
+	want, err := wrapper.ExpectedWith(p, def, paths.ProfileConfigDir(p.Harness, p.Name), hookEnv)
 	switch {
-	case errors.Is(err, harness.ErrHookNotFound):
-		// reported once per harness by missingHookFindings
 	case err != nil:
 		out = append(out, Finding{Profile: p.ID(),
 			Message: fmt.Sprintf("cannot tell whether wrapper %q is stale: %v", wrapperName, err),
-			Fix:     hookFix(def, "env")})
+			Fix:     "run: aprofile sync"})
 	case string(existing) != want:
 		out = append(out, Finding{Profile: p.ID(), Message: fmt.Sprintf("wrapper %q is stale", wrapperName), Fix: "run: aprofile sync"})
 	}
@@ -475,7 +485,7 @@ func referenceFindings(p *profile.Profile) []Finding {
 // are reported. A hook that is not installed is reported once per harness by
 // missingHookFindings.
 func authStatusFindings(def *harness.Definition, configDir string, p *profile.Profile) []Finding {
-	st, err := harness.RunAuthStatusHook(def, wrapper.HookContext(p, configDir))
+	st, err := harness.RunAuthStatusHook(def, launch.HookContextFor(p, configDir))
 	if err != nil {
 		return []Finding{{Profile: p.ID(), Message: "auth-status hook failed: " + err.Error(), Fix: hookFix(def, "auth-status")}}
 	}
@@ -738,10 +748,11 @@ func flavorFolderFindings(def *harness.Definition, p *profile.Profile, configDir
 // launchFindings reports the profile folder's launch settings (spec 004 FR-020 to
 // FR-020b): as information whether it is self-contained and each wrapper-only
 // setting with its reason; as problems a stale folder and launch entries aprofile
-// did not place. Names only, never values.
-func launchFindings(paths *config.Paths, def *harness.Definition, p *profile.Profile, configDir string) []Finding {
+// did not place. Names only, never values. hookEnv and hookErr are the exec hook's
+// env output the wrapper check uses too.
+func launchFindings(paths *config.Paths, def *harness.Definition, p *profile.Profile, configDir string, hookEnv []harness.EnvVar, hookErr error) []Finding {
 	id := p.ID()
-	st, err := launch.Status(p, def, configDir, paths.ManagedLaunchPath(p.Harness, p.Name))
+	st, err := launch.StatusWith(p, def, configDir, paths.ManagedLaunchPath(p.Harness, p.Name), hookEnv, hookErr)
 	if err != nil {
 		return []Finding{{Profile: id, Message: fmt.Sprintf("cannot tell whether the profile folder is current: %v", err),
 			Fix: "fix the file, then run: aprofile sync"}}
@@ -750,9 +761,16 @@ func launchFindings(paths *config.Paths, def *harness.Definition, p *profile.Pro
 	out := []Finding{{Profile: id, Severity: SeverityInfo, Message: "profile folder: " + f.StatusText(),
 		Fix: "details: aprofile show " + id}}
 	for _, w := range f.WrapperOnly {
+		fix := "start the profile through its wrapper " + def.WrapperName(p.Name) + " to apply it"
+		if w.Setting == launch.KindAuthClearing && w.Reason == launch.ReasonShareAll {
+			// Spec 005 FR-005: the folder of a login profile at share level all cannot
+			// neutralize exported provider switches and keys.
+			fix = "start the profile through its wrapper " + def.WrapperName(p.Name) +
+				", or give it its own settings: aprofile edit " + id + " --share content"
+		}
 		out = append(out, Finding{Profile: id, Severity: SeverityInfo,
 			Message: fmt.Sprintf("%s is wrapper-only: %s", w.SettingName(), launch.ReasonText(w.Reason, p, def)),
-			Fix:     "start the profile through its wrapper " + def.WrapperName(p.Name) + " to apply it"})
+			Fix:     fix})
 	}
 	if st.Sync == launch.SyncStale {
 		out = append(out, Finding{Profile: id, Message: "profile folder is stale", Fix: "run: aprofile sync"})

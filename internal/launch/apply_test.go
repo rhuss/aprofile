@@ -28,6 +28,24 @@ func newApplyEnv(t *testing.T) applyEnv {
 	return applyEnv{cfg: cfg, rec: filepath.Join(h.DataHome, "aprofile", "managed-launch", "claude", "work.json")}
 }
 
+// applyProfile places a profile's launch entries the way sync and login do: the
+// exec hook's env operation runs once (harness.RunEnvHook) and ApplyWith places
+// the entries with its output.
+func applyProfile(p *profile.Profile, def *harness.Definition, configDir, recPath string, dryRun bool) (launch.Result, error) {
+	hookEnv, err := harness.RunEnvHook(def, launch.HookContextFor(p, configDir))
+	if err != nil {
+		return launch.Result{}, err
+	}
+	return launch.ApplyWith(p, def, configDir, recPath, launch.ApplyOptions{DryRun: dryRun, HookEnv: hookEnv})
+}
+
+// statusOf reports a profile folder the way list, show and doctor do: the exec
+// hook's env operation runs once and StatusWith reports from its output.
+func statusOf(p *profile.Profile, def *harness.Definition, configDir, recPath string) (launch.StatusReport, error) {
+	hookEnv, hookErr := harness.RunEnvHook(def, launch.HookContextFor(p, configDir))
+	return launch.StatusWith(p, def, configDir, recPath, hookEnv, hookErr)
+}
+
 func readJSON(t *testing.T, path string) map[string]any {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -48,7 +66,7 @@ func TestApplyWritesKeepsModeAndUserValues(t *testing.T) {
 	if err := os.WriteFile(settings, []byte(orig), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res, err := launch.Apply(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec, false)
+	res, err := applyProfile(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +101,7 @@ func TestApplyWritesKeepsModeAndUserValues(t *testing.T) {
 	st1, _ := os.Stat(settings)
 	rt1, _ := os.Stat(e.rec)
 	time.Sleep(15 * time.Millisecond)
-	res, err = launch.Apply(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec, false)
+	res, err = applyProfile(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec, false)
 	if err != nil || len(res.Steps) != 0 {
 		t.Fatalf("second apply: %+v %v", res.Steps, err)
 	}
@@ -96,7 +114,7 @@ func TestApplyWritesKeepsModeAndUserValues(t *testing.T) {
 
 func TestApplyCreatesAbsentFile(t *testing.T) {
 	e := newApplyEnv(t)
-	if _, err := launch.Apply(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec, false); err != nil {
+	if _, err := applyProfile(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec, false); err != nil {
 		t.Fatal(err)
 	}
 	m := readJSON(t, filepath.Join(e.cfg, "settings.json"))
@@ -116,7 +134,7 @@ func TestApplyKeepsHarnessChangeBetweenPlanAndWrite(t *testing.T) {
 		_ = os.WriteFile(settings, []byte(`{"model":"haiku","permissions":{"allow":["x"]}}`), 0o644)
 	})
 	defer restore()
-	if _, err := launch.Apply(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec, false); err != nil {
+	if _, err := applyProfile(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec, false); err != nil {
 		t.Fatal(err)
 	}
 	m := readJSON(t, settings)
@@ -140,7 +158,7 @@ func TestApplyNeverWritesThroughLink(t *testing.T) {
 	}
 	p := claudeProfile(t)
 	p.Share = profile.ShareAll
-	res, err := launch.Apply(p, builtin(t, "claude"), e.cfg, e.rec, false)
+	res, err := applyProfile(p, builtin(t, "claude"), e.cfg, e.rec, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +180,7 @@ func TestApplyDryRunWritesNothing(t *testing.T) {
 	if err := os.WriteFile(cfgToml, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res, err := launch.Apply(codexProfile(t), builtin(t, "codex"), e.cfg, e.rec, true)
+	res, err := applyProfile(codexProfile(t), builtin(t, "codex"), e.cfg, e.rec, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,14 +194,14 @@ func TestApplyDryRunWritesNothing(t *testing.T) {
 		t.Error("dry run wrote the record")
 	}
 	// Applying re-encodes the TOML file (comments dropped) and is idempotent after.
-	if _, err := launch.Apply(codexProfile(t), builtin(t, "codex"), e.cfg, e.rec, false); err != nil {
+	if _, err := applyProfile(codexProfile(t), builtin(t, "codex"), e.cfg, e.rec, false); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(cfgToml)
 	if strings.Contains(string(data), "my comment") || !strings.Contains(string(data), "auth") {
 		t.Errorf("config.toml after apply:\n%s", data)
 	}
-	res, err = launch.Apply(codexProfile(t), builtin(t, "codex"), e.cfg, e.rec, false)
+	res, err = applyProfile(codexProfile(t), builtin(t, "codex"), e.cfg, e.rec, false)
 	if err != nil || len(res.Steps) != 0 || len(res.Reencoded) != 0 {
 		t.Errorf("second codex apply: %+v %v %v", res.Steps, res.Reencoded, err)
 	}
@@ -195,7 +213,7 @@ func TestApplyParseErrorLeavesFile(t *testing.T) {
 	if err := os.WriteFile(settings, []byte(`{broken`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := launch.Apply(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec, false)
+	_, err := applyProfile(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec, false)
 	if err == nil || !strings.Contains(err.Error(), "settings.json") {
 		t.Fatalf("want an error naming settings.json, got %v", err)
 	}
@@ -206,14 +224,14 @@ func TestApplyParseErrorLeavesFile(t *testing.T) {
 
 func TestStatus(t *testing.T) {
 	e := newApplyEnv(t)
-	st, err := launch.Status(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec)
+	st, err := statusOf(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec)
 	if err != nil || st.Sync != "stale" {
 		t.Fatalf("before sync: %+v %v", st.Sync, err)
 	}
-	if _, err := launch.Apply(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec, false); err != nil {
+	if _, err := applyProfile(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec, false); err != nil {
 		t.Fatal(err)
 	}
-	st, _ = launch.Status(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec)
+	st, _ = statusOf(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec)
 	if st.Sync != "synced" || len(st.Settings) == 0 {
 		t.Errorf("after sync: %+v", st)
 	}
@@ -222,12 +240,12 @@ func TestStatus(t *testing.T) {
 	m["env"].(map[string]any)["ANTHROPIC_MODEL"] = "x"
 	data, _ := json.Marshal(m)
 	_ = os.WriteFile(settings, data, 0o644)
-	if st, _ = launch.Status(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec); st.Sync != "stale" {
+	if st, _ = statusOf(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec); st.Sync != "stale" {
 		t.Errorf("after an edit: %s", st.Sync)
 	}
 	_ = os.WriteFile(settings, []byte(`{x`), 0o644)
-	if st, _ = launch.Status(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec); st.Sync != "unknown" || st.Err == nil {
-		t.Errorf("broken file: %+v", st)
+	if st, err = statusOf(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec); st.Sync != "unknown" || err == nil {
+		t.Errorf("broken file: %+v %v", st, err)
 	}
 }
 
@@ -241,12 +259,12 @@ func TestApplyRemovesEntriesWhenDefinitionDropsFolderLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	def := builtin(t, "claude")
-	if _, err := launch.Apply(claudeProfile(t), def, e.cfg, e.rec, false); err != nil {
+	if _, err := applyProfile(claudeProfile(t), def, e.cfg, e.rec, false); err != nil {
 		t.Fatal(err)
 	}
 	dropped := *def
 	dropped.FolderLaunch = nil
-	res, err := launch.Apply(claudeProfile(t), &dropped, e.cfg, e.rec, false)
+	res, err := applyProfile(claudeProfile(t), &dropped, e.cfg, e.rec, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +285,7 @@ func TestApplyRemovesEntriesWhenDefinitionDropsFolderLaunch(t *testing.T) {
 	if _, err := os.Stat(e.rec); !os.IsNotExist(err) {
 		t.Errorf("record not removed: %v", err)
 	}
-	st, err := launch.Status(claudeProfile(t), &dropped, e.cfg, e.rec)
+	st, err := statusOf(claudeProfile(t), &dropped, e.cfg, e.rec)
 	if err != nil || st.Sync != launch.SyncSynced {
 		t.Errorf("status after removal = %s %v", st.Sync, err)
 	}
@@ -288,7 +306,7 @@ func TestApplyRecordsReplacedSettingBeforeWriting(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(e.cfg, 0o755) })
-	if _, err := launch.Apply(codexProfile(t), builtin(t, "codex"), e.cfg, e.rec, false); err == nil {
+	if _, err := applyProfile(codexProfile(t), builtin(t, "codex"), e.cfg, e.rec, false); err == nil {
 		t.Fatal("write into a read-only config dir succeeded")
 	}
 	if data, _ := os.ReadFile(cfgFile); string(data) != codexTOML {
@@ -305,7 +323,7 @@ func TestApplyRecordsReplacedSettingBeforeWriting(t *testing.T) {
 	if err := os.Chmod(e.cfg, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := launch.Apply(codexProfile(t), builtin(t, "codex"), e.cfg, e.rec, false); err != nil {
+	if _, err := applyProfile(codexProfile(t), builtin(t, "codex"), e.cfg, e.rec, false); err != nil {
 		t.Fatal(err)
 	}
 	rec, _ = launch.Load(e.rec)
@@ -338,10 +356,10 @@ func TestApplyExtraNamedLikeModelVarIsIdempotent(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("ANTHROPIC_MODEL supplied %d times", n)
 	}
-	if _, err := launch.Apply(p, builtin(t, "claude"), e.cfg, e.rec, false); err != nil {
+	if _, err := applyProfile(p, builtin(t, "claude"), e.cfg, e.rec, false); err != nil {
 		t.Fatal(err)
 	}
-	res, err := launch.Apply(p, builtin(t, "claude"), e.cfg, e.rec, false)
+	res, err := applyProfile(p, builtin(t, "claude"), e.cfg, e.rec, false)
 	if err != nil || len(res.Steps) != 0 {
 		t.Fatalf("second apply: %+v %v", res.Steps, err)
 	}
@@ -369,12 +387,12 @@ func TestApplyStatusUseHookEnvForTheKey(t *testing.T) {
 	def.ExecHook = &harness.ExecHook{Operations: []string{"env"}}
 	p := &profile.Profile{Harness: "claude", Name: "work", AuthKind: "api-key", Share: profile.ShareContent,
 		AuthRefs: map[string]secret.Reference{"ANTHROPIC_API_KEY": ref(t, "env:HOOK_KEY")}}
-	st, err := launch.Status(p, &def, e.cfg, e.rec)
-	if err != nil || st.Err != nil {
-		t.Fatalf("status: %v %v", err, st.Err)
+	st, err := statusOf(p, &def, e.cfg, e.rec)
+	if err != nil || st.Sync == launch.SyncUnknown {
+		t.Fatalf("status: %v %+v", err, st)
 	}
 	expect(t, st.Settings, launch.KindKey, launch.CarrierWrapper, launch.ReasonClearedSource)
-	if _, err := launch.Apply(p, &def, e.cfg, e.rec, false); err != nil {
+	if _, err := applyProfile(p, &def, e.cfg, e.rec, false); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(filepath.Join(e.cfg, "settings.json")); err == nil && strings.Contains(string(data), "apiKeyHelper") {
@@ -400,7 +418,7 @@ func TestApplyFailedWriteKeepsUserEntryUnowned(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(e.cfg, 0o755) })
-	if _, err := launch.Apply(p, builtin(t, "claude"), e.cfg, e.rec, false); err == nil {
+	if _, err := applyProfile(p, builtin(t, "claude"), e.cfg, e.rec, false); err == nil {
 		t.Fatal("write into a read-only config dir succeeded")
 	}
 	if rec, _ := launch.Load(e.rec); rec.Has("settings.json", "env.MY_VAR") {
@@ -410,10 +428,94 @@ func TestApplyFailedWriteKeepsUserEntryUnowned(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.ExtraEnv = p.ExtraEnv[:len(p.ExtraEnv)-1]
-	if _, err := launch.Apply(p, builtin(t, "claude"), e.cfg, e.rec, false); err != nil {
+	if _, err := applyProfile(p, builtin(t, "claude"), e.cfg, e.rec, false); err != nil {
 		t.Fatal(err)
 	}
 	if env := readJSON(t, settings)["env"].(map[string]any); env["MY_VAR"] != "users-own" {
 		t.Errorf("the user's MY_VAR was removed or changed: %v", env)
+	}
+}
+
+// Spec 005 FR-005a: a login profile whose folder holds only neutralizing entries is
+// self-contained, with no wrapper-only items, and synced after Apply.
+func TestStatusLoginNeutralizingOnlyIsSelfContained(t *testing.T) {
+	e := newApplyEnv(t)
+	p := &profile.Profile{Harness: "claude", Name: "work", AuthKind: "oauth-login", Share: profile.ShareContent}
+	d := builtin(t, "claude")
+	if _, err := applyProfile(p, d, e.cfg, e.rec, false); err != nil {
+		t.Fatal(err)
+	}
+	env, _ := readJSON(t, filepath.Join(e.cfg, "settings.json"))["env"].(map[string]any)
+	if got, ok := env["CLAUDE_CODE_USE_VERTEX"]; !ok || got != "" {
+		t.Errorf("env.CLAUDE_CODE_USE_VERTEX = %v (present %v), want empty", got, ok)
+	}
+	st, err := statusOf(p, d, e.cfg, e.rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := st.Folder()
+	if f.Status != launch.FolderSelfContained || len(f.WrapperOnly) != 0 || f.Sync != launch.SyncSynced {
+		t.Errorf("folder = %+v", f)
+	}
+}
+
+// authClearingItem returns the auth-clearing wrapper-only item of a folder report.
+func authClearingItem(f launch.FolderReport) (launch.WrapperOnly, bool) {
+	for _, w := range f.WrapperOnly {
+		if w.Setting == launch.KindAuthClearing {
+			return w, true
+		}
+	}
+	return launch.WrapperOnly{}, false
+}
+
+// Spec 005 FR-005, FR-006: an interactive-login Claude profile at share level all
+// reports auth clearing as wrapper-only (reason share-all, no variable); other auth
+// kinds at all, a login profile with its own settings and Codex logins do not.
+func TestStatusAuthClearingItem(t *testing.T) {
+	claude := builtin(t, "claude")
+	tokRef := ref(t, "env:TOK")
+	keyRef := ref(t, "file:/keys/k")
+	cases := []struct {
+		name string
+		p    *profile.Profile
+		def  *harness.Definition
+		want bool
+	}{
+		{"oauth-login at all", &profile.Profile{Harness: "claude", Name: "work", AuthKind: "oauth-login", Share: profile.ShareAll}, claude, true},
+		{"api-key at all", &profile.Profile{Harness: "claude", Name: "work", AuthKind: "api-key", Share: profile.ShareAll,
+			AuthRefs: map[string]secret.Reference{"ANTHROPIC_API_KEY": keyRef}}, claude, false},
+		{"oauth-token at all", &profile.Profile{Harness: "claude", Name: "work", AuthKind: "oauth-token", Share: profile.ShareAll,
+			AuthRefs: map[string]secret.Reference{"CLAUDE_CODE_OAUTH_TOKEN": tokRef}}, claude, false},
+		{"oauth-login at content", &profile.Profile{Harness: "claude", Name: "work", AuthKind: "oauth-login", Share: profile.ShareContent}, claude, false},
+		{"unknown kind at all", &profile.Profile{Harness: "claude", Name: "work", AuthKind: "no-such-kind", Share: profile.ShareAll}, claude, false},
+		{"codex chatgpt-login at all", &profile.Profile{Harness: "codex", Name: "work", AuthKind: "chatgpt-login", Share: profile.ShareAll}, builtin(t, "codex"), false},
+		{"codex chatgpt-login at content", &profile.Profile{Harness: "codex", Name: "work", AuthKind: "chatgpt-login", Share: profile.ShareContent}, builtin(t, "codex"), false},
+	}
+	for _, c := range cases {
+		e := newApplyEnv(t)
+		st, err := statusOf(c.p, c.def, e.cfg, e.rec)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		f := st.Folder()
+		w, got := authClearingItem(f)
+		if got != c.want {
+			t.Errorf("%s: auth-clearing item present = %v, want %v (%+v)", c.name, got, c.want, f.WrapperOnly)
+			continue
+		}
+		if !got {
+			continue
+		}
+		if w.Variable != "" || w.Reason != launch.ReasonShareAll || w.SettingName() != "auth-clearing" {
+			t.Errorf("%s: item = %+v", c.name, w)
+		}
+		if f.Status != launch.FolderNotSelfContained {
+			t.Errorf("%s: status = %s, want not-self-contained", c.name, f.Status)
+		}
+		data, _ := json.Marshal(f)
+		if !strings.Contains(string(data), `{"setting":"auth-clearing","variable":"","reason":"share-all"}`) {
+			t.Errorf("%s: folder JSON = %s", c.name, data)
+		}
 	}
 }

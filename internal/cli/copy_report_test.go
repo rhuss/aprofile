@@ -170,7 +170,7 @@ func TestCarryOwnedLayerUnreadableTarget(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.Chmod(target, 0o600) })
-		if _, err := carryOwnedLayer(def, src, dst); err == nil {
+		if _, err := carryOwnedLayer(def, src, dst, &copyLaunchSource{}); err == nil {
 			t.Fatal("an unreadable target must fail the copy")
 		}
 		_ = os.Chmod(target, 0o600)
@@ -183,7 +183,7 @@ func TestCarryOwnedLayerUnreadableTarget(t *testing.T) {
 		dst := t.TempDir()
 		target := filepath.Join(dst, ".claude.json")
 		writeTestFile(t, filepath.Join(target, "inside"), "x")
-		if _, err := carryOwnedLayer(def, src, dst); err == nil {
+		if _, err := carryOwnedLayer(def, src, dst, &copyLaunchSource{}); err == nil {
 			t.Fatal("a directory in place of the target must fail the copy")
 		}
 		if fi, err := os.Stat(target); err != nil || !fi.IsDir() {

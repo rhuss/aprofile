@@ -99,9 +99,10 @@ func runList(cmd *cobra.Command, asJSON bool) error {
 	if asJSON {
 		out := listJSON{FormatVersion: schemaVersion, Profiles: []profileJSON{}, LeftoverWrappers: leftovers}
 		for _, p := range profiles {
-			pj, serr := a.profileToJSONErr(p)
-			reasons.add(p.Harness, serr)
-			out.Profiles = append(out.Profiles, pj)
+			def, _ := a.set.Get(p.Harness)
+			ls := a.launchState(p, def)
+			reasons.add(p.Harness, ls.wrapperErr)
+			out.Profiles = append(out.Profiles, a.profileToJSON(p, def, ls))
 		}
 		reasons.print(a)
 		return writeJSON(a.out, out)
@@ -115,12 +116,11 @@ func runList(cmd *cobra.Command, asJSON bool) error {
 	rows := make([][]string, 0, len(profiles))
 	for _, p := range profiles {
 		def, _ := a.set.Get(p.Harness)
-		status, serr := a.wrapperStatusErr(p, def)
-		reasons.add(p.Harness, serr)
-		if def != nil {
-			if st, _ := a.folderStatus(p, def); st.Sync == launch.SyncStale {
-				status += ", folder stale"
-			}
+		ls := a.launchState(p, def)
+		reasons.add(p.Harness, ls.wrapperErr)
+		status := ls.wrapper
+		if ls.folder.Sync == launch.SyncStale {
+			status += ", folder stale"
 		}
 		label := styleLabel(a.out, p.DisplayLabel(), p.Color, p.Icon)
 		if p.Primary {
@@ -201,6 +201,13 @@ type showJSON struct {
 	SetAside []history.SetAsideRun `json:"set_aside"`
 	// Folder reports whether the profile folder is self-contained (spec 004 FR-020).
 	Folder *launch.FolderReport `json:"folder,omitempty"`
+	// Features lists the profile's enabled features with their parameter values
+	// (spec 006, FR-016), the same feature objects the features command reports.
+	Features []featureJSON `json:"features"`
+	// FeatureDrift lists drift between the recorded feature state and the placed
+	// entries (FR-016): entries that differ, entries of a disabled feature still
+	// placed, and collisions (FR-015).
+	FeatureDrift []string `json:"feature_drift,omitempty"`
 	// Problems lists where the profile does not fit its harness definition (FR-006):
 	// an undeclared auth kind, a model or endpoint the harness has no variable for, or
 	// a yolo or flavor setting the harness does not take (spec 007).
@@ -229,17 +236,19 @@ func runShow(cmd *cobra.Command, ref string, asJSON bool) error {
 		return err
 	}
 	def, _ := a.set.Get(h)
-	// The env hook (wrapper status) and the auth-status hook run concurrently, so a
-	// hanging hook costs show one timeout, not two (FR-011).
+	// The env hook (wrapper and folder status, run once) and the auth-status hook
+	// run concurrently, so a hanging hook costs show one timeout, not two (FR-011).
 	creds := make(chan credentialsJSON, 1)
 	go func() { creds <- a.credentialStatus(p, def, true) }()
-	pj, statusErr := a.profileToJSONErr(p)
+	ls := a.launchState(p, def)
+	pj := a.profileToJSON(p, def, ls)
+	statusErr := ls.wrapperErr
 	sj := showJSON{FormatVersion: schemaVersion, profileJSON: pj, HookSets: []hookSetJSON{}, HomeEscapes: []harness.HomeEscape{}, UnborrowedDefaultEntries: []string{},
-		Problems: []string{}, FlavorNotes: []string{}}
+		Problems: []string{}, FlavorNotes: []string{}, Features: []featureJSON{}}
 	sj.Credentials = <-creds
 	sj.HasCredentials = sj.Credentials.Present
 	fit := map[string]wrapper.FitIssue{}
-	var folderSt launch.StatusReport
+	folderSt := ls.folder
 	if def != nil {
 		for _, fi := range wrapper.FitIssues(p, def) {
 			fit[fi.Field] = fi
@@ -261,12 +270,10 @@ func runShow(cmd *cobra.Command, ref string, asJSON bool) error {
 		for _, o := range launch.FlavorFolderOverrides(p, def, launch.ReadDoc(def, sj.ConfigDir), leftOut) {
 			sj.FlavorNotes = append(sj.FlavorNotes, o.Text())
 		}
-		var ferr error
-		folderSt, ferr = a.folderStatus(p, def)
 		fr := folderSt.Folder()
 		sj.Folder = &fr
-		if ferr != nil {
-			sj.Problems = append(sj.Problems, fmt.Sprintf("cannot tell whether the profile folder is current: %v; fix the file, then run: aprofile sync", ferr))
+		if ls.folderErr != nil {
+			sj.Problems = append(sj.Problems, fmt.Sprintf("cannot tell whether the profile folder is current: %v; fix the file, then run: aprofile sync", ls.folderErr))
 		}
 		if def.HomeEscapes != nil {
 			sj.HomeEscapes = def.HomeEscapes
@@ -288,6 +295,17 @@ func runShow(cmd *cobra.Command, ref string, asJSON bool) error {
 				sj.HookSets = append(sj.HookSets, hookSetJSON{Name: name, Reason: "failed-to-load"})
 			}
 		}
+		// Spec 006 FR-016: the features section, one entry per enabled feature
+		// with its parameter values.
+		for _, fs := range p.Features {
+			fj := featureJSON{ID: fs.Feature, Enabled: true, Params: map[string]string{}}
+			if resolved, err := def.ResolveFeatureParams(fs.Feature, fs.Params); err == nil {
+				fj.Params = resolved
+			} else {
+				fj.Params = fs.Params
+			}
+			sj.Features = append(sj.Features, fj)
+		}
 	}
 	if sj.Entries == nil {
 		sj.Entries = []layer.EntryTreatment{}
@@ -300,6 +318,13 @@ func runShow(cmd *cobra.Command, ref string, asJSON bool) error {
 
 	if statusErr != nil {
 		fmt.Fprintf(a.errOut, "aprofile: wrapper status is unknown: %v\n", statusErr)
+	}
+	// FR-016 / FR-015: drift between the recorded feature state and the placed
+	// entries, and collisions, surface as show warnings even when no feature is
+	// enabled anymore (a disabled feature whose entries are still placed).
+	// Computed before the JSON return so both output forms carry it.
+	if drift := featureDriftWarnings(p, def, folderSt, ls.folderErr); len(drift) > 0 {
+		sj.FeatureDrift = drift
 	}
 	if asJSON {
 		return writeJSON(a.out, sj)
@@ -339,6 +364,20 @@ func runShow(cmd *cobra.Command, ref string, asJSON bool) error {
 	}
 	if def != nil {
 		printYoloAndFlavors(a, p, def, sj.FlavorNotes)
+	}
+	if len(sj.Features) > 0 {
+		for i, f := range sj.Features {
+			label := "  features:       "
+			if i > 0 {
+				label = "                  "
+			}
+			fmt.Fprintf(a.out, "%s%s\n", label, featureChangeLine(f))
+		}
+	}
+	if len(sj.FeatureDrift) > 0 {
+		for _, w := range sj.FeatureDrift {
+			fmt.Fprintf(a.out, "  features:       warning: %s\n", w)
+		}
 	}
 	var sets []string
 	for _, hs := range sj.HookSets {
@@ -426,17 +465,10 @@ func printEntries(a *app, entries []layer.EntryTreatment) {
 	}
 }
 
-// profileToJSON builds the secret-free JSON representation of a profile.
-func (a *app) profileToJSON(p *profile.Profile) profileJSON {
-	pj, _ := a.profileToJSONErr(p)
-	return pj
-}
-
-// profileToJSONErr is profileToJSON with the reason an unknown wrapper status has.
-func (a *app) profileToJSONErr(p *profile.Profile) (profileJSON, error) {
-	def, _ := a.set.Get(p.Harness)
+// profileToJSON builds the secret-free JSON representation of a profile, with
+// its wrapper and folder status from ls (launchState).
+func (a *app) profileToJSON(p *profile.Profile, def *harness.Definition, ls launchState) profileJSON {
 	configDir := a.paths.ProfileConfigDir(p.Harness, p.Name)
-	status, statusErr := a.wrapperStatusErr(p, def)
 	pj := profileJSON{
 		Harness:       p.Harness,
 		Name:          p.Name,
@@ -448,7 +480,7 @@ func (a *app) profileToJSONErr(p *profile.Profile) (profileJSON, error) {
 		Model:         p.Model,
 		Endpoint:      p.Endpoint,
 		HerdrAgent:    p.HerdrAgent,
-		WrapperStatus: status,
+		WrapperStatus: ls.wrapper,
 		ConfigDir:     configDir,
 
 		Share:            string(p.ShareLevel()),
@@ -464,8 +496,7 @@ func (a *app) profileToJSONErr(p *profile.Profile) (profileJSON, error) {
 		// it down); show does, and may report present where list does not.
 		pj.HasCredentials = a.credentialStatus(p, def, false).Present
 		pj.WrapperPath = filepath.Join(a.paths.BinDir, def.WrapperName(p.Name))
-		st, _ := a.folderStatus(p, def)
-		pj.FolderSync = st.Sync
+		pj.FolderSync = ls.folder.Sync
 	}
 	if len(p.AuthRefs) > 0 {
 		pj.AuthRefs = map[string]string{}
@@ -476,7 +507,7 @@ func (a *app) profileToJSONErr(p *profile.Profile) (profileJSON, error) {
 	for _, e := range p.ExtraEnv {
 		pj.ExtraEnv = append(pj.ExtraEnv, toExtraEnvJSON(e))
 	}
-	return pj, statusErr
+	return pj
 }
 
 // toExtraEnvJSON describes a variable for --json: a reference with its text, a
@@ -510,11 +541,7 @@ func printFolder(a *app, p *profile.Profile, def *harness.Definition, st launch.
 			label = "                  "
 		}
 		_, _, short := st.UnplacedText(e)
-		what := e.Location
-		if name, ok := strings.CutPrefix(e.Location, "env."); ok {
-			what = "env " + name
-		}
-		fmt.Fprintf(a.out, "%s%s: %s (%s)\n", label, e.File, what, short)
+		fmt.Fprintf(a.out, "%s%s: %s (%s)\n", label, e.File, launch.DisplayLocation(e.Location), short)
 	}
 }
 
@@ -562,36 +589,78 @@ func printYoloAndFlavors(a *app, p *profile.Profile, def *harness.Definition, no
 	}
 }
 
-// folderStatus reports the profile folder's launch settings (spec 004 FR-020 to
-// FR-020b): carriers, whether sync would change the placed entries, and the launch
-// entries aprofile did not place.
-func (a *app) folderStatus(p *profile.Profile, def *harness.Definition) (launch.StatusReport, error) {
-	return launch.Status(p, def, a.paths.ProfileConfigDir(p.Harness, p.Name), a.paths.ManagedLaunchPath(p.Harness, p.Name))
+// launchState is a profile's wrapper and folder status from one run of the
+// exec hook's env operation (FR-011): list and show take both from the same
+// output, so the hook runs once per profile and command, and the folder and the
+// wrapper are judged from the same carrier decision. The TUI's profile list
+// needs the wrapper status alone (wrapperStatus).
+type launchState struct {
+	// wrapper is whether the on-disk wrapper matches what sync would render
+	// (FR-006b): synced | stale | missing, or unknown when that cannot be told
+	// (no definition, or the exec hook's env operation failed).
+	wrapper string
+	// wrapperErr is why wrapper is unknown (nil for a missing definition, which
+	// list reports on its own).
+	wrapperErr error
+	// folder is the profile folder's launch settings (spec 004 FR-020 to
+	// FR-020b): carriers, whether sync would change the placed entries, and the
+	// launch entries aprofile did not place; folderErr is why it cannot be told.
+	folder    launch.StatusReport
+	folderErr error
 }
 
-// wrapperStatus reports whether a profile's on-disk wrapper matches what sync
-// would render (FR-006b): synced | stale | missing, or unknown when that cannot be
-// told (no definition, or the exec hook's env operation failed).
+// launchState reports a profile's wrapper and folder status. The exec hook runs
+// at most once, and only when something needs its output: the wrapper on disk
+// to compare, or the folder planner.
+func (a *app) launchState(p *profile.Profile, def *harness.Definition) launchState {
+	if def == nil {
+		return launchState{wrapper: "unknown", folder: launch.StatusReport{Sync: launch.SyncUnknown}}
+	}
+	configDir := a.paths.ProfileConfigDir(p.Harness, p.Name)
+	existing, readErr := os.ReadFile(filepath.Join(a.paths.BinDir, def.WrapperName(p.Name)))
+	var hookEnv []harness.EnvVar
+	var hookErr error
+	if readErr == nil || def.FolderLaunch != nil {
+		hookEnv, hookErr = harness.RunEnvHook(def, launch.HookContextFor(p, configDir))
+	}
+	var ls launchState
+	ls.wrapper, ls.wrapperErr = wrapperState(p, def, configDir, existing, readErr, hookEnv, hookErr)
+	ls.folder, ls.folderErr = launch.StatusWith(p, def, configDir, a.paths.ManagedLaunchPath(p.Harness, p.Name), hookEnv, hookErr)
+	return ls
+}
+
+// wrapperStatus is the wrapper part of launchState alone, for the TUI's profile
+// list: it plans no folder, and runs the exec hook only for a wrapper on disk.
 func (a *app) wrapperStatus(p *profile.Profile, def *harness.Definition) string {
-	status, _ := a.wrapperStatusErr(p, def)
+	if def == nil {
+		return "unknown"
+	}
+	configDir := a.paths.ProfileConfigDir(p.Harness, p.Name)
+	existing, readErr := os.ReadFile(filepath.Join(a.paths.BinDir, def.WrapperName(p.Name)))
+	var hookEnv []harness.EnvVar
+	var hookErr error
+	if readErr == nil {
+		hookEnv, hookErr = harness.RunEnvHook(def, launch.HookContextFor(p, configDir))
+	}
+	status, _ := wrapperState(p, def, configDir, existing, readErr, hookEnv, hookErr)
 	return status
 }
 
-// wrapperStatusErr is wrapperStatus with the reason an unknown status has (nil for
-// a missing definition, which list reports on its own).
-func (a *app) wrapperStatusErr(p *profile.Profile, def *harness.Definition) (string, error) {
-	if def == nil {
-		return "unknown", nil
-	}
-	existing, err := os.ReadFile(filepath.Join(a.paths.BinDir, def.WrapperName(p.Name)))
-	if err != nil {
+// wrapperState judges the wrapper on disk (existing, or readErr when it cannot
+// be read) against what sync would render from the exec hook's env output, and
+// says why when it cannot be told.
+func wrapperState(p *profile.Profile, def *harness.Definition, configDir string, existing []byte, readErr error, hookEnv []harness.EnvVar, hookErr error) (string, error) {
+	switch {
+	case readErr != nil:
 		return "missing", nil
+	case hookErr != nil:
+		return "unknown", hookErr
 	}
-	want, err := wrapper.Expected(p, def, a.paths.ProfileConfigDir(p.Harness, p.Name))
-	if err != nil {
+	want, err := wrapper.ExpectedWith(p, def, configDir, hookEnv)
+	switch {
+	case err != nil:
 		return "unknown", err
-	}
-	if string(existing) == want {
+	case string(existing) == want:
 		return "synced", nil
 	}
 	return "stale", nil

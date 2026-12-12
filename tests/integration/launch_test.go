@@ -3,6 +3,7 @@ package integration
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -46,7 +47,14 @@ func TestScenario1Launch(t *testing.T) {
 			t.Errorf("wrapper output missing %q\n---\n%s", c, out)
 		}
 	}
-	// Model and endpoint are carried by the profile folder (spec 004), not exported.
+	// Model and endpoint are carried by the profile folder (spec 004), not exported:
+	// sync placed them in the folder's settings.json, and the wrapper leaves them out.
+	folderEnv := envBlock(t, readSettings(t, filepath.Join(e.configDir("claude", "work"), "settings.json")))
+	for name, want := range map[string]string{"ANTHROPIC_MODEL": "X", "ANTHROPIC_BASE_URL": "Y"} {
+		if got, ok := folderEnv[name]; !ok || got != want {
+			t.Errorf("folder env.%s = %v (present %v), want %q", name, got, ok, want)
+		}
+	}
 	for _, unwanted := range []string{"STUB_ENV: ANTHROPIC_MODEL=", "STUB_ENV: ANTHROPIC_BASE_URL="} {
 		if strings.Contains(out, unwanted) {
 			t.Errorf("wrapper exports the folder-carried %s\n%s", unwanted, out)

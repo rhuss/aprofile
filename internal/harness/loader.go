@@ -408,6 +408,9 @@ func validate(d *Definition) (field, msg string) {
 	if msg := validateBackends(d); msg != "" {
 		return "backends", msg
 	}
+	if field, msg := validateFeatures(d); msg != "" {
+		return field, msg
+	}
 	return "", ""
 }
 
@@ -448,19 +451,11 @@ func validateHistoryLinkPermissions(d *Definition) string {
 }
 
 // validateLaunchFields checks the feature 004 fields (contracts/harness-definition.md):
-// folder_launch locations are file#key with a classified file, the key command form
+// folder_launch locations are file#key with a classified .json or .toml file, the key command form
 // is known and provider-auth names a selector, launch_clear names are valid and not
 // owned by the wrapper otherwise, model_arg holds exactly one placeholder, and
 // folder_key needs a key command. It returns the offending field and a message.
 func validateLaunchFields(d *Definition) (field, msg string) {
-	classified := func(file string) bool {
-		for _, r := range d.Classification {
-			if !r.IsGlob() && r.Path() == file {
-				return true
-			}
-		}
-		return false
-	}
 	checkLoc := func(what, loc string) string {
 		file, key := locFile(loc), locKey(loc)
 		if !strings.Contains(loc, "#") || file == "" || key == "" {
@@ -469,8 +464,13 @@ func validateLaunchFields(d *Definition) (field, msg string) {
 		if !entryPathSafe(file) {
 			return fmt.Sprintf("%s %q: the file must be a relative path within the profile dir", what, loc)
 		}
-		if !classified(file) {
+		if _, classified := d.RuleForFile(file); !classified {
 			return fmt.Sprintf("%s %q: file %s is not classified", what, loc, file)
+		}
+		if FormatOf(file) == "" {
+			// The launch planner parses and writes a file by its format (FormatOf):
+			// a file that is neither JSON nor TOML cannot take launch entries.
+			return fmt.Sprintf("%s %q: file %s must be a .json or .toml file", what, loc, file)
 		}
 		return ""
 	}
@@ -796,7 +796,7 @@ var allFieldNames = []string{
 	"model_var", "endpoint_var", "auth_kinds", "auth_clears", "default_auth_kind", "login_command", "classification",
 	"config_patches", "mcp", "skills_location", "plugin_mechanism",
 	"capabilities", "exec_hook", "default_locations", "share_policy", "hooks", "home_escapes",
-	"backends", "history_note", "folder_launch", "launch_clear", "model_arg",
+	"backends", "history_note", "folder_launch", "launch_clear", "model_arg", "features",
 	"history_link_permissions", "flavor_model_arg", "effort_arg", "effort_values", "yolo",
 }
 

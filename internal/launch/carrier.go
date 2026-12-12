@@ -36,6 +36,8 @@ const (
 	ReasonHarnessRewrites Reason = "harness-rewrites"
 	// ReasonClearedSource: an env: key whose variable aprofile clears.
 	ReasonClearedSource Reason = "cleared-source"
+	// ReasonBootstrap: the variable is required before the harness starts.
+	ReasonBootstrap Reason = "bootstrap"
 	// ReasonHookEnv: a variable from the exec hook's env operation.
 	ReasonHookEnv Reason = "hook-env"
 	// ReasonLaunchOption: passed by the wrapper as a launch option (spec 007: yolo).
@@ -50,9 +52,12 @@ const (
 	KindKey      = "key"
 	// KindYolo is the profile's yolo setting (spec 007 FR-021): the wrapper adds the
 	// harness's yolo option, which no folder can carry.
-	KindYolo    = "yolo"
-	extraPrefix = "extra:"
-	hookPrefix  = "hook:"
+	KindYolo = "yolo"
+	// KindAuthClearing names the auth-clearing wrapper-only report item (spec 005
+	// FR-005); it is never a Setting.
+	KindAuthClearing = "auth-clearing"
+	extraPrefix      = "extra:"
+	hookPrefix       = "hook:"
 )
 
 // Setting is one launch setting of a profile with its carrier.
@@ -104,6 +109,8 @@ func DecideWith(p *profile.Profile, def *harness.Definition, doc Doc, hookEnv []
 		switch {
 		case ref != nil:
 			s.Carrier, s.Reason = CarrierWrapper, ReasonReferenceValue
+		case name == "PATH":
+			s.Carrier, s.Reason = CarrierWrapper, ReasonBootstrap
 		case envReason != "":
 			s.Carrier, s.Reason = CarrierWrapper, envReason
 		}
@@ -167,6 +174,15 @@ func envCarrier(p *profile.Profile, def *harness.Definition, doc Doc) Reason {
 	return ""
 }
 
+// canCarryEnv reports whether the folder can carry environment entries: the
+// definition declares a folder env location and the env file is the profile's own
+// (not linked to the default setup). The planner uses it to place the neutralizing
+// entries; StatusWith reports the share-level-all gap from envCarrier directly
+// (authClearingGap).
+func canCarryEnv(p *profile.Profile, def *harness.Definition, doc Doc) bool {
+	return envCarrier(p, def, doc) == ""
+}
+
 // linked reports whether a folder_launch file is (or will be) linked to the default
 // setup: the file or its path is a link, or it is absent and the profile's share
 // level links its category (sync creates the link before placing launch entries).
@@ -178,12 +194,7 @@ func linked(p *profile.Profile, def *harness.Definition, doc Doc, file string) b
 	if fd.Exists {
 		return false
 	}
-	for _, r := range def.Classification {
-		if !r.IsGlob() && r.Path() == file {
-			return r.Layer.Borrowable() && def.Treatment(r.Layer, string(p.ShareLevel())) == harness.TreatLink
-		}
-	}
-	return false
+	return def.LinkedAt(file, string(p.ShareLevel()))
 }
 
 // keySettings returns the key setting of the selected auth kind: none for a kind

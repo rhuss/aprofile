@@ -81,7 +81,7 @@ func TestDoctorWrapperStaleAfterFlavorChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	write := func(p *profile.Profile) {
-		s, err := wrapper.Expected(p, def, cfg)
+		s, err := wrapper.ExpectedWith(p, def, cfg, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

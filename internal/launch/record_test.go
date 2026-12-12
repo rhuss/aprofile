@@ -112,8 +112,9 @@ func TestRecordMoveAndDelete(t *testing.T) {
 	}
 }
 
-// The record holds locations and replaced keys only, never the value of an env
-// entry (Principle IV): an entry's JSON form has exactly file, location, replaced.
+// The record holds locations, replaced keys and replaced originals only, never
+// the value of a placed entry (Principle IV): an entry's JSON form has exactly
+// file, location, replaced and original.
 func TestRecordStoresNoValues(t *testing.T) {
 	data, err := json.Marshal(launch.Entry{File: "settings.json", Location: "env.ANTHROPIC_MODEL"})
 	if err != nil {
@@ -122,13 +123,13 @@ func TestRecordStoresNoValues(t *testing.T) {
 	var m map[string]any
 	_ = json.Unmarshal(data, &m)
 	for k := range m {
-		if k != "file" && k != "location" && k != "replaced" {
+		if k != "file" && k != "location" && k != "replaced" && k != "original" {
 			t.Errorf("record entry has unexpected field %q", k)
 		}
 	}
 	typ := reflect.TypeOf(launch.Entry{})
 	for i := 0; i < typ.NumField(); i++ {
-		if n := typ.Field(i).Name; n != "File" && n != "Location" && n != "Replaced" {
+		if n := typ.Field(i).Name; n != "File" && n != "Location" && n != "Replaced" && n != "Original" {
 			t.Errorf("Entry has field %s; the record must never store values", n)
 		}
 	}

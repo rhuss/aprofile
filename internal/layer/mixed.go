@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"sort"
-	"strings"
 
 	"github.com/rhuss/aprofile/internal/harness"
 	"github.com/rhuss/aprofile/internal/profile"
@@ -216,5 +215,7 @@ func normalizeJSON(raw json.RawMessage) ([]byte, error) {
 	return json.Marshal(v)
 }
 
-// IsJSONExt reports whether ext names a JSON file (case-insensitive).
-func IsJSONExt(ext string) bool { return strings.EqualFold(ext, ".json") }
+// IsJSONExt reports whether ext names a JSON file (case-insensitive), by the
+// file format definition the loader and the launch planner share
+// (harness.FormatOfExt).
+func IsJSONExt(ext string) bool { return harness.FormatOfExt(ext) == harness.FormatJSON }

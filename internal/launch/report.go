@@ -24,7 +24,9 @@ type FolderReport struct {
 	Unplaced     []Entry       `json:"unplaced"`
 }
 
-// WrapperOnly is one launch setting only the wrapper supplies, with its reason.
+// WrapperOnly is one launch setting only the wrapper supplies, with its reason, or
+// the auth-clearing report item (KindAuthClearing, spec 005 FR-005), which is not a
+// launch setting.
 type WrapperOnly struct {
 	Setting  string `json:"setting"`
 	Variable string `json:"variable"`
@@ -43,6 +45,11 @@ func (r StatusReport) Folder() FolderReport {
 		case s.EnvDependent && s.Ref != nil:
 			f.EnvDependent = append(f.EnvDependent, s.Ref.Value)
 		}
+	}
+	// Spec 005 FR-005: auth clearing is the one wrapper-only item that is not a
+	// launch setting.
+	if r.AuthClearing != "" {
+		f.WrapperOnly = append(f.WrapperOnly, WrapperOnly{Setting: KindAuthClearing, Reason: r.AuthClearing})
 	}
 	switch {
 	case len(f.WrapperOnly) > 0:
@@ -68,8 +75,8 @@ func (f FolderReport) StatusText() string {
 	return "self-contained"
 }
 
-// SettingName names a setting for people: model, endpoint, key, yolo, or the
-// variable of an extra or hook variable.
+// SettingName names a setting for people: model, endpoint, key, yolo,
+// auth-clearing, or the variable of an extra or hook variable.
 func (w WrapperOnly) SettingName() string {
 	if strings.HasPrefix(w.Setting, extraPrefix) || strings.HasPrefix(w.Setting, hookPrefix) {
 		return w.Variable
@@ -103,6 +110,8 @@ func ReasonText(r Reason, p *profile.Profile, def *harness.Definition) string {
 		return "passed by the wrapper because the harness rewrites it"
 	case ReasonClearedSource:
 		return "key referenced through a variable aprofile clears"
+	case ReasonBootstrap:
+		return "required before the harness starts"
 	case ReasonHookEnv:
 		return "set by the exec hook's env operation"
 	case ReasonLaunchOption:
@@ -113,16 +122,47 @@ func ReasonText(r Reason, p *profile.Profile, def *harness.Definition) string {
 	return string(r)
 }
 
-// UnplacedText describes an unplaced entry (FR-020b): the doctor message, its fix,
-// and the short note show prints. It names the entry, never its value.
-func (r StatusReport) UnplacedText(e Entry) (msg, fix, short string) {
-	what := e.Location
-	if name, ok := strings.CutPrefix(e.Location, "env."); ok {
-		what = "env " + name
+// DisplayLocation names a launch location for people: an env block entry
+// env.NAME as "env NAME", any other location (apiKeyHelper,
+// model_providers.p.auth, otel.exporter) as it is. Step texts, unplaced-entry
+// messages and show's unplaced lines all name locations through it.
+func DisplayLocation(loc string) string {
+	if name, ok := strings.CutPrefix(loc, "env."); ok {
+		return "env " + name
 	}
+	return loc
+}
+
+// Text renders a step as its text line, without profile and file: "set env
+// NAME", "replaced user entry env NAME", "removed apiKeyHelper", "set
+// model_providers.p.auth (replaces env_key)". It names the entry, never a value.
+func (s Step) Text() string {
+	what := DisplayLocation(s.Location)
+	var line string
+	switch s.Kind {
+	case StepRemove:
+		line = "removed " + what
+	case StepReplaceUser:
+		line = "replaced user entry " + what
+	default:
+		line = "set " + what
+	}
+	if s.Note != "" {
+		line += " (" + s.Note + ")"
+	}
+	return line
+}
+
+// UnplacedText describes an unplaced entry (FR-020b): the doctor message, its fix,
+// and the short note show prints. It names the entry, never its value. An entry
+// overrides the value the wrapper sets when it is an env entry of a variable the
+// profile supplies, or a key command (any non-env location) while the profile has
+// a key setting.
+func (r StatusReport) UnplacedText(e Entry) (msg, fix, short string) {
+	what := DisplayLocation(e.Location)
 	supplied := false
 	for _, s := range r.Settings {
-		if s.Variable != "" && strings.HasSuffix(e.Location, "."+s.Variable) || s.Kind == KindKey && !strings.HasPrefix(e.Location, "env.") {
+		if (s.Variable != "" && strings.HasSuffix(e.Location, "."+s.Variable)) || (s.Kind == KindKey && !strings.HasPrefix(e.Location, "env.")) {
 			supplied = true
 		}
 	}

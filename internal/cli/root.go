@@ -80,6 +80,7 @@ func NewRootCmd() *cobra.Command {
 		newHookSetsCmd(),
 		newGroupCmd(),
 		newFlavorCmd(),
+		newFeaturesCmd(),
 	)
 	return root
 }

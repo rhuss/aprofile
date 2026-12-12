@@ -2,8 +2,10 @@ package layer_test
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -200,4 +202,59 @@ func TestApplyRemoveEmptyDirRefusesFiles(t *testing.T) {
 		t.Error("a file was removed")
 	}
 	gone(t, filepath.Join(h.DataHome, "never"))
+}
+
+// R3-2: a directory replace that swapped the new copy in, but could not remove
+// the old copy afterwards, changed the entry. Apply counts the step as applied,
+// runs the rest of the plan and still returns the error, naming the old copy, so
+// a caller accounts for the change (settings pull refreshes the recovery values
+// and places the launch entries again).
+func TestApplyCountsReplacedDirWhoseCleanupFailed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	root := t.TempDir()
+	t.Cleanup(func() { makeTreeWritable(root) })
+	src := filepath.Join(root, "default", "cfg")
+	dst := filepath.Join(root, "profile", "cfg")
+	testutil.WriteFile(t, filepath.Join(src, "a.json"), `{"v":"new"}`)
+	testutil.WriteFile(t, filepath.Join(dst, "a.json"), `{"v":"old"}`)
+	locked := filepath.Join(dst, "locked")
+	testutil.WriteFile(t, filepath.Join(locked, "f"), "x")
+	if err := os.Chmod(locked, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	next := filepath.Join(root, "profile", "next.json")
+	steps := []layer.Step{
+		{Kind: layer.StepReplaceSettings, Path: dst, Entry: "cfg", Source: src, IsDir: true, Confirm: true},
+		{Kind: layer.StepReplaceSettings, Path: next, Entry: "next.json", Data: []byte(`{}`), Confirm: true},
+	}
+	applied, _, err := layer.Apply(steps, layer.ApplyOptions{Yes: true, Backup: func([]string) (string, error) { return "backup-dir", nil }})
+	if err == nil || !strings.Contains(err.Error(), "could not be removed") || !strings.Contains(err.Error(), "aprofile-new-") {
+		t.Fatalf("want an error naming the old copy left behind, got %v", err)
+	}
+	if strings.Contains(err.Error(), "re-run the command") {
+		t.Errorf("the plan ran to its end; the error must not ask for a re-run: %v", err)
+	}
+	if len(applied) != 2 || applied[0].Entry != "cfg" {
+		t.Fatalf("applied = %+v, want both steps (the directory was replaced)", applied)
+	}
+	if got := readFile(t, filepath.Join(dst, "a.json")); got != `{"v":"new"}` {
+		t.Errorf("cfg/a.json = %s, want the new copy", got)
+	}
+	gone(t, locked)
+	if got := readFile(t, next); got != `{}` {
+		t.Errorf("the step after the replaced directory did not run: %q", got)
+	}
+}
+
+// makeTreeWritable gives every directory below root its write bit back, so the
+// test's temporary directory can be removed.
+func makeTreeWritable(root string) {
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(path, 0o755)
+		}
+		return nil
+	})
 }

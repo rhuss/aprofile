@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 	"github.com/rhuss/aprofile/internal/config"
 	"github.com/rhuss/aprofile/internal/harness"
+	"github.com/rhuss/aprofile/internal/launch"
 	"github.com/rhuss/aprofile/internal/layer"
 	"github.com/rhuss/aprofile/internal/mcp"
 	"github.com/rhuss/aprofile/internal/profile"
@@ -53,6 +55,10 @@ type copyReportJSON struct {
 	// Backup is the directory the replaced data of an existing target was copied to
 	// before an --overwrite copy (empty for a new target).
 	Backup string `json:"backup,omitempty"`
+	// Feature 006 (FR-009): the feature state carried to the target, and the
+	// features left out because the target harness does not support them.
+	FeaturesCarried []string `json:"features_carried,omitempty"`
+	FeaturesLeftOut []string `json:"features_left_out,omitempty"`
 	// Feature 003 (FR-018): the target's history group (copy never transfers
 	// history; the target is isolated unless --group), and a hint naming the flag
 	// when the source is a member and the target's harness has a group of that name.
@@ -268,6 +274,25 @@ func runCopy(cmd *cobra.Command, srcRef, dstRef string, f *copyFlags) (err error
 		return err
 	}
 
+	// The target's settings and feature state are decided before anything is
+	// written. FR-009: the copy carries the feature state where the target can
+	// sync it and names what it leaves out (hook-set precedent); a target at
+	// share level all carries none (data-model invariant).
+	if sh == dh {
+		report.Mode = "same-harness"
+		applySameHarnessSettings(target, src, f)
+	} else {
+		report.Mode = "cross-harness"
+		applyCrossHarnessSettings(target, src, dstDef, f, auth, targetExists)
+		report.DroppedSettings = droppedCrossSettings(src, dstDef, targetExists)
+		if src.Yolo && dstDef.CarriesYolo() && !targetExists {
+			report.YoloCarried = true
+			report.YoloDescription = dstDef.Yolo.Description
+		}
+	}
+	target.Features, report.FeaturesLeftOut = carryFeaturesForLevel(src, target, dstDef, level)
+	report.FeaturesCarried = featureNames(target.Features)
+
 	// An existing target's data is replaced only after it is listed, confirmed and
 	// backed up (Constitution II); nothing above has written anything yet.
 	if targetExists {
@@ -293,6 +318,16 @@ func runCopy(cmd *cobra.Command, srcRef, dstRef string, f *copyFlags) (err error
 		}
 	}
 
+	// Strip source-managed placements in memory. The target sync places them
+	// afresh and captures the genuine source originals as its recovery values.
+	var launchSource *copyLaunchSource
+	if sh == dh {
+		launchSource, err = newCopyLaunchSource(srcDef, srcConfigDir, a.paths.ManagedLaunchPath(sh, sn))
+		if err != nil {
+			return err
+		}
+	}
+
 	// From here on the copy writes. A new target's config dir that this copy creates
 	// is removed again if the copy fails before the profile is saved, so a retry
 	// needs no --adopt (FR-004). A dir that existed (adopted) or belongs to an
@@ -308,89 +343,104 @@ func runCopy(cmd *cobra.Command, srcRef, dstRef string, f *copyFlags) (err error
 		}
 	}()
 
-	// When source and target both have their own settings, the target's settings
-	// start as a copy of the source's (hook location excluded). This runs before the
-	// config dir is prepared, so preparation copies from the default setup only what
-	// is still absent.
-	if sh == dh && src.ShareLevel() != profile.ShareAll && level != profile.ShareAll {
-		names, warnings, err := carrySettings(srcDef, srcConfigDir, dstConfigDir)
-		if err != nil {
+	// Spec 006 FR-010: the target's file writes, its launch record update and the
+	// profile save run under the target's launch lock, the one sync's placement
+	// holds, so a concurrent sync never plans the copied files against the record
+	// of the data they replaced (and never takes the target's placed values for
+	// hand-written originals).
+	recPath := a.paths.ManagedLaunchPath(dh, dn)
+	err = launch.UpdateRecord(recPath, func(rec *launch.Record) error {
+		// When source and target both have their own settings, the target's
+		// settings start as a copy of the source's (hook location excluded). This
+		// runs before the config dir is prepared, so preparation copies from the
+		// default setup only what is still absent.
+		if sh == dh && src.ShareLevel() != profile.ShareAll && level != profile.ShareAll {
+			names, warnings, err := carrySettings(srcDef, srcConfigDir, dstConfigDir, launchSource)
+			if err != nil {
+				return err
+			}
+			report.SettingsCarried = names
+			report.SecretWarnings = append(report.SecretWarnings, warnings...)
+		}
+
+		// Prepare the target config dir for its level: empty credentials + state,
+		// owned dirs, seeded mixed files, links or own copies per category
+		// (idempotent; never touches existing credentials/state on overwrite).
+		prep := a.prepareOptions(dstDef, target)
+		prep.ExplicitJoin = !targetExists && f.group != "" // a new target joins: an explicit join (FR-016)
+		if _, err := layer.PrepareConfigDirWith(dstDef, target, dstConfigDir, prep); err != nil {
+			return fmt.Errorf("prepare target config dir: %w", err)
+		}
+
+		if sh == dh {
+			warnings, err := carryOwnedLayer(dstDef, srcConfigDir, dstConfigDir, launchSource)
+			if err != nil {
+				return err
+			}
+			for _, w := range warnings {
+				report.SecretWarnings = append(report.SecretWarnings, copySecretWarning{Source: warnSourceMCP, Server: w.Server, Field: w.Field})
+			}
+			report.SecretWarnings = append(report.SecretWarnings, ownedSecretWarnings(dstDef, dstConfigDir)...)
+			// The whole owned layer (including the MCP file) is carried verbatim,
+			// not converted: the servers are reported as carried.
+			if names, err := mcpServerNames(dstDef, dstConfigDir); err == nil {
+				report.MCPCarried = names
+			}
+			report.SkillsCarried, report.SkillsReport = carrySkills(srcDef, dstDef, level, srcConfigDir, dstConfigDir)
+		} else {
+			report.OwnedNotConverted = ownedNotConverted(srcDef, srcConfigDir)
+			// MCP conversion through the neutral record.
+			mcpRep, err := convertMCP(srcDef, dstDef, srcConfigDir, dstConfigDir, f.overwrite)
+			if err != nil {
+				return err
+			}
+			report.MCP = mcpRep
+			// Skills (FR-036).
+			report.SkillsCarried, report.SkillsReport = carrySkills(srcDef, dstDef, level, srcConfigDir, dstConfigDir)
+			report.SkillsInTarget, report.SkillsMissing, report.SkillsHomeEscapes =
+				skillsAvailability(srcDef, dstDef, src.ShareLevel(), level, srcConfigDir, dstConfigDir)
+			// Plugins are never carried across harnesses (FR-036): each one is
+			// named with the skills and MCP servers it contains.
+			report.SkippedPlugins = findPlugins(srcDef, srcConfigDir)
+			for _, p := range report.SkippedPlugins {
+				report.PluginsSkipped = append(report.PluginsSkipped, describePlugin(p))
+			}
+			if len(report.SkippedPlugins) == 0 && srcDef.PluginMechanism != "" {
+				report.PluginsSkipped = []string{"plugins are not carried across harnesses (source uses: " + srcDef.PluginMechanism + ")"}
+			}
+		}
+
+		if launchSource != nil {
+			launchSource.forgetReplaced(rec)
+			// The trimmed record is saved before the profile: a record write that
+			// fails stops the copy before the target profile is saved. The save
+			// UpdateRecord makes after this callback then changes nothing.
+			if err := saveCopyRecord(*rec, recPath); err != nil {
+				return fmt.Errorf("save launch record: %w", err)
+			}
+		}
+		if err := a.store.Save(target); err != nil {
 			return err
 		}
-		report.SettingsCarried = names
-		report.SecretWarnings = append(report.SecretWarnings, warnings...)
-	}
-
-	// Prepare the target config dir for its level: empty credentials + state, owned
-	// dirs, seeded mixed files, links or own copies per category (idempotent; never
-	// touches existing credentials/state on overwrite).
-	prep := a.prepareOptions(dstDef, target)
-	prep.ExplicitJoin = !targetExists && f.group != "" // a new target joins: an explicit join (FR-016)
-	if _, err := layer.PrepareConfigDirWith(dstDef, target, dstConfigDir, prep); err != nil {
-		return fmt.Errorf("prepare target config dir: %w", err)
-	}
-
-	if sh == dh {
-		report.Mode = "same-harness"
-		applySameHarnessSettings(target, src, f)
-		warnings, err := carryOwnedLayer(dstDef, srcConfigDir, dstConfigDir)
-		if err != nil {
-			return err
-		}
-		for _, w := range warnings {
-			report.SecretWarnings = append(report.SecretWarnings, copySecretWarning{Source: warnSourceMCP, Server: w.Server, Field: w.Field})
-		}
-		report.SecretWarnings = append(report.SecretWarnings, ownedSecretWarnings(dstDef, dstConfigDir)...)
-		// The whole owned layer (including the MCP file) is carried verbatim, not
-		// converted: the servers are reported as carried.
-		if names, err := mcpServerNames(dstDef, dstConfigDir); err == nil {
-			report.MCPCarried = names
-		}
-		carriedSkills, skillsReport := carrySkills(srcDef, dstDef, level, srcConfigDir, dstConfigDir)
-		report.SkillsCarried = carriedSkills
-		report.SkillsReport = skillsReport
-	} else {
-		report.Mode = "cross-harness"
-		applyCrossHarnessSettings(target, src, dstDef, f, auth, targetExists)
-		report.DroppedSettings = droppedCrossSettings(src, dstDef, targetExists)
-		if src.Yolo && dstDef.CarriesYolo() && !targetExists {
-			report.YoloCarried = true
-			report.YoloDescription = dstDef.Yolo.Description
-		}
-		report.OwnedNotConverted = ownedNotConverted(srcDef, srcConfigDir)
-		// MCP conversion through the neutral record.
-		mcpRep, err := convertMCP(srcDef, dstDef, srcConfigDir, dstConfigDir, f.overwrite)
-		if err != nil {
-			return err
-		}
-		report.MCP = mcpRep
-		// Skills (FR-036).
-		carriedSkills, skillsReport := carrySkills(srcDef, dstDef, level, srcConfigDir, dstConfigDir)
-		report.SkillsCarried = carriedSkills
-		report.SkillsReport = skillsReport
-		report.SkillsInTarget, report.SkillsMissing, report.SkillsHomeEscapes =
-			skillsAvailability(srcDef, dstDef, src.ShareLevel(), level, srcConfigDir, dstConfigDir)
-		// Plugins are never carried across harnesses (FR-036): each one is named with
-		// the skills and MCP servers it contains.
-		report.SkippedPlugins = findPlugins(srcDef, srcConfigDir)
-		for _, p := range report.SkippedPlugins {
-			report.PluginsSkipped = append(report.PluginsSkipped, describePlugin(p))
-		}
-		if len(report.SkippedPlugins) == 0 && srcDef.PluginMechanism != "" {
-			report.PluginsSkipped = []string{"plugins are not carried across harnesses (source uses: " + srcDef.PluginMechanism + ")"}
-		}
-	}
-
-	if err := a.store.Save(target); err != nil {
+		saved = true
+		return nil
+	})
+	if err != nil {
 		return err
 	}
-	saved = true
 
 	if f.asJSON {
 		return writeJSON(a.out, report)
 	}
 	printCopyReport(a, report)
 	return nil
+}
+
+// saveCopyRecord saves the target's launch record inside copy's lock hold. It
+// is a variable so a test can make the write fail.
+var saveCopyRecord = func(rec launch.Record, path string) error {
+	_, err := rec.Save(path)
+	return err
 }
 
 // applySameHarnessSettings carries every setting except the primary flag (FR-033a),
@@ -409,6 +459,102 @@ func applySameHarnessSettings(target, src *profile.Profile, f *copyFlags) {
 	target.Yolo = src.Yolo
 	target.Flavors = cloneFlavors(src.Flavors)
 	// Primary is not carried; an overwritten target keeps its own primary flag.
+}
+
+func featureNames(in []profile.FeatureState) []string {
+	var out []string
+	for _, fs := range in {
+		out = append(out, fs.Feature)
+	}
+	return out
+}
+
+// carryFeaturesForLevel decides a copy's feature state (FR-009): a target at
+// share level all carries none (its settings are linked to the default setup,
+// so feature entries would be unplaceable and undisableable); otherwise
+// carryFeatures applies, and leaveOutUnplaceable drops what the target, with
+// its settings already decided, could not sync.
+func carryFeaturesForLevel(src, target *profile.Profile, dstDef *harness.Definition, level profile.Share) ([]profile.FeatureState, []string) {
+	if level == profile.ShareAll {
+		var leftOut []string
+		for _, fs := range src.Features {
+			leftOut = append(leftOut, fmt.Sprintf("%s (the target uses share level all)", fs.Feature))
+		}
+		return nil, leftOut
+	}
+	carried, leftOut := carryFeatures(src, dstDef)
+	carried, unplaceable := leaveOutUnplaceable(target, dstDef, carried)
+	return carried, append(leftOut, unplaceable...)
+}
+
+// leaveOutUnplaceable drops, and names, every carried feature the target could
+// not sync, so the copy does not save a profile the next sync rejects for a
+// reason the copy can see: one whose env entries collide with a variable the
+// target sets itself (an overwritten cross-harness target keeps its own extra
+// env; spec 006 FR-015, never resolved silently, judged by the rule sync applies),
+// or whose carried state the target harness cannot place.
+func leaveOutUnplaceable(target *profile.Profile, def *harness.Definition, carried []profile.FeatureState) (kept []profile.FeatureState, leftOut []string) {
+	// The copy does not run the target's exec hook, so a collision with a variable
+	// only the hook's env output supplies is reported by the next sync instead.
+	own := launch.Decide(target, def, launch.Doc{})
+	for _, fs := range carried {
+		if s, collides := launch.FeatureEnvCollision(def, own, fs.Feature); collides {
+			source, fix := launch.CollisionSource(s, def, target.ID(), "the target's")
+			via := ""
+			if !s.IsExtra() {
+				via = " through " + source
+			}
+			leftOut = append(leftOut, fmt.Sprintf("%s (the target sets env %s itself%s; to use the feature there, %s, then run: aprofile features %s --enable %s)", fs.Feature, s.Variable, via, fix, target.ID(), fs.Feature))
+			continue
+		}
+		one := &profile.Profile{Harness: target.Harness, Name: target.Name, Share: target.Share, Features: []profile.FeatureState{fs}}
+		if err := launch.ValidateFeatures(def, one); err != nil {
+			leftOut = append(leftOut, fmt.Sprintf("%s (harness %s cannot place it with the carried params)", fs.Feature, def.Name))
+			continue
+		}
+		kept = append(kept, fs)
+	}
+	return kept, leftOut
+}
+
+// carryFeatures decides a copy's feature state for the target harness dstDef
+// (FR-009), in both copy modes: a feature the target harness supports is
+// carried, with params the target does not take or whose values it does not
+// accept dropped (its default applies); the rest is reported as left out instead
+// of failing the copy. A same-harness copy carries every feature this way.
+func carryFeatures(src *profile.Profile, dstDef *harness.Definition) ([]profile.FeatureState, []string) {
+	var carried []profile.FeatureState
+	var leftOut []string
+	for _, fs := range src.Features {
+		fm, ok := dstDef.FeatureMapping(fs.Feature)
+		if !ok {
+			leftOut = append(leftOut, fmt.Sprintf("%s (harness %s does not support it)", fs.Feature, dstDef.Name))
+			continue
+		}
+		params := make(map[string]string, len(fs.Params))
+		for k, v := range fs.Params {
+			params[k] = v
+		}
+		for k, v := range fs.Params {
+			if _, declared := fm.Params[k]; !declared {
+				// The target mapping does not take the param at all (a subset
+				// mapping through harnesses.d): carrying it would store a state
+				// the target cannot resolve, so it is dropped and named.
+				delete(params, k)
+				leftOut = append(leftOut, fmt.Sprintf("%s param %s (harness %s does not support it)", fs.Feature, k, dstDef.Name))
+				continue
+			}
+			if values := fm.Params[k].Values; len(values) > 0 && !slices.Contains(values, v) {
+				delete(params, k)
+				leftOut = append(leftOut, fmt.Sprintf("%s param %s (harness %s does not accept the value; its default applies)", fs.Feature, k, dstDef.Name))
+			}
+		}
+		carried = append(carried, profile.FeatureState{Feature: fs.Feature, Params: params})
+	}
+	if len(carried) == 0 {
+		carried = nil
+	}
+	return carried, leftOut
 }
 
 // applyCrossHarnessSettings carries label/color/icon only and drops auth/model/endpoint
@@ -465,9 +611,10 @@ func droppedCrossSettings(src *profile.Profile, dstDef *harness.Definition, targ
 }
 
 // carryOwnedLayer copies every owned-layer entry verbatim from srcDir to dstDir and
-// merges owned keys of mixed files (FR-033a), then returns warnings for owned MCP
-// values matching a secret pattern.
-func carryOwnedLayer(def *harness.Definition, srcDir, dstDir string) ([]mcp.SecretWarning, error) {
+// merges owned keys of mixed files (FR-033a), reading the source through source
+// (the source settings without aprofile's placements), then returns warnings for
+// owned MCP values matching a secret pattern.
+func carryOwnedLayer(def *harness.Definition, srcDir, dstDir string, source *copyLaunchSource) ([]mcp.SecretWarning, error) {
 	for i := range def.Classification {
 		rule := &def.Classification[i]
 		switch rule.Layer {
@@ -480,13 +627,12 @@ func carryOwnedLayer(def *harness.Definition, srcDir, dstDir string) ([]mcp.Secr
 			if !layer.PathExists(s) {
 				continue
 			}
-			if err := copyTree(s, filepath.Join(dstDir, rel)); err != nil {
+			if err := source.copyTree(srcDir, dstDir, rel); err != nil {
 				return nil, err
 			}
 		case harness.LayerMixed:
 			rel := filepath.FromSlash(rule.Entry)
-			s := filepath.Join(srcDir, rel)
-			srcData, err := os.ReadFile(s)
+			srcData, err := source.read(srcDir, rel)
 			if err != nil {
 				if os.IsNotExist(err) {
 					continue
@@ -501,7 +647,7 @@ func carryOwnedLayer(def *harness.Definition, srcDir, dstDir string) ([]mcp.Secr
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return nil, fmt.Errorf("read target %s: %w", d, err)
 			}
-			merged, err := layer.MergeMixedOwned(rule, dstData, srcData, filepath.Ext(rel))
+			merged, keys, err := layer.MergeMixedKeys(rule, dstData, srcData, filepath.Ext(rel), harness.LayerOwned)
 			if err != nil {
 				return nil, err
 			}
@@ -509,6 +655,7 @@ func carryOwnedLayer(def *harness.Definition, srcDir, dstDir string) ([]mcp.Secr
 			if err := config.WriteFileAtomic(d, merged, ownedFileMode(d)); err != nil {
 				return nil, err
 			}
+			source.markKeys(rel, keys)
 		}
 	}
 	// Warn on owned MCP values matching a secret pattern (FR-033a).
@@ -662,7 +809,7 @@ func carrySkills(srcDef, dstDef *harness.Definition, level profile.Share, srcDir
 // carrySettings copies the source's own settings entries into an absent target
 // entry, leaving out the hook location key (FR-007a). It returns the copied entry
 // names and per-key secret warnings (research R6).
-func carrySettings(def *harness.Definition, srcDir, dstDir string) ([]string, []copySecretWarning, error) {
+func carrySettings(def *harness.Definition, srcDir, dstDir string, source *copyLaunchSource) ([]string, []copySecretWarning, error) {
 	var names []string
 	var warnings []copySecretWarning
 	for _, rule := range def.Classification {
@@ -677,13 +824,13 @@ func carrySettings(def *harness.Definition, srcDir, dstDir string) ([]string, []
 			continue
 		}
 		if fi.IsDir() {
-			if err := copyTree(s, d); err != nil {
+			if err := source.copyTree(srcDir, dstDir, rel); err != nil {
 				return nil, nil, err
 			}
 			names = append(names, rule.Path())
 			continue
 		}
-		data, err := os.ReadFile(s)
+		data, err := source.read(srcDir, rel)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -698,6 +845,7 @@ func carrySettings(def *harness.Definition, srcDir, dstDir string) ([]string, []
 		if err := config.WriteFileAtomic(d, data, fi.Mode().Perm()); err != nil {
 			return nil, nil, err
 		}
+		source.markFile(rel)
 		names = append(names, rule.Path())
 	}
 	return names, warnings, nil
@@ -800,6 +948,12 @@ func printCopyReport(a *app, r copyReportJSON) {
 	}
 	if len(r.HookSetsCarried) > 0 {
 		fmt.Fprintf(a.out, "  hook sets carried: %s\n", strings.Join(r.HookSetsCarried, ", "))
+	}
+	if len(r.FeaturesCarried) > 0 {
+		fmt.Fprintf(a.out, "  features carried: %s\n", strings.Join(r.FeaturesCarried, ", "))
+	}
+	for _, fl := range r.FeaturesLeftOut {
+		fmt.Fprintf(a.out, "  feature left out: %s\n", fl)
 	}
 	for _, h := range r.HookSetsLeftOut {
 		fmt.Fprintf(a.out, "  hook set left out: %s\n", h)
@@ -948,7 +1102,18 @@ func skillsPath(def *harness.Definition, configDir string) string {
 // copyTree copies a file or directory tree, skipping symlinks (owned entries are real
 // per-profile files; a link is never carried).
 func copyTree(src, dst string) error {
-	fi, err := os.Lstat(src)
+	return copyTreeWith(src, dst, "", func(rel string) ([]byte, error) {
+		return os.ReadFile(filepath.Join(src, rel))
+	}, nil)
+}
+
+// copyTreeWith copies the entry rel of srcDir to the same place in dstDir,
+// recursively: it skips symlinks (a link is never carried), creates directories
+// and writes each regular file atomically with its source mode. read supplies a
+// file's content by its rel path (the source file, or the source settings
+// without aprofile's placements); onFile, when set, is told every file written.
+func copyTreeWith(srcDir, dstDir, rel string, read func(rel string) ([]byte, error), onFile func(rel string)) error {
+	fi, err := os.Lstat(filepath.Join(srcDir, rel))
 	if err != nil {
 		return err
 	}
@@ -956,23 +1121,29 @@ func copyTree(src, dst string) error {
 		return nil
 	}
 	if fi.IsDir() {
-		if err := os.MkdirAll(dst, 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(dstDir, rel), 0o755); err != nil {
 			return err
 		}
-		entries, err := os.ReadDir(src)
+		entries, err := os.ReadDir(filepath.Join(srcDir, rel))
 		if err != nil {
 			return err
 		}
 		for _, e := range entries {
-			if err := copyTree(filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())); err != nil {
+			if err := copyTreeWith(srcDir, dstDir, filepath.Join(rel, e.Name()), read, onFile); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	data, err := os.ReadFile(src)
+	data, err := read(rel)
 	if err != nil {
 		return err
 	}
-	return config.WriteFileAtomic(dst, data, fi.Mode().Perm())
+	if err := config.WriteFileAtomic(filepath.Join(dstDir, rel), data, fi.Mode().Perm()); err != nil {
+		return err
+	}
+	if onFile != nil {
+		onFile(rel)
+	}
+	return nil
 }

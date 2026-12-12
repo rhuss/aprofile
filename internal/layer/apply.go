@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/rhuss/aprofile/internal/config"
@@ -35,7 +36,14 @@ type ApplyOptions struct {
 // target: links are removed with os.Remove on the link itself, and a real entry is
 // only removed by a confirmed replace-with-link after its backup. Applying the same
 // plan's result again yields no further changes (idempotent).
+//
+// A step that fails stops the plan, and the returned steps are the ones that
+// changed something. A step whose change took effect and whose cleanup failed
+// afterwards (a directory replace that swapped the new copy in but could not
+// remove the old one) counts as applied: its error is returned once the rest of
+// the plan has run, so a caller still accounts for the change.
 func Apply(steps []Step, opts ApplyOptions) (applied, skipped []Step, err error) {
+	var leftovers []error
 	for _, s := range steps {
 		if s.Confirm && (opts.Safe || !opts.Yes) {
 			skipped = append(skipped, s)
@@ -59,12 +67,32 @@ func Apply(steps []Step, opts ApplyOptions) (applied, skipped []Step, err error)
 			if s.Backup != "" {
 				err = fmt.Errorf("%w (the data was backed up to %s)", err, s.Backup)
 			}
-			return applied, skipped, fmt.Errorf("%w; the steps before it were applied; re-run the command to finish (the plan is computed from the current state)", err)
+			var ce *swapCleanupError
+			if errors.As(err, &ce) {
+				applied = append(applied, s)
+				leftovers = append(leftovers, fmt.Errorf("%s %s: %w", s.Kind, s.Path, err))
+				continue
+			}
+			err = fmt.Errorf("%w; the steps before it were applied; re-run the command to finish (the plan is computed from the current state)", err)
+			return applied, skipped, errors.Join(append(leftovers, err)...)
 		}
 		applied = append(applied, s)
 	}
-	return applied, skipped, nil
+	return applied, skipped, errors.Join(leftovers...)
 }
+
+// swapCleanupError is replaceDirAtomic's error after the swap: the new copy is
+// in place, and only the old copy, renamed aside, could not be removed.
+type swapCleanupError struct {
+	old string
+	err error
+}
+
+func (e *swapCleanupError) Error() string {
+	return fmt.Sprintf("the new copy is in place, but the old copy %s could not be removed (%v); delete it by hand", e.old, e.err)
+}
+
+func (e *swapCleanupError) Unwrap() error { return e.err }
 
 func applyStep(s *Step, opts ApplyOptions) error {
 	switch s.Kind {
@@ -100,7 +128,7 @@ func applyStep(s *Step, opts ApplyOptions) error {
 		if PathExists(s.Path) {
 			return fmt.Errorf("%s %s: the entry already exists", s.Kind, s.Path)
 		}
-		if s.Data == nil && s.IsDir && s.Source != "" {
+		if s.copiesDir() {
 			return copyDirAtomic(s.Source, s.Path)
 		}
 		return writeData(s.Path, s.Data, s.Mode)
@@ -229,6 +257,75 @@ func symlink(target, path string) error {
 	return nil
 }
 
+// creates reports whether the step creates its entry (copy-once, create,
+// seed-mixed); applyStep materializes it by copiesDir or by writing Data.
+func (s Step) creates() bool {
+	return s.Kind == StepCopyOnce || s.Kind == StepCreate || s.Kind == StepSeedMixed
+}
+
+// copiesDir reports whether applyStep materializes a creating step by copying the
+// Source directory tree (copyDirAtomic) instead of writing Data to the entry.
+func (s Step) copiesDir() bool { return s.Data == nil && s.IsDir && s.Source != "" }
+
+// ProjectedContent returns the content the profile-relative file rel has once
+// the creating steps among changes are applied, by the rule applyStep
+// materializes them with, and ok=false when no applied change creates rel. A
+// step that copies a directory (copiesDir) gives a file below its entry the
+// content of the same file in the source tree, as copyDir copies it; copyDir
+// recreates a link as a link, so a file reached through a link in that tree is
+// not projected. Any other creating step gives its own entry its Data, an empty
+// file when Data is nil (writeData). sync --dry-run passes it to the launch
+// planner and the wrapper renderer, so the preview plans against what the real
+// preparation writes (spec 004 FR-021).
+func ProjectedContent(changes []Change, rel string) ([]byte, bool) {
+	rel = filepath.ToSlash(rel)
+	for _, c := range changes {
+		s := c.Step
+		if !c.Mutating() || !s.creates() {
+			continue
+		}
+		entry := filepath.ToSlash(s.Entry)
+		if s.copiesDir() {
+			if sub, below := strings.CutPrefix(rel, entry+"/"); below {
+				return treeFileContent(s.Source, sub)
+			}
+			continue
+		}
+		if entry == rel {
+			if s.Data == nil {
+				return []byte{}, true
+			}
+			return s.Data, true
+		}
+	}
+	return nil, false
+}
+
+// treeFileContent returns the content copyDir gives the file at the slash-separated
+// path rel below src: the file's own content, or ok=false when it is missing, is
+// not a regular file, or src or a path segment below it is a link (copyDir
+// recreates it as a link).
+func treeFileContent(src, rel string) ([]byte, bool) {
+	cur := src
+	for _, seg := range append([]string{""}, strings.Split(rel, "/")...) {
+		if seg != "" {
+			cur = filepath.Join(cur, seg)
+		}
+		fi, err := os.Lstat(cur)
+		if err != nil || fi.Mode()&os.ModeSymlink != 0 {
+			return nil, false
+		}
+	}
+	if fi, err := os.Stat(cur); err != nil || !fi.Mode().IsRegular() {
+		return nil, false
+	}
+	data, err := os.ReadFile(cur)
+	if err != nil {
+		return nil, false
+	}
+	return data, true
+}
+
 // writeData writes a step's content atomically. An existing file keeps its mode;
 // a new file gets the step's mode, or 0o644.
 func writeData(path string, data []byte, want os.FileMode) error {
@@ -301,7 +398,10 @@ func replaceDirAtomic(src, dst string) error {
 		_ = os.RemoveAll(tmp)
 		return err
 	}
-	return os.RemoveAll(old)
+	if err := os.RemoveAll(old); err != nil {
+		return &swapCleanupError{old: old, err: err}
+	}
+	return nil
 }
 
 // CopyTree copies a file, link or directory tree to dst, recreating links as links
