@@ -31,7 +31,7 @@ func TestApplyRefusesSymlinkedProfileRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, dryRun := range []bool{true, false} {
-		_, err := launch.Apply(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec, dryRun)
+		_, err := applyProfile(claudeProfile(t), builtin(t, "claude"), e.cfg, e.rec, dryRun)
 		if err == nil || !strings.Contains(err.Error(), "symbolic link") || !strings.Contains(err.Error(), e.cfg) {
 			t.Errorf("dryRun=%v: want an error naming the linked profile directory, got %v", dryRun, err)
 		}
@@ -74,7 +74,7 @@ func TestApplyJournalsNewFeatureEntriesBeforeWriting(t *testing.T) {
 	if err := os.Chmod(sub, 0o555); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := launch.Apply(p, &d, e.cfg, e.rec, false); err == nil {
+	if _, err := applyProfile(p, &d, e.cfg, e.rec, false); err == nil {
 		t.Fatal("the write into the read-only directory did not fail")
 	}
 	if err := os.Chmod(sub, 0o755); err != nil {
@@ -93,12 +93,71 @@ func TestApplyJournalsNewFeatureEntriesBeforeWriting(t *testing.T) {
 
 	// Disabling now removes the entry already written.
 	p.Features = nil
-	if _, err := launch.Apply(p, &d, e.cfg, e.rec, false); err != nil {
+	if _, err := applyProfile(p, &d, e.cfg, e.rec, false); err != nil {
 		t.Fatal(err)
 	}
 	env, _ := readJSON(t, settings)["env"].(map[string]any)
 	if _, has := env["AUTOMODE_DECISION_LOG"]; has {
 		t.Errorf("disable left the feature entry written before the failure: %v", env)
+	}
+}
+
+// R2-17: only the entries the plan places for a feature are recorded before the
+// writes, never every location a feature could use. With automode-log disabled,
+// AUTOMODE_DECISION_LOG is an ordinary extra variable: when the write that
+// replaces a hand-written value fails, the record must not claim that value, or
+// a later sync that no longer places the variable would delete the user's own
+// entry.
+func TestApplyWriteAheadSkipsNonFeatureEntryAtFeatureLocation(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	e := newApplyEnv(t)
+	settings := filepath.Join(e.cfg, "settings.json")
+	const orig = `{"env":{"AUTOMODE_DECISION_LOG":"user-value"}}`
+	if err := os.WriteFile(settings, []byte(orig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d := builtin(t, "claude")
+	if !d.SupportsFeature("automode-log") {
+		t.Fatal("the claude definition no longer maps automode-log; the test needs a feature location")
+	}
+	p := loginProfile(profile.ShareContent)
+	p.Name = "work"
+	p.ExtraEnv = []profile.ExtraEnvVar{{Name: "AUTOMODE_DECISION_LOG", Value: "profile-value"}}
+
+	// The profile directory is read-only: the record is saved ahead, then the
+	// settings write fails.
+	if err := os.Chmod(e.cfg, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(e.cfg, 0o755) })
+	if _, err := applyProfile(p, d, e.cfg, e.rec, false); err == nil {
+		t.Fatal("the write into the read-only profile directory did not fail")
+	}
+	if err := os.Chmod(e.cfg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if data := readFile(t, settings); string(data) != orig {
+		t.Fatalf("settings changed by the failed run: %s", data)
+	}
+	rec, err := launch.Load(e.rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Has("settings.json", "env.AUTOMODE_DECISION_LOG") {
+		t.Fatalf("the failed run recorded the user's own entry as placed: %+v", rec)
+	}
+
+	// The variable becomes a wrapper-only reference: sync leaves the user's own
+	// value alone.
+	p.ExtraEnv = []profile.ExtraEnvVar{{Name: "AUTOMODE_DECISION_LOG", Value: "env:MY_LOG"}}
+	if _, err := applyProfile(p, d, e.cfg, e.rec, false); err != nil {
+		t.Fatal(err)
+	}
+	env, _ := readJSON(t, settings)["env"].(map[string]any)
+	if env["AUTOMODE_DECISION_LOG"] != "user-value" {
+		t.Errorf("sync removed or changed the user's own entry: %v", env)
 	}
 }
 

@@ -381,24 +381,38 @@ func TestFeaturesParamFlagsOnUnsupportedHarnessNameGivenFlags(t *testing.T) {
 }
 
 // Constitution IV: an endpoint URL with a user name or password is refused
-// before anything is stored or printed, and the error never echoes it.
+// before anything is stored or printed, and the error never echoes it. The
+// check fails closed: a value the URL parser rejects or reads without user info
+// (an unescaped '%', space, '#' or '/' in the password, or no scheme) is
+// refused as well.
 func TestFeaturesEndpointWithCredentialsIsRefused(t *testing.T) {
 	addFeatureProfile(t)
-	for _, args := range [][]string{
-		{"--enable", "telemetry", "--traces", "on", "--endpoint", "https://collector:s3cr3t-pw@otlp.example.com"},
-		{"--traces", "on", "--endpoint", "https://tokenuser@otlp.example.com", "--json"},
-		{"--traces", "on", "--endpoint", "https://collector:s3cr3t-pw@otlp.example.com", "--dry-run"},
+	for _, tc := range []struct {
+		args  []string
+		leaks []string
+	}{
+		{[]string{"--enable", "telemetry", "--traces", "on", "--endpoint", "https://collector:s3cr3t-pw@otlp.example.com"}, []string{"s3cr3t-pw", "otlp.example.com"}},
+		{[]string{"--traces", "on", "--endpoint", "https://tokenuser@otlp.example.com", "--json"}, []string{"tokenuser", "otlp.example.com"}},
+		{[]string{"--traces", "on", "--endpoint", "https://collector:s3cr3t-pw@otlp.example.com", "--dry-run"}, []string{"s3cr3t-pw", "otlp.example.com"}},
+		// url.Parse fails: invalid escape, invalid userinfo, invalid port.
+		{[]string{"--traces", "on", "--endpoint", "https://collector:50%off@otlp.example.com", "--json"}, []string{"50%off", "otlp.example.com"}},
+		{[]string{"--traces", "on", "--endpoint", "https://u:p w@otlp.example.com", "--json"}, []string{"p w", "otlp.example.com"}},
+		{[]string{"--traces", "on", "--endpoint", "https://u:pa#ss@otlp.example.com", "--json"}, []string{"pa#ss", "otlp.example.com"}},
+		// url.Parse succeeds without user info: the '/' ends the authority.
+		{[]string{"--traces", "on", "--endpoint", "https://u:123/ss@otlp.example.com", "--json"}, []string{"123/ss", "otlp.example.com"}},
+		// No scheme: parsed as scheme "alice" with an opaque part.
+		{[]string{"--traces", "on", "--endpoint", "alice:secret@collector:4317", "--json"}, []string{"alice", "secret@", "collector:4317"}},
 	} {
-		out, err := runCLI(t, append([]string{"features", "claude/work"}, args...)...)
+		out, err := runCLI(t, append([]string{"features", "claude/work"}, tc.args...)...)
 		if err == nil {
-			t.Fatalf("%v: an endpoint with credentials should be refused:\n%s", args, out)
+			t.Fatalf("%v: an endpoint with credentials should be refused:\n%s", tc.args, out)
 		}
 		if !strings.Contains(err.Error(), "--endpoint") || !strings.Contains(err.Error(), "user name or password") {
-			t.Errorf("%v: error should name the flag and the reason: %v", args, err)
+			t.Errorf("%v: error should name the flag and the reason: %v", tc.args, err)
 		}
-		for _, leak := range []string{"s3cr3t-pw", "tokenuser", "otlp.example.com"} {
+		for _, leak := range tc.leaks {
 			if strings.Contains(err.Error(), leak) || strings.Contains(out, leak) {
-				t.Errorf("%v: the refused URL was echoed (%s): err=%v\n%s", args, leak, err, out)
+				t.Errorf("%v: the refused URL was echoed (%s): err=%v\n%s", tc.args, leak, err, out)
 			}
 		}
 	}
@@ -406,15 +420,19 @@ func TestFeaturesEndpointWithCredentialsIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "s3cr3t-pw") || strings.Contains(string(data), "tokenuser") {
-		t.Errorf("the credentials were stored in the profile:\n%s", data)
+	for _, leak := range []string{"s3cr3t-pw", "tokenuser", "50%off", "p w", "pa#ss", "123/ss", "alice", "@"} {
+		if strings.Contains(string(data), leak) {
+			t.Errorf("the credentials were stored in the profile (%s):\n%s", leak, data)
+		}
 	}
 	if featureEnabled(t, "claude/work", "telemetry") {
 		t.Error("a refused mutation enabled telemetry")
 	}
-	// The same URL without credentials is accepted.
-	if out, err := runCLI(t, "features", "claude/work", "--traces", "on", "--endpoint", "https://otlp.example.com"); err != nil {
-		t.Fatalf("an endpoint without credentials should be accepted: %v\n%s", err, out)
+	// Endpoints without credentials are accepted.
+	for _, endpoint := range []string{"https://otlp.example.com", "http://localhost:4317", "collector:4317", "https://otlp.example.com:4318/v1/traces"} {
+		if out, err := runCLI(t, "features", "claude/work", "--traces", "on", "--endpoint", endpoint); err != nil {
+			t.Fatalf("endpoint %s without credentials should be accepted: %v\n%s", endpoint, err, out)
+		}
 	}
 }
 

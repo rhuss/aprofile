@@ -94,27 +94,63 @@ func TestShellKeyCommandMatchesWrapper(t *testing.T) {
 	}
 }
 
+// The key commands never run code from a hostile key path, on the success path
+// and on the fail-closed path alike (R2-19): a missing or empty file runs the
+// branch whose message names the reference, which must print the path verbatim,
+// never expand it.
 func TestShellKeyCommandNoInjection(t *testing.T) {
 	h := testutil.HermeticHome(t)
 	marker := filepath.Join(h.Root, "pwned")
-	for _, base := range []string{"k$(touch " + "pwned)x", "k`touch pwned`x", "k;touch pwned;x", "k' ; touch pwned ; '"} {
-		path := filepath.Join(h.Root, base)
-		if err := os.WriteFile(path, []byte("sk-safe\n"), 0o600); err != nil {
+	for _, variant := range []struct{ name, content string }{{"present", "sk-safe\n"}, {"missing", ""}, {"empty", ""}} {
+		dir := filepath.Join(h.Root, variant.name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		r := secret.Reference{Kind: secret.KindFile, Value: path, Raw: "file:" + path}
-		cmd, err := launch.ShellCommand(r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		c := exec.Command("/bin/sh", "-c", cmd)
-		c.Dir = h.Root
-		out, err := c.Output()
-		if err != nil || string(out) != "sk-safe" {
-			t.Errorf("%q: out=%q err=%v", base, out, err)
-		}
-		if _, err := os.Stat(marker); err == nil {
-			t.Fatalf("%q: key command executed injected code", base)
+		for _, base := range []string{"k$(touch " + "pwned)x", "k`touch pwned`x", "k;touch pwned;x", "k' ; touch pwned ; '", `k"$(touch pwned)"x`, `k\$(touch pwned)x`} {
+			path := filepath.Join(dir, base)
+			if variant.name != "missing" {
+				if err := os.WriteFile(path, []byte(variant.content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := secret.Reference{Kind: secret.KindFile, Value: path, Raw: "file:" + path}
+			cmd, err := launch.ShellCommand(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			auth, err := launch.ProviderAuth(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var sargs []string
+			for _, a := range auth["args"].([]any) {
+				sargs = append(sargs, a.(string))
+			}
+			for form, c := range map[string]*exec.Cmd{
+				"shell form":         exec.Command("/bin/sh", "-c", cmd),
+				"provider-auth form": exec.Command(auth["command"].(string), sargs...),
+			} {
+				c.Dir = h.Root
+				c.Env = []string{"PATH=/usr/bin:/bin"}
+				var stderr strings.Builder
+				c.Stderr = &stderr
+				out, err := c.Output()
+				if variant.name == "present" {
+					if err != nil || string(out) != "sk-safe" {
+						t.Errorf("%s %s %q: out=%q err=%v", variant.name, form, base, out, err)
+					}
+				} else {
+					if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 1 || len(out) != 0 {
+						t.Errorf("%s %s %q: want exit status 1 and no output, got out=%q err=%v", variant.name, form, base, out, err)
+					}
+					if want := "aprofile: reference " + r.Raw + " is missing, unreadable or empty"; !strings.Contains(stderr.String(), want) {
+						t.Errorf("%s %s %q: stderr %q lacks the reference verbatim (%q)", variant.name, form, base, stderr.String(), want)
+					}
+				}
+				if _, err := os.Stat(marker); err == nil {
+					t.Fatalf("%s %s %q: key command executed injected code", variant.name, form, base)
+				}
+			}
 		}
 	}
 }

@@ -485,7 +485,7 @@ func referenceFindings(p *profile.Profile) []Finding {
 // are reported. A hook that is not installed is reported once per harness by
 // missingHookFindings.
 func authStatusFindings(def *harness.Definition, configDir string, p *profile.Profile) []Finding {
-	st, err := harness.RunAuthStatusHook(def, wrapper.HookContext(p, configDir))
+	st, err := harness.RunAuthStatusHook(def, launch.HookContextFor(p, configDir))
 	if err != nil {
 		return []Finding{{Profile: p.ID(), Message: "auth-status hook failed: " + err.Error(), Fix: hookFix(def, "auth-status")}}
 	}

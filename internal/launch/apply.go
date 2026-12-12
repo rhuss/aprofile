@@ -12,8 +12,8 @@ import (
 	"github.com/rhuss/aprofile/internal/profile"
 )
 
-// beforeWrite is a test hook called between Apply's first plan and the fresh read
-// it writes from.
+// beforeWrite is a test hook called between ApplyWith's first plan and the fresh
+// read it writes from.
 var beforeWrite func()
 
 // Sync states of a profile folder (FR-020a).
@@ -105,16 +105,6 @@ func checkRoot(configDir string) error {
 	return nil
 }
 
-// Apply places the profile's launch entries: it runs the exec hook's env
-// operation (HookEnv) and places them with ApplyWith.
-func Apply(p *profile.Profile, def *harness.Definition, configDir, recPath string, dryRun bool) (Result, error) {
-	hookEnv, err := HookEnv(p, def, configDir)
-	if err != nil {
-		return Result{}, err
-	}
-	return ApplyWith(p, def, configDir, recPath, ApplyOptions{DryRun: dryRun, HookEnv: hookEnv})
-}
-
 // ApplyOptions are ApplyWith's inputs beyond the profile and its paths.
 type ApplyOptions struct {
 	// DryRun only plans: nothing is written and no lock is taken.
@@ -127,9 +117,19 @@ type ApplyOptions struct {
 	// Projected, under DryRun, gives the content of a file that does not exist yet
 	// but that the caller's own dry-run steps create before the real run places
 	// launch entries (sync's config-dir preparation copies settings.json from the
-	// default setup), so the preview plans against that content (spec 004
-	// FR-021). It is never used for a file that exists, a linked file or a real run.
+	// default setup; layer.ProjectedContent), so the preview plans against that
+	// content (spec 004 FR-021, Doc.Project). It is never used for a file that
+	// exists, a linked file or a real run. sync renders the dry run's wrapper
+	// from the same projection (wrapper.RenderOptions.Projected).
 	Projected func(file string) ([]byte, bool)
+	// Current, on a real run, re-reads the profile once the lock is held and
+	// before anything is planned. A caller that loaded p before taking the lock
+	// (sync lists every profile first) passes it, so a profile another command
+	// saved under the same lock in between (copy writes the target's files and
+	// saves its profile under it) is never planned from stale data: when the
+	// profile read under the lock differs from p, ApplyWith changes nothing and
+	// returns an error naming the profile, and the next sync places it.
+	Current func() (*profile.Profile, error)
 }
 
 // ApplyWith places the profile's launch entries: it plans, then re-reads the
@@ -147,7 +147,8 @@ type ApplyOptions struct {
 // writeAhead). A planning error leaves every file and the record unchanged, and
 // so does a profile config dir that is itself a symbolic link when the plan has
 // anything to write (checkRoot; a dry run reports it too). ApplyWith holds a
-// per-profile cross-process lock for the entire transaction; dry runs only read
+// per-profile cross-process lock for the entire transaction, and with Current it
+// checks under that lock that p is still the stored profile; dry runs only read
 // and do not acquire or create a lock.
 func ApplyWith(p *profile.Profile, def *harness.Definition, configDir, recPath string, opts ApplyOptions) (Result, error) {
 	if opts.DryRun {
@@ -155,17 +156,7 @@ func ApplyWith(p *profile.Profile, def *harness.Definition, configDir, recPath s
 		if err != nil {
 			return Result{}, err
 		}
-		doc := ReadDocFor(def, configDir, rec)
-		if opts.Projected != nil {
-			for f, fd := range doc.Files {
-				if fd.Exists || fd.Linked || fd.Err != nil {
-					continue
-				}
-				if data, ok := opts.Projected(f); ok {
-					doc.Files[f] = ParseFileDoc(f, data)
-				}
-			}
-		}
+		doc := ReadDocFor(def, configDir, rec).Project(opts.Projected)
 		res, err := PlanWith(p, def, doc, rec, opts.HookEnv)
 		if err != nil {
 			return res, err
@@ -184,6 +175,15 @@ func ApplyWith(p *profile.Profile, def *harness.Definition, configDir, recPath s
 		return Result{}, err
 	}
 	defer lock.Close()
+	if opts.Current != nil {
+		cur, err := opts.Current()
+		if err != nil {
+			return Result{}, fmt.Errorf("profile %s: read it again under the launch lock: %w", p.ID(), err)
+		}
+		if !reflect.DeepEqual(cur, p) {
+			return Result{}, fmt.Errorf("profile %s was changed by another aprofile command while this one ran; its launch settings were left unchanged; run: aprofile sync", p.ID())
+		}
+	}
 	rec, err := Load(recPath)
 	if err != nil {
 		return Result{}, err
@@ -232,7 +232,7 @@ func applyLocked(p *profile.Profile, def *harness.Definition, configDir, recPath
 		if err := checkRoot(configDir); err != nil {
 			return res, err
 		}
-		if _, err := writeAhead(res.NewRecord, rec, featureLocationSet(def)).Save(recPath); err != nil {
+		if _, err := writeAhead(res.NewRecord, rec, res.featPlaced).Save(recPath); err != nil {
 			return res, fmt.Errorf("save launch record: %w", err)
 		}
 	}
@@ -255,27 +255,30 @@ func applyLocked(p *profile.Profile, def *harness.Definition, configDir, recPath
 	return res, nil
 }
 
-// writeAhead returns the record Apply saves before it writes any file: every entry
-// of prev (updated from next, whose entries carry the replaced settings prev
+// writeAhead returns the record ApplyWith saves before it writes any file: every
+// entry of prev (updated from next, whose entries carry the replaced settings prev
 // recorded for them), the new entries of next that replace a setting (a Codex auth
 // block replacing env_key, a feature entry with an Original), so a failed write
-// never loses the replaced value, and every new entry at a feature location
-// (featLocs, "file#location"): a feature entry that replaces nothing was absent
-// when planned, so recording it early claims no user entry, and it lets a disable
-// or a retry after a write that failed part way remove it instead of a retry
-// taking the generated value for a user's own (spec 006 FR-010). Other new
-// entries are recorded only after the writes: recording them early would let a
-// failed write claim a user's own entry as placed, and a later sync would remove
-// it. A new entry whose file was written but whose record was not saved is found
-// equal and unrecorded by the next sync and recorded then.
-func writeAhead(next, prev Record, featLocs map[string]bool) Record {
+// never loses the replaced value, and every new entry the plan places for a
+// feature (featPlaced, "file#location", from Result.featPlaced): a feature entry
+// that replaces nothing was absent when planned, so recording it early claims no
+// user entry, and it lets a disable or a retry after a write that failed part way
+// remove it instead of a retry taking the generated value for a user's own (spec
+// 006 FR-010). Only the entries the plan places for a feature count, never every
+// location a feature could use: an extra variable named like a disabled
+// feature's entry is an ordinary new entry. Other new entries are recorded only
+// after the writes: recording them early would let a failed write claim a user's
+// own entry as placed, and a later sync would remove it. A new entry whose file
+// was written but whose record was not saved is found equal and unrecorded by
+// the next sync and recorded then.
+func writeAhead(next, prev Record, featPlaced map[string]bool) Record {
 	out := Record{FormatVersion: RecordFormatVersion, Entries: append([]Entry(nil), prev.Entries...)}
 	for _, e := range next.Entries {
 		if i, ok := out.find(e.File, e.Location); ok {
 			out.Entries[i] = e
 			continue
 		}
-		if len(e.Replaced) > 0 || e.HasOriginal() || featLocs[e.File+"#"+e.Location] {
+		if len(e.Replaced) > 0 || e.HasOriginal() || featPlaced[e.File+"#"+e.Location] {
 			out.Entries = append(out.Entries, e)
 		}
 	}
@@ -289,13 +292,6 @@ func recordEqual(a, b Record) bool {
 		return true
 	}
 	return reflect.DeepEqual(ea, eb)
-}
-
-// Status runs the exec hook's env operation (HookEnv) and reports the profile
-// folder with StatusWith.
-func Status(p *profile.Profile, def *harness.Definition, configDir, recPath string) (StatusReport, error) {
-	hookEnv, hookErr := HookEnv(p, def, configDir)
-	return StatusWith(p, def, configDir, recPath, hookEnv, hookErr)
 }
 
 // StatusWith reports the profile folder's settings, whether it needs sync, and

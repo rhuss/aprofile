@@ -53,6 +53,10 @@ type Result struct {
 	Reencoded []string
 
 	writes map[string][]byte
+	// featPlaced holds the "file#location" keys of the entries the plan places for
+	// the profile's features (not every location a feature could use), which
+	// writeAhead records before the files are written.
+	featPlaced map[string]bool
 }
 
 // Writes returns the new content of every file the plan changes.
@@ -92,6 +96,15 @@ func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 		return Result{}, err
 	}
 	res := Result{Settings: DecideWith(p, def, doc, hookEnv), NewRecord: Record{FormatVersion: RecordFormatVersion}}
+	// FR-015: a collision between a feature's entries and a variable the profile
+	// sets itself (exec hook output included) is never silently resolved; at plan
+	// time (a hand-edited record, or a hook variable) it is a problem naming the
+	// variable.
+	for _, fs := range p.Features {
+		if name, collides := FeatureEnvCollision(def, res.Settings, fs.Feature); collides {
+			return res, fmt.Errorf("features: env %s is also set as the profile's own env variable; disable the feature (aprofile features %s --disable <feature>) or remove the variable from the profile's extra_env", name, p.ID())
+		}
+	}
 	fl := def.FolderLaunch
 	featAll := FeatureDesired(def, p)
 	if fl == nil {
@@ -111,21 +124,14 @@ func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 		return res, err
 	}
 	featEnvNames := map[string]bool{}
-	supplied := map[string]bool{}
-	for _, s := range res.Settings {
-		if s.IsVariable() {
-			supplied[s.Variable] = true
-		}
-	}
+	res.featPlaced = map[string]bool{}
 	for _, e := range featEnv {
-		// FR-015: a collision between a feature's entries and a hand-set extra env
-		// var is never silently resolved; at plan time (a hand-edited record) it is
-		// a problem naming the variable.
-		if supplied[e.name] {
-			return res, fmt.Errorf("features: env %s is also set as the profile's own env variable; disable the feature (aprofile features %s --disable <feature>) or remove the variable from the profile's extra_env", e.name, p.ID())
-		}
 		featEnvNames[e.name] = true
 		want.env = append(want.env, e)
+		res.featPlaced[fl.EnvFile()+"#"+fl.EnvKey()+"."+e.name] = true
+	}
+	for _, e := range featRest {
+		res.featPlaced[e.File+"#"+e.Location] = true
 	}
 
 	// Every file the definition names or the record lists.
@@ -176,20 +182,28 @@ func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 			}
 			return res, fmt.Errorf("%s: cannot place launch settings: %v (key %s)", f, fd.Err, key)
 		}
-		if harness.FormatOf(f) == harness.FormatTOML {
+		switch harness.FormatOf(f) {
+		case harness.FormatTOML:
 			if envHere || (keyHere && kc.Form != harness.KeyFormProviderAuth) {
 				return res, fmt.Errorf("%s: cannot place launch settings: env entries and shell key commands need a JSON file", f)
 			}
 			if err := planTOML(&res, fl, f, fd, rec, want, keyHere, featureLocationSet(def), featHere); err != nil {
 				return res, err
 			}
-		} else {
+		case harness.FormatJSON:
 			if keyHere && kc.Form == harness.KeyFormProviderAuth {
 				return res, fmt.Errorf("%s: cannot place launch settings: the provider-auth form needs a TOML file", f)
 			}
 			if err := planJSON(&res, p.ID(), fl, f, fd, rec, want, envHere, keyHere, featEnvNames, featHere); err != nil {
 				return res, err
 			}
+		default:
+			// Absent (an existing file has fd.Err): nothing can be placed in it or
+			// removed from it.
+			if !hasWant && len(recHere) == 0 {
+				continue
+			}
+			return res, fmt.Errorf("%s: cannot place launch settings: %v", f, errUnknownFormat)
 		}
 		res.Unplaced = append(res.Unplaced, unplaced(p, def, fl, f, fd, rec, want)...)
 	}

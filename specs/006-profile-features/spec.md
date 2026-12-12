@@ -342,6 +342,25 @@ for hard errors; hand-edit the settings file to create a collision and check `sy
   earlier (spec 004 FR-005), `show` and `show --json` MUST list `PATH` as wrapper-only with
   reason `bootstrap`, and `doctor` MUST report it as information ("required before the harness
   starts"). This amends spec 004 FR-001 and FR-020.
+- **FR-020**: `aprofile login` MUST place the profile folder's launch entries, feature-placed
+  entries included, before it starts the harness login flow, with the planner, the per-profile
+  lock and the exec-hook `env` output `sync` uses, so a login right after `add`, `edit` or
+  `features` runs with the profile's current settings. It MUST report each step as `sync` does
+  (entry names, never values; a replaced user entry is named and, per spec 004 FR-005, not
+  restored later). When the entries cannot be placed (a settings file that does not parse,
+  invalid stored feature state, a linked file that must take feature entries, a profile
+  directory that is itself a link), `login` MUST refuse to start and name `aprofile sync` as the
+  command to run after the fix. This amends spec 004 FR-003, under which only `sync` wrote
+  folder-carried settings.
+- **FR-021**: `APROFILE_SET_VARS` (spec 004 FR-014) MUST also name the `env` entries the
+  profile's features place in the folder `env` block (for example `CLAUDE_CODE_ENABLE_TELEMETRY`,
+  the `OTEL_*` entries and `AUTOMODE_DECISION_LOG`), after the launch variables, so a profile
+  launched from inside a session of a profile with features does not keep that session's
+  feature switches, exporters or endpoint (Claude Code exports its `env` block to the processes
+  it starts). The folder MUST carry `APROFILE_SET_VARS` whenever it carries a launch variable or
+  such a feature entry, even when the profile has no launch variable of its own; otherwise the
+  wrapper exports it. This amends spec 004 FR-014 and its contract
+  (`specs/004-corgi-integration/contracts/registry-and-env.md`).
 
 ### Key Entities
 

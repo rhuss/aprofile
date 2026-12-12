@@ -54,6 +54,36 @@ func ValidateFeatures(def *harness.Definition, p *profile.Profile) error {
 	return nil
 }
 
+// FeatureEnvCollision is spec 006 FR-015's collision rule, kept in one place: it
+// reports the first variable the feature places on def's harness (every env.
+// location of its capability mapping, whatever its params, so the answer does
+// not depend on the record) that settings also supply as a variable of the
+// profile (IsVariable: a model, endpoint, extra or exec hook variable). PlanWith
+// judges a profile with it, and the mutating commands judge their change with
+// it, so a change they accept is not rejected by the next sync for a variable
+// they could see.
+func FeatureEnvCollision(def *harness.Definition, settings []Setting, feature string) (name string, collides bool) {
+	supplied := map[string]bool{}
+	for _, s := range settings {
+		if s.IsVariable() {
+			supplied[s.Variable] = true
+		}
+	}
+	for _, n := range def.FeatureEnvNames(feature) {
+		if supplied[n] {
+			return n, true
+		}
+	}
+	return "", false
+}
+
+// ExtraVariable is the setting an extra env variable named name adds to a
+// profile's settings (its carrier aside), for a mutation that judges only the
+// variable it adds with FeatureEnvCollision.
+func ExtraVariable(name string) Setting {
+	return Setting{Kind: extraPrefix + name, Variable: name}
+}
+
 // FeatureDesired resolves a profile's Features against the harness capability
 // mapping into concrete desired entries (file, location, value). A feature that
 // ValidateFeatures rejects places nothing here; call ValidateFeatures before

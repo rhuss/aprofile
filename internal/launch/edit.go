@@ -23,9 +23,9 @@ import (
 // record, and places the launch entries again as ApplyWith does, all under one
 // hold of the per-profile lock: a concurrent sync never plans against files of
 // one state and a record of another (spec 006 FR-010). An error from edit
-// returns before anything is saved or placed. edit must not call Apply,
-// ApplyWith, UpdateRecord, Move, Delete or EditApply for the same record: the
-// lock is not reentrant.
+// returns before anything is saved or placed. edit must not call ApplyWith,
+// UpdateRecord, Move, Delete or EditApply for the same record: the lock is not
+// reentrant.
 func EditApply(p *profile.Profile, def *harness.Definition, configDir, recPath string, hookEnv []harness.EnvVar, edit func(rec *Record) error) (Result, error) {
 	lock, err := lockRecord(recPath)
 	if err != nil {
@@ -83,7 +83,8 @@ func originalAt(fd FileDoc, file, loc string) (string, bool, error) {
 	if fd.Err != nil {
 		return "", false, fmt.Errorf("%s: cannot read the value at %s: %v", file, loc, fd.Err)
 	}
-	if harness.FormatOf(file) == harness.FormatTOML {
+	switch harness.FormatOf(file) {
+	case harness.FormatTOML:
 		v, ok := getTOMLPath(fd.TOML, strings.Split(loc, "."))
 		if !ok {
 			return "", false, nil
@@ -93,6 +94,9 @@ func originalAt(fd FileDoc, file, loc string) (string, bool, error) {
 			return "", false, fmt.Errorf("%s: cannot encode the value at %s: %v", file, loc, err)
 		}
 		return enc, true, nil
+	case harness.FormatJSON:
+	default:
+		return "", false, fmt.Errorf("%s: cannot read the value at %s: %v", file, loc, errUnknownFormat)
 	}
 	top := fd.JSON
 	obj, name, nested := strings.Cut(loc, ".")
@@ -147,10 +151,13 @@ func WithoutPlacements(def *harness.Definition, doc Doc, rec Record) (map[string
 			return nil, fmt.Errorf("%s: cannot remove aprofile's launch entries: %v", f, fd.Err)
 		}
 		var err error
-		if harness.FormatOf(f) == harness.FormatTOML {
+		switch harness.FormatOf(f) {
+		case harness.FormatTOML:
 			err = planTOML(&res, fl, f, fd, rec, desired{}, false, featLocs, nil)
-		} else {
+		case harness.FormatJSON:
 			err = planJSON(&res, "", fl, f, fd, rec, desired{}, false, false, nil, nil)
+		default:
+			err = fmt.Errorf("%s: cannot remove aprofile's launch entries: %v", f, errUnknownFormat)
 		}
 		if err != nil {
 			return nil, err

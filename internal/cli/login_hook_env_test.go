@@ -189,3 +189,44 @@ func TestLoginPlacesFolderLaunchSettingsFirst(t *testing.T) {
 		t.Errorf("the harness started with a stale model: env = %v", atLogin)
 	}
 }
+
+// Constitution V: when the profile folder's launch settings cannot be placed (a
+// malformed settings.json here), the login refuses to start instead of running
+// the harness with missing or stale folder settings, and leaves the file as it
+// was.
+func TestLoginRefusesWhenLaunchSettingsCannotBePlaced(t *testing.T) {
+	h := testutil.HermeticHome(t)
+	testutil.SeedDefaults(t, h, "claude")
+	loginPath(t, "")
+	called := false
+	orig := execLogin
+	execLogin = func(string, []string, []string) error {
+		called = true
+		return nil
+	}
+	t.Cleanup(func() { execLogin = orig })
+
+	if out, err := runCLI(t, "add", "claude", "work", "--auth-kind", "oauth-login", "--share", "content", "--model", "opus"); err != nil {
+		t.Fatalf("add: %v\n%s", err, out)
+	}
+	paths, err := config.ResolvePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(paths.ProfileConfigDir("claude", "work"), "settings.json")
+	testutil.WriteFile(t, settings, "{x")
+
+	out, err := runCLI(t, "login", "claude/work")
+	if err == nil {
+		t.Fatalf("login should refuse when the launch settings cannot be placed:\n%s", out)
+	}
+	if !strings.Contains(err.Error(), "the login did not start") || !strings.Contains(err.Error(), "aprofile sync") {
+		t.Errorf("error should say the login did not start and how to fix it: %v", err)
+	}
+	if called {
+		t.Error("the harness login started although the launch settings could not be placed")
+	}
+	if data, err := os.ReadFile(settings); err != nil || string(data) != "{x" {
+		t.Errorf("settings.json changed: %q (%v)", data, err)
+	}
+}

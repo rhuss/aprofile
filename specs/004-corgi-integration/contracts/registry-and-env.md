@@ -22,7 +22,7 @@ shows up here.
 
 | Variable | Change |
 |---|---|
-| `APROFILE_SET_VARS` | Names every launch variable the profile supplies, whether the folder or the wrapper carries it. Carried by the folder (`env` block) when the folder carries any launch variable, otherwise exported by the wrapper. Every wrapper clears the names it inherits, unconditionally. |
+| `APROFILE_SET_VARS` | Names every launch variable the profile supplies, whether the folder or the wrapper carries it, then every `env` entry the profile's features place in the folder `env` block (spec 006 FR-021). Carried by the folder (`env` block) when the folder carries any launch variable or feature `env` entry, otherwise exported by the wrapper. Every wrapper clears the names it inherits, unconditionally. |
 | model, endpoint, extra variables | No longer caller-overridable. Folder-carried ones are cleared by the wrapper and supplied by the harness from its folder; wrapper-carried ones are set unconditionally. |
 | auth variables | Unchanged rules, plus: when the folder carries the key, the wrapper checks the reference resolves (same failure message) but exports no key; the profile's own auth variable is cleared. |
 

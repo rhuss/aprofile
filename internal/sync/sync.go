@@ -353,7 +353,7 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store, settings *
 
 		// The exec hook's write-config operation runs after the config dir is prepared
 		// (FR-011, T066).
-		syncWriteConfig(def, p, wrapper.HookContext(p, configDir), opts, res, pp, problem, noteOnce)
+		syncWriteConfig(def, p, launch.HookContextFor(p, configDir), opts, res, pp, problem, noteOnce)
 		if def.HookDeclares("pre-launch") {
 			if _, lerr := exec.LookPath(harness.HookExecutable(def.Name)); lerr != nil {
 				noteOnce(def.Name+" pre-launch", p.ID(), fmt.Sprintf("harness %s: exec hook %s is not on PATH; the wrappers of its profiles refuse to start until it is installed (the definition declares pre-launch)",
@@ -379,17 +379,24 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store, settings *
 		// same carrier decision. A file that cannot take them leaves the wrapper and
 		// registry entry unchanged (FR-009a). A dry run plans against the files the
 		// preparation above would create (FR-021).
-		launchOpts := launch.ApplyOptions{DryRun: opts.DryRun, HookEnv: hookEnv}
+		// The profile was listed before the launch lock is taken: ApplyWith checks
+		// under the lock that it is still the stored one, so a copy that saved it
+		// meanwhile is not planned from stale profile data (spec 006 FR-010).
+		h, n := p.Harness, p.Name
+		launchOpts := launch.ApplyOptions{DryRun: opts.DryRun, HookEnv: hookEnv,
+			Current: func() (*profile.Profile, error) { return store.Load(h, n) }}
 		if opts.DryRun {
-			launchOpts.Projected = projectedFiles(changes)
+			launchOpts.Projected = func(file string) ([]byte, bool) { return layer.ProjectedContent(changes, file) }
 		}
 		if !syncLaunch(paths, def, p, configDir, launchOpts, res, pp, problem, note) {
 			continue
 		}
 
-		content, err := wrapper.ExpectedWith(p, def, configDir, hookEnv)
+		// The wrapper takes its carrier decision from the same file state as the
+		// launch plan above: under --dry-run, the projected files (FR-021).
+		content, err := wrapper.RenderWith(p, def, configDir, wrapper.RenderOptions{HookEnv: hookEnv, Projected: launchOpts.Projected})
 		if err != nil {
-			problem(p.ID(), fmt.Sprintf("profile %s: %v", p.ID(), err))
+			problem(p.ID(), fmt.Sprintf("profile %s: render wrapper: %v", p.ID(), err))
 			continue
 		}
 		wrapperPath := filepath.Join(paths.BinDir, wrapperName)
@@ -604,40 +611,6 @@ func syncLaunch(paths *config.Paths, def *harness.Definition, p *profile.Profile
 		note(p.ID(), fmt.Sprintf("%s: %s is re-encoded: comments are dropped", p.ID(), f))
 	}
 	return true
-}
-
-// projectedFiles returns, for a dry run, the content the config-dir preparation
-// would give the files it creates (copied once from the default setup, created
-// or seeded), by profile-relative path, including the files of a directory it
-// copies, so the launch plan previews the replacements the real sync makes in
-// them (spec 004 FR-021).
-func projectedFiles(changes []layer.Change) func(file string) ([]byte, bool) {
-	return func(file string) ([]byte, bool) {
-		for _, c := range changes {
-			s := c.Step
-			if s.Kind != layer.StepCopyOnce && s.Kind != layer.StepCreate && s.Kind != layer.StepSeedMixed {
-				continue
-			}
-			entry := filepath.ToSlash(s.Entry)
-			switch {
-			case entry == file && !s.IsDir:
-				if s.Data != nil {
-					return s.Data, true
-				}
-				if s.Source != "" {
-					if data, err := os.ReadFile(s.Source); err == nil {
-						return data, true
-					}
-				}
-			case s.IsDir && s.Source != "" && strings.HasPrefix(file, entry+"/"):
-				rel := filepath.FromSlash(strings.TrimPrefix(file, entry+"/"))
-				if data, err := os.ReadFile(filepath.Join(s.Source, rel)); err == nil {
-					return data, true
-				}
-			}
-		}
-		return nil, false
-	}
 }
 
 // launchAction maps a launch step kind to its sync --json action; the step's text

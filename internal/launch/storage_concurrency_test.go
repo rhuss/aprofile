@@ -62,7 +62,7 @@ func TestLaunchTransactionProcess(t *testing.T) {
 	defer restore()
 	p := loginProfile(profile.ShareContent)
 	p.Features = []profile.FeatureState{{Feature: "automode-log"}}
-	if _, err := launch.Apply(p, builtin(t, "claude"), cfg, rec, false); err != nil {
+	if _, err := applyProfile(p, builtin(t, "claude"), cfg, rec, false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -164,7 +164,7 @@ func TestOverlappingProcessesPreserveFeatureRecovery(t *testing.T) {
 		t.Fatalf("unexpected lock state %q", mode)
 	}
 	p := loginProfile(profile.ShareContent)
-	if _, err := launch.Apply(p, builtin(t, "claude"), e.cfg, e.rec, false); err != nil {
+	if _, err := applyProfile(p, builtin(t, "claude"), e.cfg, e.rec, false); err != nil {
 		t.Fatal(err)
 	}
 	env := readJSON(t, path)["env"].(map[string]any)

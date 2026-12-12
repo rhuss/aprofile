@@ -507,7 +507,10 @@ func (d *Definition) LinkedAt(file, level string) bool {
 
 // FileFormat is the structured format of a settings file, decided by its
 // extension alone. It is the one definition the loader, the launch planner and
-// the layer package share, so they cannot disagree about how a file is parsed.
+// the layer package share, so they cannot disagree about how a file is parsed:
+// the loader admits folder_launch and feature placement files only in one of
+// these formats, and the launch planner switches on FormatOf and refuses a file
+// of any other format (a record entry left from an older definition).
 type FileFormat string
 
 const (

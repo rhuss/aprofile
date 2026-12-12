@@ -185,14 +185,14 @@ func (r Record) Save(path string) (changed bool, err error) {
 }
 
 // UpdateRecord runs update with the record loaded under the per-profile lock
-// Apply holds, then saves the record update leaves; an error from update saves
-// nothing. update may also write the profile's folder_launch files by other means
+// ApplyWith holds, then saves the record update leaves; an error from update
+// saves nothing. update may also write the profile's folder_launch files by other means
 // than the planner (copy writes copied settings and forgets the recovery data of
 // what it replaced): keeping the lock across the writes and the record update is
 // what keeps a concurrent sync from planning against files of one state and a
 // record of another (spec 006 FR-010). A caller that must place launch entries
-// afterwards uses EditApply. update must not call Apply, ApplyWith, EditApply,
-// Move, Delete or UpdateRecord for the same record: the lock is not reentrant.
+// afterwards uses EditApply. update must not call ApplyWith, EditApply, Move,
+// Delete or UpdateRecord for the same record: the lock is not reentrant.
 func UpdateRecord(path string, update func(*Record) error) error {
 	lock, err := lockRecord(path)
 	if err != nil {
@@ -240,7 +240,7 @@ func Move(from, to string) error {
 }
 
 // Delete removes a record (remove --purge, share level change to all), serialized
-// with Apply. A missing record is a no-op.
+// with ApplyWith. A missing record is a no-op.
 func Delete(path string) error {
 	lock, err := lockRecord(path)
 	if err != nil {

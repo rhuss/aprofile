@@ -177,19 +177,25 @@ func TestLaunchFieldsValidation(t *testing.T) {
 	base := "name: lf\nbinary: lf\nwrapper_prefix: lf\nconfig_env:\n  LF_DIR: \".\"\nmodel_var: LF_MODEL\nendpoint_var: LF_URL\n" +
 		"classification:\n  - { entry: settings.json, layer: settings }\n  - { entry: config.toml, layer: owned }\n" +
 		"auth_kinds:\n  - name: key\n    vars: { LF_KEY: ref }\n"
+	// R2-15: a classified file that is neither JSON nor TOML cannot take launch
+	// entries; the planner would otherwise parse it as one format while the layer
+	// package treats it as neither.
+	jsonc := strings.Replace(base, "  - { entry: config.toml, layer: owned }\n", "  - { entry: config.toml, layer: owned }\n  - { entry: settings.jsonc, layer: settings }\n", 1)
 	cases := map[string]struct{ src, field string }{
-		"env not file#key":      {base + "folder_launch:\n  env: settings.json\n", "folder_launch"},
-		"env file unclassified": {base + "folder_launch:\n  env: other.json#env\n", "folder_launch"},
-		"key location bad":      {base + "folder_launch:\n  key_command: { location: \"#x\", form: shell }\n", "folder_launch"},
-		"key file unclassified": {base + "folder_launch:\n  key_command: { location: \"x.json#k\", form: shell }\n", "folder_launch"},
-		"unknown form":          {base + "folder_launch:\n  key_command: { location: \"settings.json#k\", form: magic }\n", "folder_launch"},
-		"provider no selector":  {base + "folder_launch:\n  key_command: { location: \"config.toml#p\", form: provider-auth }\n", "folder_launch"},
-		"launch_clear bad":      {base + "launch_clear: [\"1BAD\"]\n", "launch_clear"},
-		"launch_clear contract": {base + "launch_clear: [APROFILE_NAME]\n", "launch_clear"},
-		"launch_clear redirect": {base + "launch_clear: [LF_DIR]\n", "launch_clear"},
-		"model_arg missing":     {base + "model_arg: [\"-m\", \"x\"]\n", "model_arg"},
-		"model_arg twice":       {base + "model_arg: [\"{model}\", \"{model:toml}\"]\n", "model_arg"},
-		"folder_key no command": {strings.Replace(base, "vars: { LF_KEY: ref }\n", "vars: { LF_KEY: ref }\n    folder_key: true\n", 1), "auth_kinds"},
+		"env file not json/toml": {jsonc + "folder_launch:\n  env: settings.jsonc#env\n", "folder_launch"},
+		"key file not json/toml": {jsonc + "folder_launch:\n  key_command: { location: \"settings.jsonc#k\", form: shell }\n", "folder_launch"},
+		"env not file#key":       {base + "folder_launch:\n  env: settings.json\n", "folder_launch"},
+		"env file unclassified":  {base + "folder_launch:\n  env: other.json#env\n", "folder_launch"},
+		"key location bad":       {base + "folder_launch:\n  key_command: { location: \"#x\", form: shell }\n", "folder_launch"},
+		"key file unclassified":  {base + "folder_launch:\n  key_command: { location: \"x.json#k\", form: shell }\n", "folder_launch"},
+		"unknown form":           {base + "folder_launch:\n  key_command: { location: \"settings.json#k\", form: magic }\n", "folder_launch"},
+		"provider no selector":   {base + "folder_launch:\n  key_command: { location: \"config.toml#p\", form: provider-auth }\n", "folder_launch"},
+		"launch_clear bad":       {base + "launch_clear: [\"1BAD\"]\n", "launch_clear"},
+		"launch_clear contract":  {base + "launch_clear: [APROFILE_NAME]\n", "launch_clear"},
+		"launch_clear redirect":  {base + "launch_clear: [LF_DIR]\n", "launch_clear"},
+		"model_arg missing":      {base + "model_arg: [\"-m\", \"x\"]\n", "model_arg"},
+		"model_arg twice":        {base + "model_arg: [\"{model}\", \"{model:toml}\"]\n", "model_arg"},
+		"folder_key no command":  {strings.Replace(base, "vars: { LF_KEY: ref }\n", "vars: { LF_KEY: ref }\n    folder_key: true\n", 1), "auth_kinds"},
 	}
 	for name, c := range cases {
 		set := harness.LoadFromBytes(map[string][]byte{"lf.yaml": []byte(c.src)})

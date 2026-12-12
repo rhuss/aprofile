@@ -167,10 +167,12 @@ const (
 )
 
 // newModel decides the profile's settings from the definition and the profile
-// folder's current files and derives the wrapper's environment model.
-func newModel(p *profile.Profile, def *harness.Definition, configDir string, hookEnv []harness.EnvVar) model {
-	doc := launch.ReadDoc(def, configDir)
-	m := model{settings: launch.DecideWith(p, def, doc, hookEnv)}
+// folder's current files (with opts.Projected's content for a file a dry run
+// would create) and the exec hook's output in opts, and derives the wrapper's
+// environment model.
+func newModel(p *profile.Profile, def *harness.Definition, configDir string, opts RenderOptions) model {
+	doc := launch.ReadDoc(def, configDir).Project(opts.Projected)
+	m := model{settings: launch.DecideWith(p, def, doc, opts.HookEnv)}
 	addSource := func(r *secret.Reference) {
 		if r != nil && r.Kind == secret.KindEnv && !slices.Contains(m.sources, r.Value) {
 			m.sources = append(m.sources, r.Value)
@@ -301,7 +303,7 @@ func Environ(p *profile.Profile, def *harness.Definition, configDir string, opts
 	// Spec 007: login applies no flavor and no yolo; the selection variable is
 	// consumed like the wrapper's first step does.
 	delete(env, flavorSelectVar)
-	m := newModel(p, def, configDir, opts.HookEnv)
+	m := newModel(p, def, configDir, opts)
 	captured := map[string]string{}
 	for _, src := range m.sources {
 		captured[src] = env[src]
@@ -387,19 +389,13 @@ func Environ(p *profile.Profile, def *harness.Definition, configDir string, opts
 	return out, nil
 }
 
-// HookContext is the exec-hook input of a profile whose config dir is configDir
-// (FR-011). It is launch.HookContextFor, the one constructor the folder planner
-// uses too, so the wrapper and the folder feed the hook the same input.
-func HookContext(p *profile.Profile, configDir string) harness.HookContext {
-	return launch.HookContextFor(p, configDir)
-}
-
 // ExpectedWith returns the wrapper sync writes for the profile from the exec
-// hook's env output the caller already has (FR-011, FR-026): sync writes it, and
-// list, show and doctor compare it with the wrapper on disk (FR-006b, FR-044),
-// each passing the output it gave the folder planner too, so the hook runs once
-// per profile and command and the folder and the wrapper decide from the same
-// output. A render failure is wrapped.
+// hook's env output the caller already has (FR-011, FR-026): list, show and
+// doctor compare it with the wrapper on disk (FR-006b, FR-044), each passing the
+// output it gave the folder planner too, so the hook runs once per profile and
+// command and the folder and the wrapper decide from the same output. sync
+// renders the same wrapper with RenderWith, adding its dry-run projection
+// (RenderOptions.Projected). A render failure is wrapped.
 func ExpectedWith(p *profile.Profile, def *harness.Definition, configDir string, hookEnv []harness.EnvVar) (string, error) {
 	content, err := RenderWith(p, def, configDir, RenderOptions{HookEnv: hookEnv})
 	if err != nil {

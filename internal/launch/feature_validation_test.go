@@ -147,3 +147,34 @@ func TestPlanRejectsFeatureStateAtShareLevelAll(t *testing.T) {
 		t.Errorf("planned writes: %v", res.Writes())
 	}
 }
+
+// R2-15: the planner switches on the file format and never parses or writes a
+// file that is neither JSON nor TOML as JSON (the loader rejects such a
+// folder_launch file; a record entry left from an older definition can still
+// name one). Nothing is written and the error names the file.
+func TestPlanRefusesFileOfUnknownFormat(t *testing.T) {
+	d := *builtin(t, "claude")
+	d.FolderLaunch = &harness.FolderLaunch{Env: "settings.jsonc#env"}
+	p := claudeProfile(t)
+	fd := launch.ParseFileDoc("settings.jsonc", []byte(`{}`))
+	if fd.Err == nil || fd.JSON != nil {
+		t.Fatalf("ParseFileDoc parsed a .jsonc file: %+v", fd)
+	}
+	for name, doc := range map[string]launch.Doc{
+		"existing": {Files: map[string]launch.FileDoc{"settings.jsonc": fd}},
+		"absent":   {Files: map[string]launch.FileDoc{}},
+	} {
+		res, err := launch.Plan(p, &d, doc, launch.Record{})
+		if err == nil || !strings.Contains(err.Error(), "settings.jsonc") || !strings.Contains(err.Error(), "not a .json or .toml file") {
+			t.Errorf("%s: want an error naming the file and its format, got %v", name, err)
+		}
+		if len(res.Writes()) != 0 {
+			t.Errorf("%s: planned writes into a file of unknown format: %v", name, res.Writes())
+		}
+	}
+	rec := launch.Record{Entries: []launch.Entry{{File: "old.jsonc", Location: "env.X"}}}
+	doc := launch.Doc{Files: map[string]launch.FileDoc{"old.jsonc": launch.ParseFileDoc("old.jsonc", []byte(`{"env":{"X":"1"}}`))}}
+	if _, err := launch.WithoutPlacements(&d, doc, rec); err == nil {
+		t.Error("WithoutPlacements read a file of unknown format as JSON")
+	}
+}

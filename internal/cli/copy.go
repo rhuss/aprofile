@@ -348,7 +348,8 @@ func runCopy(cmd *cobra.Command, srcRef, dstRef string, f *copyFlags) (err error
 	// holds, so a concurrent sync never plans the copied files against the record
 	// of the data they replaced (and never takes the target's placed values for
 	// hand-written originals).
-	err = launch.UpdateRecord(a.paths.ManagedLaunchPath(dh, dn), func(rec *launch.Record) error {
+	recPath := a.paths.ManagedLaunchPath(dh, dn)
+	err = launch.UpdateRecord(recPath, func(rec *launch.Record) error {
 		// When source and target both have their own settings, the target's
 		// settings start as a copy of the source's (hook location excluded). This
 		// runs before the config dir is prepared, so preparation copies from the
@@ -411,6 +412,12 @@ func runCopy(cmd *cobra.Command, srcRef, dstRef string, f *copyFlags) (err error
 
 		if launchSource != nil {
 			launchSource.forgetReplaced(rec)
+			// The trimmed record is saved before the profile: a record write that
+			// fails stops the copy before the target profile is saved. The save
+			// UpdateRecord makes after this callback then changes nothing.
+			if err := saveCopyRecord(*rec, recPath); err != nil {
+				return fmt.Errorf("save launch record: %w", err)
+			}
 		}
 		if err := a.store.Save(target); err != nil {
 			return err
@@ -427,6 +434,13 @@ func runCopy(cmd *cobra.Command, srcRef, dstRef string, f *copyFlags) (err error
 	}
 	printCopyReport(a, report)
 	return nil
+}
+
+// saveCopyRecord saves the target's launch record inside copy's lock hold. It
+// is a variable so a test can make the write fail.
+var saveCopyRecord = func(rec launch.Record, path string) error {
+	_, err := rec.Save(path)
+	return err
 }
 
 // applySameHarnessSettings carries every setting except the primary flag (FR-033a),
@@ -474,26 +488,17 @@ func carryFeaturesForLevel(src, target *profile.Profile, dstDef *harness.Definit
 }
 
 // leaveOutUnplaceable drops, and names, every carried feature the target could
-// not sync, so the copy never saves a profile the next sync rejects: one whose
-// env entries collide with a variable the target sets itself (an overwritten
-// cross-harness target keeps its own extra env; spec 006 FR-015, never resolved
-// silently), or whose carried state the target harness cannot place.
+// not sync, so the copy does not save a profile the next sync rejects for a
+// reason the copy can see: one whose env entries collide with a variable the
+// target sets itself (an overwritten cross-harness target keeps its own extra
+// env; spec 006 FR-015, never resolved silently, judged by the rule sync applies),
+// or whose carried state the target harness cannot place.
 func leaveOutUnplaceable(target *profile.Profile, def *harness.Definition, carried []profile.FeatureState) (kept []profile.FeatureState, leftOut []string) {
-	own := map[string]bool{}
-	for _, s := range launch.Decide(target, def, launch.Doc{}) {
-		if s.IsVariable() {
-			own[s.Variable] = true
-		}
-	}
+	// The copy does not run the target's exec hook, so a collision with a variable
+	// only the hook's env output supplies is reported by the next sync instead.
+	own := launch.Decide(target, def, launch.Doc{})
 	for _, fs := range carried {
-		collision := ""
-		for _, name := range def.FeatureEnvNames(fs.Feature) {
-			if own[name] {
-				collision = name
-				break
-			}
-		}
-		if collision != "" {
+		if collision, collides := launch.FeatureEnvCollision(def, own, fs.Feature); collides {
 			leftOut = append(leftOut, fmt.Sprintf("%s (the target sets env %s itself; to use the feature there, remove the variable from the target's extra_env, then run: aprofile features %s --enable %s)", fs.Feature, collision, target.ID(), fs.Feature))
 			continue
 		}

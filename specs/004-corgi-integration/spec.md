@@ -277,6 +277,10 @@ registration steps.
 - **FR-003**: `aprofile sync` MUST write each folder-carried launch setting into the profile folder
   and keep it there on every run. Profile creation and edits leave the folder stale until the next
   `sync`, like wrappers today.
+  *Amended by spec 006 (FR-020): `aprofile login` also places the folder's launch entries before
+  it starts the login flow, with the planner, lock and exec-hook output `sync` uses, reports each
+  step as `sync` does (a replaced user entry by name, never its value), and refuses to start the
+  login when the entries cannot be placed.*
 - **FR-004**: aprofile MUST own only the entries it places: the launch variables it writes into
   the `env` block (including `APROFILE_SET_VARS`, FR-014), the key command, and the selected
   provider's `auth` block together with the key setting it replaced there (FR-009). Every other
@@ -355,6 +359,9 @@ registration steps.
   folder also carries `APROFILE_SET_VARS` as a placed `env` entry, so sessions started from the
   folder alone (without the wrapper) pass it on to the shells they start; otherwise the wrapper
   exports it.
+  *Amended by spec 006 (FR-021): `APROFILE_SET_VARS` also names the `env` entries the profile's
+  features place in the folder `env` block, after the launch variables, and the folder carries it
+  whenever it carries a launch variable or such a feature entry.*
 - **FR-015**: When the folder carries the auth key, the wrapper MUST still check that the
   reference resolves before launching and fail with the existing message naming the profile and
   reference (spec 001 FR-028a), but MUST NOT export the key.

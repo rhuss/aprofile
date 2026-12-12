@@ -27,7 +27,7 @@ func TestWithoutPlacements(t *testing.T) {
 		}
 		p := &profile.Profile{Harness: "claude", Name: "work", AuthKind: "oauth-login", Share: profile.ShareContent, Model: "m",
 			Features: []profile.FeatureState{{Feature: "automode-log"}}}
-		if _, err := launch.Apply(p, def, e.cfg, e.rec, false); err != nil {
+		if _, err := applyProfile(p, def, e.cfg, e.rec, false); err != nil {
 			t.Fatal(err)
 		}
 		placed, err := os.ReadFile(settings)
@@ -62,7 +62,7 @@ func TestWithoutPlacements(t *testing.T) {
 		}
 		p := &profile.Profile{Harness: "codex", Name: "work", AuthKind: "chatgpt-login", Share: profile.ShareContent,
 			Features: []profile.FeatureState{{Feature: "telemetry", Params: map[string]string{"traces": "on", "endpoint": "https://e"}}}}
-		if _, err := launch.Apply(p, def, e.cfg, e.rec, false); err != nil {
+		if _, err := applyProfile(p, def, e.cfg, e.rec, false); err != nil {
 			t.Fatal(err)
 		}
 		rec, err := launch.Load(e.rec)

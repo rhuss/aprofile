@@ -48,9 +48,11 @@ type FileDoc struct {
 
 // ParseFileDoc parses file content as the file's format (JSON object or TOML) into
 // an existing, unlinked FileDoc. An empty document parses to an empty object.
+// A file of any other format (harness.FormatOf) is not parsed: its Err says so.
 func ParseFileDoc(file string, data []byte) FileDoc {
 	fd := FileDoc{Exists: true}
-	if harness.FormatOf(file) == harness.FormatTOML {
+	switch harness.FormatOf(file) {
+	case harness.FormatTOML:
 		fd.TOML = map[string]any{}
 		if len(bytes.TrimSpace(data)) > 0 {
 			if err := toml.Unmarshal(data, &fd.TOML); err != nil {
@@ -58,15 +60,43 @@ func ParseFileDoc(file string, data []byte) FileDoc {
 				fd.TOML = nil
 			}
 		}
-		return fd
+	case harness.FormatJSON:
+		m, err := layer.DecodeJSONObject(data)
+		if err != nil {
+			fd.Err = fmt.Errorf("not a valid JSON object: %w", err)
+			return fd
+		}
+		fd.JSON = m
+	default:
+		fd.Err = errUnknownFormat
 	}
-	m, err := layer.DecodeJSONObject(data)
-	if err != nil {
-		fd.Err = fmt.Errorf("not a valid JSON object: %w", err)
-		return fd
-	}
-	fd.JSON = m
 	return fd
+}
+
+// errUnknownFormat is the error of a folder_launch file that is neither JSON nor
+// TOML by its extension; the loader rejects such a definition, so only a record
+// entry left from an older definition can name one.
+var errUnknownFormat = errors.New("not a .json or .toml file; launch settings are placed only in JSON and TOML files")
+
+// Project returns the document with each file that does not exist, is not linked
+// and was read without error replaced by the content projected gives it
+// (ok=true), parsed as its format. A dry run plans the launch entries and renders
+// the wrapper from it, so both see the files its own preparation steps would
+// create (spec 004 FR-021). A nil projected returns the document as it is.
+func (d Doc) Project(projected func(file string) ([]byte, bool)) Doc {
+	if projected == nil {
+		return d
+	}
+	out := Doc{Files: make(map[string]FileDoc, len(d.Files))}
+	for f, fd := range d.Files {
+		if !fd.Exists && !fd.Linked && fd.Err == nil {
+			if data, ok := projected(f); ok {
+				fd = ParseFileDoc(f, data)
+			}
+		}
+		out.Files[f] = fd
+	}
+	return out
 }
 
 // files returns the profile-relative files fl names, de-duplicated, in a fixed

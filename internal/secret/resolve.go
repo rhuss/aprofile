@@ -1,7 +1,10 @@
 package secret
 
 import (
+	"bufio"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 )
@@ -29,15 +32,24 @@ func Resolve(r Reference) (string, error) {
 // ReadFileRef reads a file: reference the way the wrapper's `IFS= read -r`
 // (ResolveShell) does: the first line, without its newline but with a carriage
 // return and surrounding whitespace kept, failing closed with the wrapper's
-// message when the file is missing or unreadable or its first line is empty.
+// message when the file is missing or unreadable or its first line is empty. A
+// last line without a newline counts as a line. Like read, it stops at the first
+// newline, so a file backed by a pipe whose writer stays open is not read to its
+// end.
 func ReadFileRef(r Reference) (string, error) {
-	data, err := os.ReadFile(r.Value)
+	fail := fmt.Errorf("reference %s is missing, unreadable or empty", r.Raw)
+	f, err := os.Open(r.Value)
 	if err != nil {
-		return "", fmt.Errorf("reference %s is missing, unreadable or empty", r.Raw)
+		return "", fail
 	}
-	line, _, _ := strings.Cut(string(data), "\n")
+	defer f.Close()
+	line, err := bufio.NewReader(f).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", fail
+	}
+	line = strings.TrimSuffix(line, "\n")
 	if line == "" {
-		return "", fmt.Errorf("reference %s is missing, unreadable or empty", r.Raw)
+		return "", fail
 	}
 	return line, nil
 }

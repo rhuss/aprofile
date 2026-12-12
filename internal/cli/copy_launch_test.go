@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -256,7 +257,13 @@ func TestCopyWritesTargetUnderItsLaunchLock(t *testing.T) {
 			return nil
 		})
 	}()
-	<-locked
+	// UpdateRecord sends on held without running the callback only when it
+	// fails before taking the lock: fail now instead of waiting for the timeout.
+	select {
+	case <-locked:
+	case err := <-held:
+		t.Fatalf("UpdateRecord returned before taking the target's launch lock: %v", err)
+	}
 	copied := make(chan error, 1)
 	go func() {
 		out, err := runCLI(t, "copy", "claude/src", "claude/dst", "--overwrite", "--yes")
@@ -279,5 +286,36 @@ func TestCopyWritesTargetUnderItsLaunchLock(t *testing.T) {
 	}
 	if now, _ := os.ReadFile(dstFile); !strings.Contains(string(now), "copied-from-src") {
 		t.Errorf("copy did not write the target's settings after the lock was released:\n%s", now)
+	}
+}
+
+// Spec 006 FR-010: copy saves the target's trimmed launch record before the
+// target profile, so a record write that fails leaves the profile as it was.
+func TestCopyRecordSaveFailureLeavesTargetProfileUnsaved(t *testing.T) {
+	testutil.HermeticHome(t)
+	mustCLI(t, "add", "claude", "src", "--auth-kind", "oauth-login", "--share", "content", "--model", "opus")
+	mustCLI(t, "add", "claude", "dst", "--auth-kind", "oauth-login", "--share", "content", "--model", "sonnet")
+	mustCLI(t, "sync")
+	before, err := os.ReadFile(mustProfilePath(t, "claude", "dst"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	orig := saveCopyRecord
+	saveCopyRecord = func(launch.Record, string) error {
+		called = true
+		return errors.New("no space left on device")
+	}
+	t.Cleanup(func() { saveCopyRecord = orig })
+
+	out, err := runCLI(t, "copy", "claude/src", "claude/dst", "--overwrite", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "save launch record") {
+		t.Fatalf("copy should fail on the record write: %v\n%s", err, out)
+	}
+	if !called {
+		t.Fatal("copy never saved the target's launch record")
+	}
+	if now, err := os.ReadFile(mustProfilePath(t, "claude", "dst")); err != nil || !bytes.Equal(now, before) {
+		t.Errorf("the target profile was saved although its launch record was not (err %v):\nbefore %s\nafter  %s", err, before, now)
 	}
 }

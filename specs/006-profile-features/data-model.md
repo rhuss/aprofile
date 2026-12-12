@@ -77,40 +77,62 @@ Lifecycle: created/updated by `features` mutations; carried by `copy` (dropped w
 line when the target harness lacks the feature); cleared by `edit --share all` (with a
 warning); deleted with the profile.
 
-### Launch record entries (unchanged schema, new producers)
+### Launch record entries (new `original` field, new producers)
 
-Feature placement reuses `launch.Entry{File, Location, Replaced}`:
+Feature placement uses `launch.Entry{File, Location, Replaced, Original}`. The record gains
+one optional field, `original` (`omitempty`); the format version stays 1, and a record without
+the field reads as before:
 
-- JSON env entries: `File: settings.json`, `Location: env.OTEL_TRACES_EXPORTER`,
-  `Replaced` holds a hand-written value it replaced (key `env.OTEL_TRACES_EXPORTER`).
+- `Replaced` is used only by provider-auth key blocks (spec 004 FR-009): the keys of the
+  selected provider an `auth` block replaced, each with its raw TOML value
+  (`"replaced": {"env_key": "\"OPENAI_API_KEY\""}`). Feature entries never write it.
+- `Original` holds, for a feature entry that replaced a hand-written value, that whole value,
+  restored when the feature is disabled (SC-002): raw JSON for a JSON file (`"console"`,
+  `null` or `""`, so an explicit empty or null value is restored too), and a TOML document
+  `value = ...` for a TOML file, so a nested table round-trips. It is empty when the entry
+  replaced nothing; a captured value is never empty in either encoding.
+- JSON env entries: `File: settings.json`, `Location: env.OTEL_TRACES_EXPORTER`, `Original`
+  holds the hand-written value it replaced.
 - Nested TOML entries: `File: config.toml`, `Location: otel.exporter` (dotted path; the
-  existing dotted-path convention covers nested subtrees, no schema change), `Replaced` holds
-  replaced keys of the subtree.
+  existing dotted-path convention covers nested subtrees), `Original` holds the replaced value
+  or subtree.
+- Legacy records: records written before `original` existed kept a feature entry's whole
+  original under the empty key of `Replaced` (`"replaced": {"": "\"console\""}`). Loading a
+  record (and planning from one) moves that value to `Original` and drops the empty key, so
+  such records keep restoring what their feature entries replaced; the next save writes the
+  new form.
 
 State transitions (maintained by `sync`, idempotent): absent → placed (feature enabled),
-placed → removed with restore of `Replaced` (feature disabled), placed → reported stale
+placed → removed with restore of `Original` (feature disabled), placed → reported stale
 (value differs from the derived want), orphaned → removed (record entry without desired
 state, e.g. after `edit --share all`).
 
-Storage protocol (new with this feature; the record schema itself is unchanged):
+Storage protocol (new with this feature):
 
 - **Per-profile lock.** Every transaction on a profile's record takes an exclusive
   cross-process `flock` on `<data>/aprofile/managed-launch/<harness>/<name>.json.lock` and
-  holds it until the transaction ends: `sync` holds it across load, plan, settings write and
-  record save, so two concurrent runs cannot interleave and lose a `Replaced` value. Record-only
-  updates (`edit --share all` dropping linked files, `copy` forgetting replaced values),
-  `rename` (which locks the old and new paths in sorted order) and `remove --purge` take the
-  same lock. Dry runs only read and take no lock. The lock is released when the file is
-  closed, also when the process dies.
+  holds it until the transaction ends: `sync` and `login` (which places the folder's launch
+  entries before the login flow, FR-020) hold it across load, plan, settings write and
+  record save, so two concurrent runs cannot interleave and lose a recovery value. `sync`
+  lists the profiles before it takes the lock, so under the lock it reads the profile again
+  and changes nothing for it (a problem naming the profile) when another command saved it in
+  between. `copy` holds the target's lock while it writes the target's settings files,
+  prepares its config dir, forgets the recovery values of what it replaced and saves the
+  target profile; `settings pull` holds it while it merges the default setup's settings,
+  refreshes the originals of the feature entries it overwrote and places the launch entries
+  again. Record-only updates (`edit --share all` dropping linked files), `rename` (which locks
+  the old and new paths in sorted order) and `remove --purge` take the same lock. Dry runs
+  only read and take no lock. The lock is released when the file is closed, also when the
+  process dies.
 - **Persistent lock files.** The `.lock` files are created with mode 0600 and are never
   removed, not even when the record is deleted, renamed or never existed: unlinking a lock file
   would let a new caller lock a fresh inode while a waiter still holds the old one. A deleted
   or renamed profile can therefore leave an empty `<name>.json.lock` behind; it holds no data
   and is safe to delete by hand when no aprofile process runs.
-- **Private permissions.** Feature records can hold a replaced hand-written value (`Replaced`),
-  which may be a private setting such as an exporter credential, so records are private. Record
-  files are written with mode 0600, and the `managed-launch` directory and its per-harness
-  directories with 0700. Every save repairs these modes, even when the record content is
+- **Private permissions.** Feature records can hold a replaced hand-written value
+  (`Original`), which may be a private setting such as an exporter credential, so records are
+  private. Record files are written with mode 0600, and the `managed-launch` directory and its
+  per-harness directories with 0700. Every save repairs these modes, even when the record content is
   unchanged (records and directories that earlier versions created with 0644 and 0755 are
   tightened on the next `sync`); a rename repairs the record's mode before it moves.
   Directories above `managed-launch` (the XDG data directory) keep their permissions.

@@ -87,8 +87,8 @@ internal/
 │   └── profile.go       # extended: Features []FeatureState in the record
 ├── launch/
 │   ├── plan.go          # extended: feature-derived desired state, nested TOML placement
-│   ├── record.go        # unchanged schema (nested TOML needs no new fields: locations are
-│   │                    #   already dotted paths; Replaced covers user-written values)
+│   ├── record.go        # Entry gains `original` (a feature entry's replaced value; see
+│   │                    #   data-model.md); locations are already dotted paths
 │   └── carrier.go       # extended: sync problems for feature drift
 ├── cli/
 │   ├── features.go      # NEW: features command (status + mutation, --json)

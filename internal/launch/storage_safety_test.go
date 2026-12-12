@@ -21,7 +21,7 @@ func TestRecoveryRecordIsPrivateAndRepairsUnchangedSync(t *testing.T) {
 	}
 	p := &profile.Profile{Harness: "codex", Name: "work", AuthKind: "chatgpt-login", Share: profile.ShareContent, Features: []profile.FeatureState{{Feature: "telemetry", Params: map[string]string{"traces": "on", "endpoint": "https://new.example"}}}}
 	d := builtin(t, "codex")
-	if _, err := launch.Apply(p, d, e.cfg, e.rec, false); err != nil {
+	if _, err := applyProfile(p, d, e.cfg, e.rec, false); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(e.rec)
@@ -48,13 +48,13 @@ func TestRecoveryRecordIsPrivateAndRepairsUnchangedSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := launch.Apply(p, d, e.cfg, e.rec, true); err != nil {
+	if _, err := applyProfile(p, d, e.cfg, e.rec, true); err != nil {
 		t.Fatal(err)
 	}
 	if fi, _ := os.Stat(e.rec); fi.Mode().Perm() != 0o755 {
 		t.Fatal("dry run repaired permissions")
 	}
-	if _, err := launch.Apply(p, d, e.cfg, e.rec, false); err != nil {
+	if _, err := applyProfile(p, d, e.cfg, e.rec, false); err != nil {
 		t.Fatal(err)
 	}
 	after, err := os.Stat(e.rec)
@@ -74,7 +74,7 @@ func TestRecoveryRecordIsPrivateAndRepairsUnchangedSync(t *testing.T) {
 		}
 	}
 	p.Features = nil
-	if _, err := launch.Apply(p, d, e.cfg, e.rec, false); err != nil {
+	if _, err := applyProfile(p, d, e.cfg, e.rec, false); err != nil {
 		t.Fatal(err)
 	}
 	restored, err := os.ReadFile(settings)
@@ -118,7 +118,7 @@ func TestApplyRejectsUnsafeRecordBeforeSettingsWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, dryRun := range []bool{true, false} {
-		if _, err := launch.Apply(loginProfile(profile.ShareContent), builtin(t, "claude"), e.cfg, e.rec, dryRun); err == nil {
+		if _, err := applyProfile(loginProfile(profile.ShareContent), builtin(t, "claude"), e.cfg, e.rec, dryRun); err == nil {
 			t.Errorf("dryRun=%v accepted unsafe record", dryRun)
 		}
 	}

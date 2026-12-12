@@ -1001,6 +1001,68 @@ func TestPlanFeatureEnvCollisionIsError(t *testing.T) {
 	}
 }
 
+// FR-015 has one rule (FeatureEnvCollision): every variable the profile supplies
+// counts (extra, exec hook, model and endpoint variables, never the key), and
+// every env name the feature's mapping places counts, whatever its params.
+func TestFeatureEnvCollision(t *testing.T) {
+	d := builtin(t, "claude")
+	p := featureProfile(t, map[string]string{
+		"traces": "off", "logs": "on", "endpoint": "https://otlp.example.com",
+	})
+	if name, ok := launch.FeatureEnvCollision(d, launch.Decide(p, d, settingsDoc(t, `{}`)), "telemetry"); ok {
+		t.Errorf("no collision expected, got %s", name)
+	}
+
+	extra := *p
+	extra.ExtraEnv = []profile.ExtraEnvVar{{Name: "OTEL_LOGS_EXPORTER", Value: "console", Literal: true}}
+	if name, ok := launch.FeatureEnvCollision(d, launch.Decide(&extra, d, launch.Doc{}), "telemetry"); !ok || name != "OTEL_LOGS_EXPORTER" {
+		t.Errorf("extra env collision = %q, %v; want OTEL_LOGS_EXPORTER", name, ok)
+	}
+
+	// A name only a gated-off rule places (traces is off) still collides, so the
+	// answer never depends on the stored params.
+	gated := *p
+	gated.ExtraEnv = []profile.ExtraEnvVar{{Name: "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA", Value: "1", Literal: true}}
+	if name, ok := launch.FeatureEnvCollision(d, launch.Decide(&gated, d, launch.Doc{}), "telemetry"); !ok || name != "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA" {
+		t.Errorf("gated-off name collision = %q, %v; want CLAUDE_CODE_ENHANCED_TELEMETRY_BETA", name, ok)
+	}
+
+	hook := []harness.EnvVar{{Name: "AUTOMODE_DECISION_LOG", Value: "0"}}
+	if name, ok := launch.FeatureEnvCollision(d, launch.DecideWith(p, d, launch.Doc{}, hook), "automode-log"); !ok || name != "AUTOMODE_DECISION_LOG" {
+		t.Errorf("hook env collision = %q, %v; want AUTOMODE_DECISION_LOG", name, ok)
+	}
+
+	if name, ok := launch.FeatureEnvCollision(d, []launch.Setting{launch.ExtraVariable("AUTOMODE_DECISION_LOG")}, "automode-log"); !ok || name != "AUTOMODE_DECISION_LOG" {
+		t.Errorf("added extra variable collision = %q, %v; want AUTOMODE_DECISION_LOG", name, ok)
+	}
+
+	key := []launch.Setting{{Kind: launch.KindKey, Variable: "AUTOMODE_DECISION_LOG"}}
+	if name, ok := launch.FeatureEnvCollision(d, key, "automode-log"); ok {
+		t.Errorf("a key setting is not a variable the profile sets, got collision %s", name)
+	}
+
+	if name, ok := launch.FeatureEnvCollision(builtin(t, "codex"), launch.Decide(&extra, d, launch.Doc{}), "telemetry"); ok {
+		t.Errorf("codex telemetry places no env entry, got collision %s", name)
+	}
+}
+
+// PlanWith applies the shared rule: a collision only the exec hook's env output
+// creates, and one with a name only a gated-off rule places, are plan errors too.
+func TestPlanFeatureEnvCollisionFollowsSharedRule(t *testing.T) {
+	d := builtin(t, "claude")
+	p := featureProfile(t, map[string]string{
+		"traces": "off", "logs": "on", "endpoint": "https://otlp.example.com",
+	})
+	hook := []harness.EnvVar{{Name: "OTEL_EXPORTER_OTLP_ENDPOINT", Value: "https://hook.example.com"}}
+	if _, err := launch.PlanWith(p, d, settingsDoc(t, `{}`), launch.Record{}, hook); err == nil || !strings.Contains(err.Error(), "OTEL_EXPORTER_OTLP_ENDPOINT") {
+		t.Errorf("hook env collision should error naming the variable: %v", err)
+	}
+	p.ExtraEnv = []profile.ExtraEnvVar{{Name: "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA", Value: "1", Literal: true}}
+	if _, err := launch.Plan(p, d, settingsDoc(t, `{}`), launch.Record{}); err == nil || !strings.Contains(err.Error(), "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA") {
+		t.Errorf("gated-off name collision should error naming the variable: %v", err)
+	}
+}
+
 // --- Spec 006 (T025): Codex telemetry placement in config.toml ---
 
 // codexFeatureProfile is a codex profile with telemetry enabled.

@@ -2,8 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"net/url"
-	"slices"
 	"sort"
 	"strings"
 
@@ -300,10 +298,10 @@ func featuresMutate(a *app, p *profile.Profile, def *harness.Definition, f *feat
 			if given == "" && cp.Type != feature.TypeString {
 				return fmt.Errorf("--%s needs a value", name)
 			}
-			// Constitution IV: a profile never stores a credential. A URL with a
-			// user name or password is refused without echoing it.
+			// Constitution IV: a profile never stores a credential. A URL that
+			// may hold a user name or password is refused without echoing it.
 			if cp.Type == feature.TypeString && hasURLCredentials(given) {
-				return fmt.Errorf("--%s: the URL holds a user name or password, which aprofile never stores in a profile; pass the URL without them (nothing changed)", name)
+				return fmt.Errorf("--%s: the URL holds a user name or password (an '@'), which aprofile never stores in a profile; pass the URL without them (nothing changed)", name)
 			}
 			params[name] = given
 		}
@@ -316,15 +314,14 @@ func featuresMutate(a *app, p *profile.Profile, def *harness.Definition, f *feat
 		if err := cat.CheckConstraints(resolved); err != nil {
 			return err
 		}
-		// FR-015: a collision with a hand-set extra env var is a hard error naming
-		// the variable, in this direction and the other (edit checks its side).
-		// There is no flag that removes an extra env var, so the fix names the
-		// profile file it lives in.
-		names := def.FeatureEnvNames(target)
-		for _, e := range p.ExtraEnv {
-			if slices.Contains(names, e.Name) {
-				return fmt.Errorf("extra env %s collides with an entry the %s feature places; remove the variable from the profile's extra_env (profile file: %s), or keep the variable and leave the feature off", e.Name, target, a.store.Path(p.Harness, p.Name))
-			}
+		// FR-015: a collision with a variable the profile sets itself is a hard
+		// error naming the variable, in this direction and the other (edit checks
+		// its side), judged by the rule sync applies. There is no flag that
+		// removes an extra env var, so the fix names the profile file it lives in.
+		// This command does not run the exec hook, so a collision with a variable
+		// only the hook's env output supplies is reported by the next sync instead.
+		if name, collides := launch.FeatureEnvCollision(def, launch.Decide(p, def, launch.Doc{}), target); collides {
+			return fmt.Errorf("extra env %s collides with an entry the %s feature places; remove the variable from the profile's extra_env (profile file: %s), or keep the variable and leave the feature off", name, target, a.store.Path(p.Harness, p.Name))
 		}
 		p.Features = append(withoutFeature(p.Features, target), profile.FeatureState{Feature: target, Params: resolved})
 		p.NormalizeFeatures()
@@ -377,11 +374,14 @@ func givenFeatureFlags(enable string, paramFlags map[string]string) []string {
 	return append(out, params...)
 }
 
-// hasURLCredentials reports whether a string param is a URL with a user name or
-// password (https://user:secret@collector).
+// hasURLCredentials reports whether a string param may hold a user name or
+// password (https://user:secret@collector). It fails closed: any '@' counts.
+// An endpoint URL has no legitimate '@', while a parser misses many credential
+// forms: a password with '%', a space, '#', '/' or '?' either fails to parse or
+// moves the '@' out of the authority (https://u:123/ss@host), and the
+// scheme-less user:secret@host:4317 parses as scheme "user" with no user info.
 func hasURLCredentials(v string) bool {
-	u, err := url.Parse(strings.TrimSpace(v))
-	return err == nil && u.User != nil
+	return strings.Contains(v, "@")
 }
 
 type featuresMutationJSON struct {
@@ -416,16 +416,15 @@ func featureIDs() []string {
 // checkFeatureEnvCollision returns an error when an extra env variable would
 // collide with an entry an enabled feature places (FR-015, edit's direction):
 // setting a hand-set variable over a feature's entry is never silently
-// accepted.
+// accepted. It judges the variable the edit adds with the rule sync applies.
 func checkFeatureEnvCollision(p *profile.Profile, def *harness.Definition, name string) error {
 	if def == nil {
 		return nil
 	}
+	added := []launch.Setting{launch.ExtraVariable(name)}
 	for _, fs := range p.Features {
-		for _, v := range def.FeatureEnvNames(fs.Feature) {
-			if v == name {
-				return fmt.Errorf("extra env %s collides with an entry the %s feature places; disable the feature first: aprofile features %s --disable %s", name, fs.Feature, p.ID(), fs.Feature)
-			}
+		if _, collides := launch.FeatureEnvCollision(def, added, fs.Feature); collides {
+			return fmt.Errorf("extra env %s collides with an entry the %s feature places; disable the feature first: aprofile features %s --disable %s", name, fs.Feature, p.ID(), fs.Feature)
 		}
 	}
 	return nil

@@ -48,7 +48,8 @@ file. Login auth kinds (`oauth-login`, `chatgpt-login`) have no key setting.
 
 Desired entries for a profile:
 - `env.<VAR>` = value for each folder-carried variable (model, endpoint, literal extra variables).
-- `env.APROFILE_SET_VARS` = launch variable names, when any variable is folder-carried.
+- `env.APROFILE_SET_VARS` = launch variable names, then the names of the feature `env` entries
+  the folder places (spec 006 FR-021), when any variable or feature `env` entry is folder-carried.
 - `env.<AUTHVAR>` = `""` for each name in the auth-clearing list, when the key is folder-carried and
   the definition has an `env` location, except names the profile supplies as extra variables
   (whichever carrier).

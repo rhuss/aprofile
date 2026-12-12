@@ -451,7 +451,7 @@ func validateHistoryLinkPermissions(d *Definition) string {
 }
 
 // validateLaunchFields checks the feature 004 fields (contracts/harness-definition.md):
-// folder_launch locations are file#key with a classified file, the key command form
+// folder_launch locations are file#key with a classified .json or .toml file, the key command form
 // is known and provider-auth names a selector, launch_clear names are valid and not
 // owned by the wrapper otherwise, model_arg holds exactly one placeholder, and
 // folder_key needs a key command. It returns the offending field and a message.
@@ -466,6 +466,11 @@ func validateLaunchFields(d *Definition) (field, msg string) {
 		}
 		if _, classified := d.RuleForFile(file); !classified {
 			return fmt.Sprintf("%s %q: file %s is not classified", what, loc, file)
+		}
+		if FormatOf(file) == "" {
+			// The launch planner parses and writes a file by its format (FormatOf):
+			// a file that is neither JSON nor TOML cannot take launch entries.
+			return fmt.Sprintf("%s %q: file %s must be a .json or .toml file", what, loc, file)
 		}
 		return ""
 	}

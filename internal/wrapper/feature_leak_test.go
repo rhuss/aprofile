@@ -34,7 +34,7 @@ func TestFeatureEnvDoesNotLeakIntoNestedLaunch(t *testing.T) {
 			{Feature: "telemetry", Params: map[string]string{"traces": "on", "logs": "on", "endpoint": "https://collector-a"}},
 		}}
 	cfgA := folderCfg(t)
-	if _, err := launchpkg.Apply(tele, def, cfgA, filepath.Join(t.TempDir(), "tele.json"), false); err != nil {
+	if _, err := launchpkg.ApplyWith(tele, def, cfgA, filepath.Join(t.TempDir(), "tele.json"), launchpkg.ApplyOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(cfgA, "settings.json"))

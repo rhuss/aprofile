@@ -88,7 +88,7 @@ Every wrapper sets these, never caller-overridable (FR-026):
 | `APROFILE_ICON` | profile icon |
 | `APROFILE_CONFIG_DIR` | the profile config dir |
 | `APROFILE_SHARE` | the profile's share level: `all`, `content` or `none` (added by feature 002) |
-| `APROFILE_SET_VARS` | space-separated names of every launch variable the profile supplies (model, endpoint, extra variables, exec-hook `env` variables), whether the folder or the wrapper carries it; carried by the folder's `env` block when the folder carries any launch variable, otherwise exported by the wrapper (feature 004) |
+| `APROFILE_SET_VARS` | space-separated names of every launch variable the profile supplies (model, endpoint, extra variables, exec-hook `env` variables), whether the folder or the wrapper carries it, then the `env` entries the profile's features place in the folder (feature 006); carried by the folder's `env` block when the folder carries any launch variable or feature `env` entry, otherwise exported by the wrapper (feature 004) |
 
 The wrapper also sets the harness's own config-dir variable (e.g. `CLAUDE_CONFIG_DIR`) and the
 profile's auth variables, and unsets other auth kinds' variables and the definition's `auth_clears`

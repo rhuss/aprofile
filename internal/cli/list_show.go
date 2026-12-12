@@ -590,9 +590,10 @@ func printYoloAndFlavors(a *app, p *profile.Profile, def *harness.Definition, no
 }
 
 // launchState is a profile's wrapper and folder status from one run of the
-// exec hook's env operation (FR-011): list, show and the TUI take both from the
-// same output, so the hook runs once per profile and command, and the folder and
-// the wrapper are judged from the same carrier decision.
+// exec hook's env operation (FR-011): list and show take both from the same
+// output, so the hook runs once per profile and command, and the folder and the
+// wrapper are judged from the same carrier decision. The TUI's profile list
+// needs the wrapper status alone (wrapperStatus).
 type launchState struct {
 	// wrapper is whether the on-disk wrapper matches what sync would render
 	// (FR-006b): synced | stale | missing, or unknown when that cannot be told
@@ -622,29 +623,47 @@ func (a *app) launchState(p *profile.Profile, def *harness.Definition) launchSta
 	if readErr == nil || def.FolderLaunch != nil {
 		hookEnv, hookErr = harness.RunEnvHook(def, launch.HookContextFor(p, configDir))
 	}
-	ls := launchState{wrapper: "missing"}
-	switch {
-	case readErr != nil:
-	case hookErr != nil:
-		ls.wrapper, ls.wrapperErr = "unknown", hookErr
-	default:
-		want, err := wrapper.ExpectedWith(p, def, configDir, hookEnv)
-		switch {
-		case err != nil:
-			ls.wrapper, ls.wrapperErr = "unknown", err
-		case string(existing) == want:
-			ls.wrapper = "synced"
-		default:
-			ls.wrapper = "stale"
-		}
-	}
+	var ls launchState
+	ls.wrapper, ls.wrapperErr = wrapperState(p, def, configDir, existing, readErr, hookEnv, hookErr)
 	ls.folder, ls.folderErr = launch.StatusWith(p, def, configDir, a.paths.ManagedLaunchPath(p.Harness, p.Name), hookEnv, hookErr)
 	return ls
 }
 
-// wrapperStatus is the wrapper status of launchState, for the TUI's profile list.
+// wrapperStatus is the wrapper part of launchState alone, for the TUI's profile
+// list: it plans no folder, and runs the exec hook only for a wrapper on disk.
 func (a *app) wrapperStatus(p *profile.Profile, def *harness.Definition) string {
-	return a.launchState(p, def).wrapper
+	if def == nil {
+		return "unknown"
+	}
+	configDir := a.paths.ProfileConfigDir(p.Harness, p.Name)
+	existing, readErr := os.ReadFile(filepath.Join(a.paths.BinDir, def.WrapperName(p.Name)))
+	var hookEnv []harness.EnvVar
+	var hookErr error
+	if readErr == nil {
+		hookEnv, hookErr = harness.RunEnvHook(def, launch.HookContextFor(p, configDir))
+	}
+	status, _ := wrapperState(p, def, configDir, existing, readErr, hookEnv, hookErr)
+	return status
+}
+
+// wrapperState judges the wrapper on disk (existing, or readErr when it cannot
+// be read) against what sync would render from the exec hook's env output, and
+// says why when it cannot be told.
+func wrapperState(p *profile.Profile, def *harness.Definition, configDir string, existing []byte, readErr error, hookEnv []harness.EnvVar, hookErr error) (string, error) {
+	switch {
+	case readErr != nil:
+		return "missing", nil
+	case hookErr != nil:
+		return "unknown", hookErr
+	}
+	want, err := wrapper.ExpectedWith(p, def, configDir, hookEnv)
+	switch {
+	case err != nil:
+		return "unknown", err
+	case string(existing) == want:
+		return "synced", nil
+	}
+	return "stale", nil
 }
 
 // statusReasons collects why wrapper statuses are unknown and prints the first

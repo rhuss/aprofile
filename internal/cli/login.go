@@ -83,7 +83,7 @@ func runLogin(cmd *cobra.Command, ref string) error {
 	// including the exec hook's env variables; a declared env operation that fails (or
 	// whose executable is missing) stops the login as it stops sync's wrapper render
 	// (FR-011, FR-027).
-	hctx := wrapper.HookContext(p, configDir)
+	hctx := launch.HookContextFor(p, configDir)
 	hookEnv, err := harness.RunEnvHook(def, hctx)
 	if err != nil {
 		return fmt.Errorf("profile %s: %w", p.ID(), err)
