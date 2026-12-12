@@ -39,6 +39,6 @@ rules:
   forbid: ["\\u2013|\\u2014", "(?i)(protect|neutraliz|block|clear)\\w* (a |the )?login profile (at|with) (share level )?`?all`?", "(?i)login profile (at|with) (share level )?`?all`? (is|gets|stays|remains) (protected|neutralized|blocked|cleared)", "(?i)login profile (at|with) (share level )?`?all`?[^.]{0,60}(neutralizes|protects|blocks|clears) (the )?(exported|provider|providers|keys|switches)"]
   require_order: ["^## Check which profiles launch from their folder$", "^## Register each profile$", "^## Clean up old Corgi rows once$", "^## What the folder blocks from the launching environment$", "^## What stays with the wrapper$", "^## Known differences$"]
 - glob: docs/reference/commands.md
-  require: ["aprofile add", "aprofile list", "aprofile show", "aprofile edit", "aprofile sync", "aprofile doctor", "--help", "aprofile group list", "aprofile group show", "aprofile group create", "aprofile group delete", "cannot be renamed.*aprofile group rename", "--group", "--no-group", "history-groups\\.md"]
-  forbid: ["\\u2013|\\u2014"]
-  require_order: ["^## Profile commands$", "^## Sharing, hooks, and MCP$", "^## Diagnostics and help$"]
+  require: ["aprofile add", "aprofile list", "aprofile show", "aprofile edit", "aprofile sync", "aprofile doctor", "--help", "aprofile group list", "aprofile group show", "aprofile group create", "aprofile group delete", "cannot be renamed.*aprofile group rename", "aprofile flavor add", "aprofile flavor edit", "aprofile flavor remove", "aprofile flavor list", "aprofile features", "--enable", "--disable", "--group", "--no-group", "history-groups\\.md"]
+  forbid: ["\\u2013|\\u2014", 'aprofile (add|remove) [a-z][a-z0-9-]* [a-z][a-z0-9-]*\s*(?:--|$)']
+  require_order: ["^## Profile commands$", "^## Sharing, hooks, and MCP$", "^## Flavors and features$", "^## Diagnostics and help$"]
