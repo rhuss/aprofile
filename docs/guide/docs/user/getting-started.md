@@ -1,28 +1,37 @@
 # Get started
 
 <!-- Sources:
-aprofile:README.md:3-9,13-40,114-120,203,249-254
+aprofile:README.md:3-5,11-21,82,84,86,90
 url:https://github.com/rhuss/aprofile
-aprofile:go.mod:1-4
-aprofile:Makefile:1-10
-aprofile:internal/harness/builtin/claude.yaml:26-38
-aprofile:internal/cli/add.go:48-50,64-75,79-102,190-219
-aprofile:internal/cli/list_show.go:548-576,603-619
-aprofile:internal/cli/sync.go:138-150
-aprofile:internal/cli/login.go:23-40,88-118
-aprofile:internal/secret/secret.go:84-106,142-145
-aprofile:internal/secret/render.go:8-41
-aprofile:internal/wrapper/wrapper.go:124-160,213-226
+aprofile:go.mod:1-3
+aprofile:Makefile:9-10
+aprofile:.goreleaser.yaml:3-52
+aprofile:.github/workflows/release.yml:3-28
+aprofile:internal/profile/profile.go:29-31
+aprofile:internal/cli/add.go:48-87,139-163,227-228
+aprofile:internal/cli/output.go:120-143
+aprofile:internal/cli/list_show.go:332-352,800-825
+aprofile:internal/cli/login.go:24-34,75-134
+aprofile:internal/cli/sync.go:69-89,143
+aprofile:internal/cli/history_groups.go:85-96
+aprofile:internal/harness/builtin/claude.yaml:64-78,109-112
+aprofile:internal/secret/secret.go:84-106,142-146
+aprofile:internal/secret/render.go:8-60
+aprofile:internal/wrapper/wrapper.go:1-12,420-443
 claude-code:README.md:7
 -->
 
-aprofile is a command-line tool for managing profiles of coding agents. Claude Code is a coding tool that runs in your terminal and works on your codebase. A profile keeps one account's configuration separate; a wrapper is the named launcher aprofile creates for it. This walkthrough builds aprofile, creates the `claude/work` profile, and launches its `claude-work` wrapper. That keeps you from switching configuration directories by hand. The profile's history stays private while it belongs to no history group.
+aprofile is a command-line tool for managing named accounts or configurations of coding harnesses. Claude Code is a coding tool that runs in your terminal and works on your codebase. A profile is one account or configuration of one harness, identified by the harness and a name. A wrapper is the named launcher aprofile creates for a profile.
+
+This walkthrough builds aprofile, creates the `claude/work` profile, and launches its `claude-work` wrapper. Named launchers free you from switching configuration directories by hand. The profile's history stays private while it belongs to no history group.
 
 The commands below assume you are in the aprofile repository checkout root. Run manager commands as `./bin/aprofile`; launch profile wrappers such as `claude-work` directly.
 
 ## Build aprofile
 
 Clone the repository and build aprofile from source. The build requires Go <!-- guide:attr aprofile-go-minimum -->1.24.0<!-- /guide:attr --> or newer and `make`.
+
+The repository also ships release packaging. GoReleaser builds aprofile for macOS and Linux on amd64 and arm64, publishes `tar.gz` archives with a SHA-256 checksum file, and publishes a Homebrew formula to the `rhuss/homebrew-tap` tap. A GitHub Actions workflow runs GoReleaser when a release is created. This walkthrough uses the source build.
 
 1. Clone the repository and enter its directory.
 
@@ -38,7 +47,7 @@ Clone the repository and build aprofile from source. The build requires Go <!-- 
    ```
    <!-- expect: exit 0 -->
 
-2. Check that Go meets the module minimum, then build aprofile.
+2. Check that Go meets the version in the module, then build aprofile.
 
    ```sh
    go version
@@ -54,7 +63,7 @@ Clone the repository and build aprofile from source. The build requires Go <!-- 
 
 ## Create a profile
 
-Claude Code defines four authentication kinds: `api-key`, `auth-token`, and `oauth-token` use secret references; `oauth-login` runs Claude Code's interactive login flow. This example uses `oauth-token` with an environment reference. Keep the secret value out of the command and profile settings.
+Claude Code defines four authentication kinds. `api-key`, `auth-token`, and `oauth-token` use secret references; `oauth-login` runs Claude Code's interactive login flow. This example uses `oauth-token` with an environment reference. Keep the secret value out of the command and the profile settings.
 
 1. Install Claude Code and make its `claude` command available on `PATH`.
 
@@ -78,14 +87,14 @@ Claude Code defines four authentication kinds: `api-key`, `auth-token`, and `oau
    ```
    <!-- expect: exit 0 -->
 
-3. Create the `work` profile with `env:WORK_TOKEN`, a reference to that variable.
+3. Create the `work` profile with `env:WORK_TOKEN`, a reference to that variable. A profile reference is one argument in the `<harness>/<name>` form.
 
    ```sh
-   ./bin/aprofile add claude work --label "Work" --color blue --icon W \
+   ./bin/aprofile add claude/work --label "Work" --color blue --icon W \
      --auth-kind oauth-token --auth-key env:WORK_TOKEN
    ```
 
-   aprofile accepts `env:NAME` and `file:/absolute/path` references for authentication. It rejects plain auth values and values that look like secrets. At launch, the wrapper checks that the referenced environment variable is set and nonempty; if not, it stops before starting Claude Code.
+   `--auth-key` accepts only `env:NAME` or `file:/absolute/path`; aprofile rejects any other value. If you leave the key out, `aprofile add` opens an interactive form on a terminal and fails off a terminal, naming the missing flag. At launch, the wrapper resolves the reference and stops before starting Claude Code when the variable is unset or empty.
 
    Check: the displayed auth reference resolves. The output shows the reference, not its secret value.
 
@@ -94,11 +103,11 @@ Claude Code defines four authentication kinds: `api-key`, `auth-token`, and `oau
    ```
    <!-- expect: contains "work" and contains "resolves" -->
 
-   If you prefer Claude Code's interactive login, create the profile with `--auth-kind oauth-login` and no `--auth-key`, then run `./bin/aprofile login claude/work`. Claude Code's login flow uses the profile environment.
+Claude Code's other authentication kind, `oauth-login`, needs no reference. It runs the harness's interactive login flow. `./bin/aprofile login claude/work` writes the launch settings the profile folder can hold, then starts that flow with the profile environment. A profile with this kind signs in on its first start.
 
 ## Sync and launch
 
-Run `sync` to prepare the profile configuration and write its wrapper. Changes to a profile can leave wrappers stale until you run `./bin/aprofile sync` again.
+Run `sync` to prepare the profile configuration, write its wrapper, write the launch settings the profile folder can hold, and put aprofile's bin directory on `PATH`. Changes to a profile can leave wrappers stale until you run `./bin/aprofile sync` again.
 
 1. Sync the profile.
 
@@ -106,7 +115,7 @@ Run `sync` to prepare the profile configuration and write its wrapper. Changes t
    ./bin/aprofile sync
    ```
 
-   If sync adds aprofile's `bin` directory to a shell startup file, open a new shell to apply the PATH change. If it prints manual PATH instructions, follow them.
+   If sync adds aprofile's bin directory to a shell startup file, open a new shell to apply the PATH change. If it prints manual PATH instructions, follow them.
 
    Check: your shell finds the profile wrapper.
 
@@ -116,6 +125,8 @@ Run `sync` to prepare the profile configuration and write its wrapper. Changes t
    <!-- expect: exit 0 -->
 
 2. Confirm the exported token remains available in the shell where you launch the wrapper.
+
+   Check: a child shell can read the same nonempty value.
 
    ```sh
    sh -c 'test -n "${WORK_TOKEN:-}"'
@@ -128,6 +139,6 @@ Run `sync` to prepare the profile configuration and write its wrapper. Changes t
    claude-work
    ```
 
-   Check: Claude Code opens in your terminal. This is an interactive check. The wrapper replaces itself with Claude Code and forwards the arguments you pass to it.
+   Check: Claude Code starts in your terminal. This check is interactive. The wrapper replaces itself with Claude Code and passes your arguments through.
 
 After the first launch works, continue with [Compare share levels](share-levels.md), then [Share conversation history with a group](history-groups.md). You can later [manage profiles](manage-profiles.md), [troubleshoot problems](troubleshooting.md), or look up syntax in the [command reference](../reference/commands.md). A new profile starts isolated, with its history to itself.

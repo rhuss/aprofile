@@ -11,8 +11,8 @@ rules:
   forbid: ["\\u2013|\\u2014"]
   require_order: ["^## Why this matters$", "^## What a profile is$", "^## What a share level changes$", "^## What stays private$"]
 - glob: docs/user/getting-started.md
-  require: ["^## Build aprofile$", "^## Create a profile$", "^## Sync and launch$", "isolated", "history-groups\\.md", "aprofile-go-minimum"]
-  forbid: ["\\u2013|\\u2014", "sk-[A-Za-z0-9]{8,}", "ghp_[A-Za-z0-9]{8,}"]
+  require: ["^## Build aprofile$", "^## Create a profile$", "^## Sync and launch$", "isolated", "history-groups\\.md", "aprofile-go-minimum", "^\\s*Check:"]
+  forbid: ["\\u2013|\\u2014", "sk-[A-Za-z0-9]{8,}", "ghp_[A-Za-z0-9]{8,}", "github\\.com/cc-deck/aprofile", "brew install"]
   require_order: ["^## Build aprofile$", "^## Create a profile$", "^## Sync and launch$"]
 - glob: docs/user/share-levels.md
   require: ["`all`", "`content`", "`none`", "credentials", "runtime state", "^### History and sessions$", "ungrouped", "grouped", "history-groups\\.md", "within one harness", "OpenCode"]
