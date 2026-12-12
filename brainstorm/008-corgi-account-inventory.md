@@ -346,3 +346,101 @@ names mapped to commands).
 - Adapter language and install path in corgi-extensions. (carried over)
 - Spec split in aprofile: one spec each for flavors and export targets, or one spec in two phases.
 - Before trying it: update the installed Corgi to a build with #273.
+
+---
+
+## Revisit: 2026-12-12
+
+tals merged [tals/corgi#285](https://github.com/tals/corgi/pull/285) on 2026-12-12 (commit
+`ff8f154f`): "launcher: auto-upgrade models versions and support --readonly imports". The author
+accepted the simplification below.
+
+### Findings (merged #285)
+
+- `corgi account refresh -i - --readonly NAME` marks the inventory as externally managed. Corgi then
+  never writes `accounts.json`, including its automatic model upgrades. Manage agents shows a notice
+  naming NAME with an override button that unlocks Corgi edits until the next `--readonly` import.
+  An import without `--readonly` also unlocks it.
+- With a writable inventory, Corgi upgrades versioned model IDs in inventory entries when a newer
+  one appears (`claude-opus-4-6` to `claude-opus-4-7`). Aliases such as `opus` stay unchanged, and
+  choosing an older model pins the entry.
+- Corgi's docs example is now `aprofile export --format corgi | corgi account refresh -i -
+  --readonly aprofile`.
+- Correction to the 2026-12-11 findings: the Corgi on the author's Mac is the custom build `72b5172`
+  (debaser, 2026-12-11), which includes #273. Its `accounts.json` is already migrated (one account,
+  key `private`). #285 is not in that build; getting it needs a debaser rebuild, and 6 of its 11
+  patches currently conflict with upstream.
+
+### Updated Problem Framing
+
+The goal is unchanged. The 2026-12-11 requirement "presets made in Corgi survive a push" is replaced
+by "presets live in aprofile (flavors), and Corgi is read-only". The adapter pushes the full
+inventory with `--readonly aprofile`, so editing in Corgi becomes a deliberate exception (the
+override). The author still wants to know when a push would overwrite something done in Corgi.
+
+### Updated Decision
+
+Approach B keeps its shape (generic export targets in aprofile, the adapter in corgi-extensions,
+flavors exported as launches) and loses its most expensive part:
+
+- No read operation and no three-way comparison. A target command has one operation: it takes the
+  export on stdin and writes it.
+- Before each push, the adapter compares Corgi's current `accounts.json` with its own last push. If
+  they differ (the author used the override and edited in Corgi), it lists what the push would
+  overwrite, or refuses (open question).
+- Accounts whose `dir` is not an aprofile profile folder are copied over unchanged, so a push never
+  drops them.
+- Model auto-upgrade does not apply: it is off under `--readonly`, and the adapter writes no models
+  (the wrapper applies them through `APROFILE_FLAVOR`).
+
+Reason: with `--readonly`, edits in Corgi are rare and deliberate, so translating Corgi's state back
+and comparing three versions per field no longer pays for itself.
+
+### Updated Key Requirements
+
+These replace the 2026-12-11 requirements where they differ; the rest stand.
+
+**Flavors** (spec 007, in progress): unchanged. They are now the only place presets come from.
+
+**Export targets:**
+
+- The command configured for a target receives the export for that target's profiles on stdin and
+  writes it. aprofile keeps no record of what it last sent and does no comparison.
+- Removed: the read operation, translating Corgi's state back into aprofile's terms, per-field
+  warnings about changes to adopt, and the `doctor` report of Corgi-side changes.
+- Unchanged: `export_to` on profiles, `exports:` in `settings.yaml`, `aprofile export <target>`,
+  `aprofile sync --export <target>`, a failing target only warns, and the Principle V amendment for
+  hooks that write into other tools.
+
+**Corgi adapter:**
+
+- Pipes the full inventory to `corgi account refresh -i - --readonly aprofile`.
+- Keeps a copy of its last push and compares it with Corgi's current `accounts.json` before writing.
+- Copies over accounts whose `dir` is not an aprofile profile folder. An account Corgi registered
+  for an aprofile folder (today the hand-added `private` for `claude/private`) is replaced by the
+  profile's own entry, so the folder never appears twice.
+- Unchanged: keys `<harness>/<name>`, label from the profile, `command` the absolute wrapper path,
+  `yolo` from the profile, each flavor a launch with its label, `APROFILE_FLAVOR=<name>` and its
+  effective yolo, no model or effort, harnesses Corgi does not accept skipped, quiet exit without
+  `corgi`.
+- Correction to 2026-12-11: a doubled yolo flag is not fine for Codex, which refuses it. Spec 007
+  makes the wrapper skip its own yolo option when the caller (here Corgi) already passes one.
+
+### Open Threads
+
+- When Corgi's `accounts.json` differs from the adapter's last push: list what the push overwrites
+  and push anyway, or refuse until the author confirms? (new)
+- Where the adapter keeps its last-push copy, and what the first push does when there is none. (new)
+- Shape of the export the target command receives on stdin (the registry plus flavors and yolo).
+- Does Corgi's preview pass a launch's `env` to the wrapper when it asks for the model, so a
+  flavor's model shows in the launcher? (carried over)
+- Whether targets also run on a `sync` that changes nothing. (carried over)
+- Corgi's file has no version field and rejects unknown keys: a newer adapter against an older
+  Corgi fails whole. (carried over)
+- Adapter language and install path in corgi-extensions. (carried over)
+- Before trying it: rebuild debaser with #285.
+
+Resolved since 2026-12-11: removing or unmarking a profile removes its account together with its
+launches (launches made in Corgi no longer exist under `--readonly`); how Codex receives effort and
+yolo (spec 007, research R2); the spec split (spec 007 covers flavors and yolo; export targets and
+the adapter follow).
