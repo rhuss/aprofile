@@ -55,27 +55,51 @@ func ValidateFeatures(def *harness.Definition, p *profile.Profile) error {
 }
 
 // FeatureEnvCollision is spec 006 FR-015's collision rule, kept in one place: it
-// reports the first variable the feature places on def's harness (every env.
-// location of its capability mapping, whatever its params, so the answer does
-// not depend on the record) that settings also supply as a variable of the
-// profile (IsVariable: a model, endpoint, extra or exec hook variable). PlanWith
-// judges a profile with it, and the mutating commands judge their change with
-// it, so a change they accept is not rejected by the next sync for a variable
-// they could see.
-func FeatureEnvCollision(def *harness.Definition, settings []Setting, feature string) (name string, collides bool) {
-	supplied := map[string]bool{}
+// reports the setting of the first variable the feature places on def's harness
+// (every env. location of its capability mapping, whatever its params, so the
+// answer does not depend on the record) that settings also supply as a variable
+// of the profile (IsVariable: a model, endpoint, extra or exec hook variable).
+// PlanWith judges a profile with it, and the mutating commands judge their
+// change with it, so a change they accept is not rejected by the next sync for
+// a variable they could see. CollisionSource names the remedy for the setting.
+func FeatureEnvCollision(def *harness.Definition, settings []Setting, feature string) (Setting, bool) {
+	supplied := map[string]Setting{}
 	for _, s := range settings {
 		if s.IsVariable() {
-			supplied[s.Variable] = true
+			supplied[s.Variable] = s
 		}
 	}
 	for _, n := range def.FeatureEnvNames(feature) {
-		if supplied[n] {
-			return n, true
+		if s, ok := supplied[n]; ok {
+			return s, true
 		}
 	}
-	return "", false
+	return Setting{}, false
 }
+
+// CollisionSource names what sets the variable of s, a setting
+// FeatureEnvCollision reported, and how the profile id stops setting it: its
+// extra_env, its model or endpoint (a harness whose model or endpoint variable
+// is a feature's env name), or the exec hook's env output. whose is how a
+// message refers to the profile, such as "the profile's" or "the target's".
+// Every FR-015 message builds its remedy from it, so the remedy matches the
+// setting.
+func CollisionSource(s Setting, def *harness.Definition, id, whose string) (source, fix string) {
+	switch {
+	case s.Kind == KindModel:
+		return whose + " model", fmt.Sprintf("clear the model (aprofile edit %s --model \"\")", id)
+	case s.Kind == KindEndpoint:
+		return whose + " endpoint", fmt.Sprintf("clear the endpoint (aprofile edit %s --endpoint \"\")", id)
+	case strings.HasPrefix(s.Kind, hookPrefix):
+		return "the exec hook's env output", fmt.Sprintf("change the exec hook %s so its env output does not set it", harness.HookExecutable(def.Name))
+	default:
+		return whose + " extra_env", "remove the variable from " + whose + " extra_env"
+	}
+}
+
+// IsExtra reports whether the setting is one of the profile's extra env
+// variables.
+func (s Setting) IsExtra() bool { return strings.HasPrefix(s.Kind, extraPrefix) }
 
 // ExtraVariable is the setting an extra env variable named name adds to a
 // profile's settings (its carrier aside), for a mutation that judges only the

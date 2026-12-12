@@ -498,8 +498,13 @@ func leaveOutUnplaceable(target *profile.Profile, def *harness.Definition, carri
 	// only the hook's env output supplies is reported by the next sync instead.
 	own := launch.Decide(target, def, launch.Doc{})
 	for _, fs := range carried {
-		if collision, collides := launch.FeatureEnvCollision(def, own, fs.Feature); collides {
-			leftOut = append(leftOut, fmt.Sprintf("%s (the target sets env %s itself; to use the feature there, remove the variable from the target's extra_env, then run: aprofile features %s --enable %s)", fs.Feature, collision, target.ID(), fs.Feature))
+		if s, collides := launch.FeatureEnvCollision(def, own, fs.Feature); collides {
+			source, fix := launch.CollisionSource(s, def, target.ID(), "the target's")
+			via := ""
+			if !s.IsExtra() {
+				via = " through " + source
+			}
+			leftOut = append(leftOut, fmt.Sprintf("%s (the target sets env %s itself%s; to use the feature there, %s, then run: aprofile features %s --enable %s)", fs.Feature, s.Variable, via, fix, target.ID(), fs.Feature))
 			continue
 		}
 		one := &profile.Profile{Harness: target.Harness, Name: target.Name, Share: target.Share, Features: []profile.FeatureState{fs}}

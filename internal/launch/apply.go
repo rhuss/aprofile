@@ -180,7 +180,7 @@ func ApplyWith(p *profile.Profile, def *harness.Definition, configDir, recPath s
 		if err != nil {
 			return Result{}, fmt.Errorf("profile %s: read it again under the launch lock: %w", p.ID(), err)
 		}
-		if !reflect.DeepEqual(cur, p) {
+		if !cur.SameStored(p) {
 			return Result{}, fmt.Errorf("profile %s was changed by another aprofile command while this one ran; its launch settings were left unchanged; run: aprofile sync", p.ID())
 		}
 	}

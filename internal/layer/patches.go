@@ -155,19 +155,63 @@ func loadPatchDoc(configDir, file string) *patchDoc {
 		doc.err = fmt.Errorf("config patch %s: %w", file, err)
 		return doc
 	}
-	if doc.toml {
-		doc.tomlM = map[string]any{}
-		if len(bytes.TrimSpace(doc.orig)) > 0 {
-			if err := toml.Unmarshal(doc.orig, &doc.tomlM); err != nil {
-				doc.err = fmt.Errorf("config patch %s: not valid TOML, left unchanged: %w", file, err)
+	doc.parse(file)
+	return doc
+}
+
+// parse decodes the document's original content as its format.
+func (d *patchDoc) parse(file string) {
+	if d.toml {
+		d.tomlM = map[string]any{}
+		if len(bytes.TrimSpace(d.orig)) > 0 {
+			if err := toml.Unmarshal(d.orig, &d.tomlM); err != nil {
+				d.err = fmt.Errorf("config patch %s: not valid TOML, left unchanged: %w", file, err)
 			}
 		}
-		return doc
+		return
 	}
-	if doc.json, err = DecodeJSONObject(doc.orig); err != nil {
-		doc.err = fmt.Errorf("config patch %s: not a valid JSON object, left unchanged: %w", file, err)
+	var err error
+	if d.json, err = DecodeJSONObject(d.orig); err != nil {
+		d.err = fmt.Errorf("config patch %s: not a valid JSON object, left unchanged: %w", file, err)
 	}
-	return doc
+}
+
+// PatchContent returns data, the content of the profile-relative file, with
+// the definition's config patches of that file merged in, as
+// ApplyConfigPatches writes them. A real sync creates a missing file first and
+// then patches it, so sync --dry-run passes the content its preparation would
+// create (ProjectedContent) through it before the launch planner and the
+// wrapper renderer read it (spec 004 FR-021). Content that does not parse, or
+// patches that leave it as it was, return data unchanged; a patch that fails
+// is merged as far as ApplyConfigPatches merges it.
+func PatchContent(def *harness.Definition, file string, data []byte) []byte {
+	file = filepath.ToSlash(file)
+	doc := &patchDoc{toml: strings.EqualFold(filepath.Ext(file), ".toml"), orig: data}
+	patched := false
+	for _, cp := range def.ConfigPatches {
+		if filepath.ToSlash(cp.File) != file {
+			continue
+		}
+		if !patched {
+			if doc.parse(file); doc.err != nil {
+				return data
+			}
+			patched = true
+		}
+		if doc.toml {
+			_, _ = mergeTOML(doc.tomlM, cp.Merge, "")
+		} else {
+			_, _ = mergeJSONObject(doc.json, cp.Merge, "")
+		}
+	}
+	if !patched {
+		return data
+	}
+	out, changed, err := doc.encode()
+	if err != nil || !changed {
+		return data
+	}
+	return out
 }
 
 // encode renders the merged document and reports whether it differs semantically

@@ -1009,40 +1009,40 @@ func TestFeatureEnvCollision(t *testing.T) {
 	p := featureProfile(t, map[string]string{
 		"traces": "off", "logs": "on", "endpoint": "https://otlp.example.com",
 	})
-	if name, ok := launch.FeatureEnvCollision(d, launch.Decide(p, d, settingsDoc(t, `{}`)), "telemetry"); ok {
-		t.Errorf("no collision expected, got %s", name)
+	if s, ok := launch.FeatureEnvCollision(d, launch.Decide(p, d, settingsDoc(t, `{}`)), "telemetry"); ok {
+		t.Errorf("no collision expected, got %s", s.Variable)
 	}
 
 	extra := *p
 	extra.ExtraEnv = []profile.ExtraEnvVar{{Name: "OTEL_LOGS_EXPORTER", Value: "console", Literal: true}}
-	if name, ok := launch.FeatureEnvCollision(d, launch.Decide(&extra, d, launch.Doc{}), "telemetry"); !ok || name != "OTEL_LOGS_EXPORTER" {
-		t.Errorf("extra env collision = %q, %v; want OTEL_LOGS_EXPORTER", name, ok)
+	if s, ok := launch.FeatureEnvCollision(d, launch.Decide(&extra, d, launch.Doc{}), "telemetry"); !ok || s.Variable != "OTEL_LOGS_EXPORTER" || !s.IsExtra() {
+		t.Errorf("extra env collision = %+v, %v; want the extra variable OTEL_LOGS_EXPORTER", s, ok)
 	}
 
 	// A name only a gated-off rule places (traces is off) still collides, so the
 	// answer never depends on the stored params.
 	gated := *p
 	gated.ExtraEnv = []profile.ExtraEnvVar{{Name: "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA", Value: "1", Literal: true}}
-	if name, ok := launch.FeatureEnvCollision(d, launch.Decide(&gated, d, launch.Doc{}), "telemetry"); !ok || name != "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA" {
-		t.Errorf("gated-off name collision = %q, %v; want CLAUDE_CODE_ENHANCED_TELEMETRY_BETA", name, ok)
+	if s, ok := launch.FeatureEnvCollision(d, launch.Decide(&gated, d, launch.Doc{}), "telemetry"); !ok || s.Variable != "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA" {
+		t.Errorf("gated-off name collision = %q, %v; want CLAUDE_CODE_ENHANCED_TELEMETRY_BETA", s.Variable, ok)
 	}
 
 	hook := []harness.EnvVar{{Name: "AUTOMODE_DECISION_LOG", Value: "0"}}
-	if name, ok := launch.FeatureEnvCollision(d, launch.DecideWith(p, d, launch.Doc{}, hook), "automode-log"); !ok || name != "AUTOMODE_DECISION_LOG" {
-		t.Errorf("hook env collision = %q, %v; want AUTOMODE_DECISION_LOG", name, ok)
+	if s, ok := launch.FeatureEnvCollision(d, launch.DecideWith(p, d, launch.Doc{}, hook), "automode-log"); !ok || s.Variable != "AUTOMODE_DECISION_LOG" || s.IsExtra() {
+		t.Errorf("hook env collision = %+v, %v; want the hook variable AUTOMODE_DECISION_LOG", s, ok)
 	}
 
-	if name, ok := launch.FeatureEnvCollision(d, []launch.Setting{launch.ExtraVariable("AUTOMODE_DECISION_LOG")}, "automode-log"); !ok || name != "AUTOMODE_DECISION_LOG" {
-		t.Errorf("added extra variable collision = %q, %v; want AUTOMODE_DECISION_LOG", name, ok)
+	if s, ok := launch.FeatureEnvCollision(d, []launch.Setting{launch.ExtraVariable("AUTOMODE_DECISION_LOG")}, "automode-log"); !ok || s.Variable != "AUTOMODE_DECISION_LOG" || !s.IsExtra() {
+		t.Errorf("added extra variable collision = %+v, %v; want AUTOMODE_DECISION_LOG", s, ok)
 	}
 
 	key := []launch.Setting{{Kind: launch.KindKey, Variable: "AUTOMODE_DECISION_LOG"}}
-	if name, ok := launch.FeatureEnvCollision(d, key, "automode-log"); ok {
-		t.Errorf("a key setting is not a variable the profile sets, got collision %s", name)
+	if s, ok := launch.FeatureEnvCollision(d, key, "automode-log"); ok {
+		t.Errorf("a key setting is not a variable the profile sets, got collision %s", s.Variable)
 	}
 
-	if name, ok := launch.FeatureEnvCollision(builtin(t, "codex"), launch.Decide(&extra, d, launch.Doc{}), "telemetry"); ok {
-		t.Errorf("codex telemetry places no env entry, got collision %s", name)
+	if s, ok := launch.FeatureEnvCollision(builtin(t, "codex"), launch.Decide(&extra, d, launch.Doc{}), "telemetry"); ok {
+		t.Errorf("codex telemetry places no env entry, got collision %s", s.Variable)
 	}
 }
 
@@ -1060,6 +1060,57 @@ func TestPlanFeatureEnvCollisionFollowsSharedRule(t *testing.T) {
 	p.ExtraEnv = []profile.ExtraEnvVar{{Name: "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA", Value: "1", Literal: true}}
 	if _, err := launch.Plan(p, d, settingsDoc(t, `{}`), launch.Record{}); err == nil || !strings.Contains(err.Error(), "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA") {
 		t.Errorf("gated-off name collision should error naming the variable: %v", err)
+	}
+}
+
+// R3-6: the FR-015 plan error names the feature (never a placeholder) and the
+// remedy for what sets the colliding variable: the profile's extra_env, the exec
+// hook's env output, or the profile's model or endpoint field (a harness whose
+// model or endpoint variable is a feature's env name).
+func TestPlanFeatureEnvCollisionNamesRemedy(t *testing.T) {
+	automode := func(p *profile.Profile) *profile.Profile {
+		p.Features = []profile.FeatureState{{Feature: "automode-log"}}
+		return p
+	}
+	base := builtin(t, "claude")
+	modelDef, endpointDef := *base, *base
+	modelDef.ModelVar = "AUTOMODE_DECISION_LOG"
+	endpointDef.EndpointVar = "AUTOMODE_DECISION_LOG"
+	extra := automode(loginProfile(profile.ShareContent))
+	extra.ExtraEnv = []profile.ExtraEnvVar{{Name: "AUTOMODE_DECISION_LOG", Value: "0", Literal: true}}
+	model := automode(loginProfile(profile.ShareContent))
+	model.Model = "m"
+	endpoint := automode(loginProfile(profile.ShareContent))
+	endpoint.Endpoint = "https://e.example"
+	for name, tc := range map[string]struct {
+		def  *harness.Definition
+		p    *profile.Profile
+		hook []harness.EnvVar
+		want []string
+		not  []string
+	}{
+		"extra": {base, extra, nil, []string{"the profile's extra_env", "remove the variable from the profile's extra_env"}, []string{"exec hook"}},
+		"hook": {base, automode(loginProfile(profile.ShareContent)), []harness.EnvVar{{Name: "AUTOMODE_DECISION_LOG", Value: "0"}},
+			[]string{"the exec hook's env output", "aprofile-harness-claude"}, []string{"extra_env"}},
+		"model":    {&modelDef, model, nil, []string{"the profile's model", `aprofile edit claude/login --model ""`}, []string{"extra_env"}},
+		"endpoint": {&endpointDef, endpoint, nil, []string{"the profile's endpoint", `aprofile edit claude/login --endpoint ""`}, []string{"extra_env"}},
+	} {
+		_, err := launch.PlanWith(tc.p, tc.def, settingsDoc(t, `{}`), launch.Record{}, tc.hook)
+		if err == nil {
+			t.Errorf("%s: want a collision error", name)
+			continue
+		}
+		msg := err.Error()
+		for _, w := range append([]string{"AUTOMODE_DECISION_LOG", "aprofile features claude/login --disable automode-log"}, tc.want...) {
+			if !strings.Contains(msg, w) {
+				t.Errorf("%s: error lacks %q: %s", name, w, msg)
+			}
+		}
+		for _, n := range append([]string{"<feature>"}, tc.not...) {
+			if strings.Contains(msg, n) {
+				t.Errorf("%s: error has %q: %s", name, n, msg)
+			}
+		}
 	}
 }
 

@@ -282,6 +282,52 @@ func TestFeaturesLoadWarnings(t *testing.T) {
 	}
 }
 
+// R3-4: a feature state with several invalid params warns once per param. The
+// warnings come in the same order on every load, and two loads of the unchanged
+// file are the same stored profile, so a command that loads it again under a
+// lock (sync's launch placement) never takes it for one another command saved.
+func TestFeaturesLoadWarningsStableAcrossLoads(t *testing.T) {
+	store := newStore(t)
+	testutil.WriteFile(t, store.Path("claude", "work"), "harness: claude\nname: work\nauth_kind: oauth-login\nfeatures:\n"+
+		"  - feature: telemetry\n    params:\n      aaa: x\n      bbb: y\n      ccc: z\n      ddd: w\n      traces: maybe\n")
+	first, err := store.Load("claude", "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.LoadWarnings) != 5 {
+		t.Fatalf("want one warning per invalid param: %v", first.LoadWarnings)
+	}
+	for i := 0; i < 50; i++ {
+		again, err := store.Load("claude", "work")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(again.LoadWarnings, "\n") != strings.Join(first.LoadWarnings, "\n") {
+			t.Fatalf("load %d warned in another order:\n%s\nfirst:\n%s", i, strings.Join(again.LoadWarnings, "\n"), strings.Join(first.LoadWarnings, "\n"))
+		}
+		if !again.SameStored(first) {
+			t.Fatalf("load %d of the unchanged file is not the same stored profile", i)
+		}
+	}
+}
+
+// SameStored compares what the profile file stores: the load warnings are not
+// stored, every other field is.
+func TestSameStoredIgnoresOnlyLoadWarnings(t *testing.T) {
+	a := &profile.Profile{Harness: "claude", Name: "work", Model: "opus", LoadWarnings: []string{"w1", "w2"}}
+	b := &profile.Profile{Harness: "claude", Name: "work", Model: "opus", LoadWarnings: []string{"w2", "w1"}}
+	if !a.SameStored(b) {
+		t.Error("profiles that differ only in their load warnings are the same stored profile")
+	}
+	b.Model = "sonnet"
+	if a.SameStored(b) {
+		t.Error("profiles with different models compare equal")
+	}
+	if a.SameStored(nil) {
+		t.Error("a profile compares equal to nil")
+	}
+}
+
 func TestHistoryGroupRoundTripAndValidation(t *testing.T) {
 	store := newStore(t)
 	in := &profile.Profile{Harness: "claude", Name: "lab", HistoryGroup: "home"}

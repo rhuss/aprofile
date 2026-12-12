@@ -154,7 +154,10 @@ func runSettingsPull(cmd *cobra.Command, ref string, keys []string, f *settingsP
 		if pullErr != nil && len(applied) == 0 {
 			// The pull wrote nothing (its first backup failed, say): returning
 			// the error skips the record save and the placement, so the failed
-			// command changes nothing.
+			// command changes nothing. A step whose change took effect counts as
+			// applied even when its cleanup failed afterwards (layer.Apply), so
+			// a replaced directory always gets its recovery values refreshed
+			// and its launch entries placed again.
 			return pullErr
 		}
 		return launch.RefreshOriginals(rec, def, before, launch.ReadDocFor(def, configDir, *rec))

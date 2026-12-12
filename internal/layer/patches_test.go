@@ -207,3 +207,43 @@ func TestConfigPatchSameFileTwice(t *testing.T) {
 		t.Errorf("the pair must be idempotent: %+v", again)
 	}
 }
+
+// R3-9: PatchContent merges the definition's patches of one file into given
+// content as ApplyConfigPatches merges them into the file on disk, so sync
+// --dry-run can project a file its preparation creates and the real run then
+// patches. Content of another file, content that does not parse, and content
+// the patches leave as it was come back unchanged.
+func TestPatchContent(t *testing.T) {
+	d := patchDef(t, "  - file: config.toml\n    merge: { model_provider: openai, tui: { theme: dark } }\n"+
+		"  - file: settings.json\n    merge: { env: { A: \"1\" } }\n")
+	toml0 := []byte("model_provider = \"gw\"\n\n[tui]\nnotifications = true\n")
+	var got map[string]any
+	if err := toml.Unmarshal(layer.PatchContent(d, "config.toml", toml0), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["model_provider"] != "openai" {
+		t.Errorf("model_provider = %v, want openai", got["model_provider"])
+	}
+	if tui, _ := got["tui"].(map[string]any); tui["theme"] != "dark" || tui["notifications"] != true {
+		t.Errorf("tui = %v, want the patched theme next to the kept notifications", got["tui"])
+	}
+	var js map[string]any
+	if err := json.Unmarshal(layer.PatchContent(d, "settings.json", []byte(`{"env":{"B":"2"},"x":1}`)), &js); err != nil {
+		t.Fatal(err)
+	}
+	if env, _ := js["env"].(map[string]any); env["A"] != "1" || env["B"] != "2" || js["x"] != float64(1) {
+		t.Errorf("settings.json = %v, want env A merged next to B and x kept", js)
+	}
+	for name, tc := range map[string]struct {
+		file string
+		data string
+	}{
+		"other file":    {"other.json", `{"env":{}}`},
+		"not parseable": {"settings.json", `{not json`},
+		"already set":   {"settings.json", `{"env":{"A":"1"}}`},
+	} {
+		if got := string(layer.PatchContent(d, tc.file, []byte(tc.data))); got != tc.data {
+			t.Errorf("%s: content changed to %s", name, got)
+		}
+	}
+}

@@ -73,6 +73,34 @@ func TestSyncRevalidatesProfileUnderLaunchLock(t *testing.T) {
 	}
 }
 
+// R3-4: a profile whose stored feature state has several invalid params loads
+// with one warning per param. Loading it again under the launch lock must not
+// take it for a profile another command saved, on any run.
+func TestSyncKeepsProfileWithInvalidFeatureParams(t *testing.T) {
+	paths, set, store := setup(t, map[string]string{"toy": toyLaunchDef})
+	testutil.WriteFile(t, store.Path("toy", "work"), "harness: toy\nname: work\nshare: content\nmodel: m1\nfeatures:\n"+
+		"  - feature: telemetry\n    params:\n      aaa: x\n      bbb: y\n      ccc: z\n      ddd: w\n")
+	hookDir := strings.Split(os.Getenv("PATH"), string(os.PathListSeparator))[0]
+	hook := filepath.Join(hookDir, harness.HookExecutable("toy"))
+	testutil.WriteFile(t, hook, "#!/bin/sh\ncat >/dev/null\n")
+	if err := os.Chmod(hook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10; i++ {
+		res, err := Run(paths, set, store, nil, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := count(res.Problems, "changed by another aprofile command"); n != 0 {
+			t.Fatalf("sync %d took the unchanged profile for a changed one:\n%s", i, strings.Join(res.Problems, "\n"))
+		}
+	}
+	settings := filepath.Join(paths.ProfileConfigDir("toy", "work"), "settings.json")
+	if env := envOf(t, settings); env["TOY_MODEL"] != "m1" {
+		t.Errorf("the profile's model is not placed: %v", env)
+	}
+}
+
 // R2-23: sync --dry-run renders the expected wrapper from the same projected
 // files the launch plan uses. A synced Codex profile that lost its config.toml
 // gets it back from the default setup, whose selected provider lets the folder
@@ -135,6 +163,78 @@ func TestSyncDryRunRendersWrapperFromProjectedFiles(t *testing.T) {
 	}
 	if pp := planOf(t, res, "codex/work"); pp.Wrapper.Action != ActionUnchanged {
 		t.Errorf("real sync wrapper action = %s", pp.Wrapper.Action)
+	}
+}
+
+// R3-9: a config patch of the definition changes the provider a restored
+// config.toml selects. The real sync copies the file from the default setup and
+// then patches it, so the dry run plans the launch entries and renders the
+// wrapper from the patched projection: the default selects the custom gw
+// provider (whose auth block the folder could carry), the patch selects the
+// built-in openai provider, and the preview must match the real run.
+func TestSyncDryRunProjectsConfigPatches(t *testing.T) {
+	h := testutil.HermeticHome(t)
+	paths, err := config.ResolvePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := harness.LoadBuiltins()
+	if err != nil {
+		t.Fatal(err)
+	}
+	def, ok := set.Get("codex")
+	if !ok {
+		t.Fatal("no codex definition")
+	}
+	def.ConfigPatches = []harness.ConfigPatch{{File: "config.toml", Merge: map[string]any{"model_provider": "openai"}}}
+	store := profile.NewStore(paths)
+	testutil.WriteFile(t, filepath.Join(h.Root, ".codex", "config.toml"),
+		"model_provider = \"gw\"\n\n[model_providers.gw]\nname = \"gw\"\nbase_url = \"http://127.0.0.1:1\"\nenv_key = \"OPENAI_API_KEY\"\n")
+	ref, err := secret.ParseReference("file:" + filepath.Join(h.Root, "keys", "codex"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &profile.Profile{Harness: "codex", Name: "work", Share: profile.ShareContent, AuthKind: "api-key",
+		AuthRefs: map[string]secret.Reference{"OPENAI_API_KEY": ref}}
+	if err := store.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := Run(paths, set, store, nil, Options{}); err != nil || res.HasProblems() {
+		t.Fatalf("first sync: %v %v", err, res.Problems)
+	}
+	cfg := filepath.Join(paths.ProfileConfigDir("codex", "work"), "config.toml")
+	data, err := os.ReadFile(cfg)
+	if err != nil || !strings.Contains(string(data), `model_provider = 'openai'`) && !strings.Contains(string(data), `model_provider = "openai"`) {
+		t.Fatalf("the first sync did not patch the provider: %s %v", data, err)
+	}
+	if err := os.Remove(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	launchSteps := func(pp ProfilePlan) []string {
+		var out []string
+		for _, s := range pp.ConfigDir.Steps {
+			if strings.HasPrefix(s.Action, "launch-") {
+				out = append(out, s.Action+" "+s.Note)
+			}
+		}
+		return out
+	}
+	res, err := Run(paths, set, store, nil, Options{DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dry := planOf(t, res, "codex/work")
+	res, err = Run(paths, set, store, nil, Options{})
+	if err != nil || res.HasProblems() {
+		t.Fatalf("real sync: %v %v", err, res.Problems)
+	}
+	real := planOf(t, res, "codex/work")
+	if got, want := strings.Join(launchSteps(dry), "\n"), strings.Join(launchSteps(real), "\n"); got != want {
+		t.Errorf("dry-run launch steps differ from the real run:\ndry run:\n%s\nreal run:\n%s", got, want)
+	}
+	if dry.Wrapper.Action != real.Wrapper.Action {
+		t.Errorf("dry-run wrapper action = %s, real run = %s", dry.Wrapper.Action, real.Wrapper.Action)
 	}
 }
 

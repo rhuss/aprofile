@@ -18,6 +18,11 @@ Derived: `CarriesModel()` = `model_var != "" || len(model_arg) > 0`.
 Validation:
 - Locations use the existing `file#key` syntax; the file must be classified (Claude `settings.json`
   as settings, Codex `config.toml` as owned).
+  *Amended by spec 006 (FR-010, FR-012): the file must also be a `.json` or `.toml` file, told by
+  its extension in any letter case, because the launch planner, which also places feature
+  entries, parses and writes each file by its format; before, a file of another format was parsed
+  as JSON. A record entry left in a file of another format is dropped when the file is gone and
+  the definition no longer names it; while the file exists, placement there is refused.*
 - `launch_clear` names are valid variable names and may not name the config-folder variable or
   `APROFILE_*`.
 - `model_arg` must contain `{model:toml}` or `{model}` exactly once.

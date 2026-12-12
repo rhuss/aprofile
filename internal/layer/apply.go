@@ -36,7 +36,14 @@ type ApplyOptions struct {
 // target: links are removed with os.Remove on the link itself, and a real entry is
 // only removed by a confirmed replace-with-link after its backup. Applying the same
 // plan's result again yields no further changes (idempotent).
+//
+// A step that fails stops the plan, and the returned steps are the ones that
+// changed something. A step whose change took effect and whose cleanup failed
+// afterwards (a directory replace that swapped the new copy in but could not
+// remove the old one) counts as applied: its error is returned once the rest of
+// the plan has run, so a caller still accounts for the change.
 func Apply(steps []Step, opts ApplyOptions) (applied, skipped []Step, err error) {
+	var leftovers []error
 	for _, s := range steps {
 		if s.Confirm && (opts.Safe || !opts.Yes) {
 			skipped = append(skipped, s)
@@ -60,12 +67,32 @@ func Apply(steps []Step, opts ApplyOptions) (applied, skipped []Step, err error)
 			if s.Backup != "" {
 				err = fmt.Errorf("%w (the data was backed up to %s)", err, s.Backup)
 			}
-			return applied, skipped, fmt.Errorf("%w; the steps before it were applied; re-run the command to finish (the plan is computed from the current state)", err)
+			var ce *swapCleanupError
+			if errors.As(err, &ce) {
+				applied = append(applied, s)
+				leftovers = append(leftovers, fmt.Errorf("%s %s: %w", s.Kind, s.Path, err))
+				continue
+			}
+			err = fmt.Errorf("%w; the steps before it were applied; re-run the command to finish (the plan is computed from the current state)", err)
+			return applied, skipped, errors.Join(append(leftovers, err)...)
 		}
 		applied = append(applied, s)
 	}
-	return applied, skipped, nil
+	return applied, skipped, errors.Join(leftovers...)
 }
+
+// swapCleanupError is replaceDirAtomic's error after the swap: the new copy is
+// in place, and only the old copy, renamed aside, could not be removed.
+type swapCleanupError struct {
+	old string
+	err error
+}
+
+func (e *swapCleanupError) Error() string {
+	return fmt.Sprintf("the new copy is in place, but the old copy %s could not be removed (%v); delete it by hand", e.old, e.err)
+}
+
+func (e *swapCleanupError) Unwrap() error { return e.err }
 
 func applyStep(s *Step, opts ApplyOptions) error {
 	switch s.Kind {
@@ -371,7 +398,10 @@ func replaceDirAtomic(src, dst string) error {
 		_ = os.RemoveAll(tmp)
 		return err
 	}
-	return os.RemoveAll(old)
+	if err := os.RemoveAll(old); err != nil {
+		return &swapCleanupError{old: old, err: err}
+	}
+	return nil
 }
 
 // CopyTree copies a file, link or directory tree to dst, recreating links as links

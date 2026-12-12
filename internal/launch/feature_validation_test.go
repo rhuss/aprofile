@@ -1,6 +1,8 @@
 package launch_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -145,6 +147,68 @@ func TestPlanRejectsFeatureStateAtShareLevelAll(t *testing.T) {
 	}
 	if len(res.Writes()) != 0 {
 		t.Errorf("planned writes: %v", res.Writes())
+	}
+}
+
+// R3-8: record entries left from an older definition in a file of another
+// format (here old.jsonc) that is gone, and that the definition no longer
+// names, are dropped from the record instead of blocking every plan. A file of
+// that format that still exists is refused as before (TestPlanRefusesFileOfUnknownFormat
+// covers a file the definition names).
+func TestPlanDropsStaleRecordEntriesInGoneFileOfUnknownFormat(t *testing.T) {
+	d := builtin(t, "claude")
+	p := claudeProfile(t)
+	rec := launch.Record{FormatVersion: launch.RecordFormatVersion, Entries: []launch.Entry{
+		{File: "old.jsonc", Location: "env.X"}, {File: "old.jsonc", Location: "env.Y"}}}
+	res, err := launch.Plan(p, d, settingsDoc(t, `{}`), rec)
+	if err != nil {
+		t.Fatalf("stale entries of a gone file blocked the plan: %v", err)
+	}
+	for _, e := range res.NewRecord.Entries {
+		if e.File == "old.jsonc" {
+			t.Errorf("the new record keeps a stale entry: %+v", e)
+		}
+	}
+	removed := 0
+	for _, s := range res.Steps {
+		if s.File == "old.jsonc" && s.Kind == launch.StepRemove {
+			removed++
+		}
+	}
+	if removed != 2 {
+		t.Errorf("want one remove step per stale entry, got %+v", res.Steps)
+	}
+	if _, ok := res.Writes()["old.jsonc"]; ok {
+		t.Error("planned a write into the gone file")
+	}
+
+	doc := settingsDoc(t, `{}`)
+	doc.Files["old.jsonc"] = launch.ParseFileDoc("old.jsonc", []byte(`{"env":{"X":"1"}}`))
+	if _, err := launch.Plan(p, d, doc, rec); err == nil || !strings.Contains(err.Error(), "old.jsonc") {
+		t.Errorf("a file of unknown format that still exists must be refused, got %v", err)
+	}
+
+	// A real run saves the record without them, and the next run is a no-op.
+	e := newApplyEnv(t)
+	if err := os.WriteFile(filepath.Join(e.cfg, "settings.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rec.Save(e.rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := applyProfile(p, d, e.cfg, e.rec, false); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	saved, err := launch.Load(e.rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Has("old.jsonc", "env.X") || saved.Has("old.jsonc", "env.Y") {
+		t.Errorf("the saved record keeps the stale entries: %+v", saved)
+	}
+	again, err := applyProfile(p, d, e.cfg, e.rec, true)
+	if err != nil || again.Stale() {
+		t.Errorf("the next run is not a no-op: %v %+v", err, again.Steps)
 	}
 }
 

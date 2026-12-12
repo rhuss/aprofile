@@ -386,7 +386,15 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store, settings *
 		launchOpts := launch.ApplyOptions{DryRun: opts.DryRun, HookEnv: hookEnv,
 			Current: func() (*profile.Profile, error) { return store.Load(h, n) }}
 		if opts.DryRun {
-			launchOpts.Projected = func(file string) ([]byte, bool) { return layer.ProjectedContent(changes, file) }
+			// The real run patches a file its preparation creates (syncPatches
+			// above), so the projection carries the patches too.
+			launchOpts.Projected = func(file string) ([]byte, bool) {
+				data, ok := layer.ProjectedContent(changes, file)
+				if !ok {
+					return nil, false
+				}
+				return layer.PatchContent(def, file, data), true
+			}
 		}
 		if !syncLaunch(paths, def, p, configDir, launchOpts, res, pp, problem, note) {
 			continue

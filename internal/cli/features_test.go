@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -241,6 +242,28 @@ func TestFeaturesEnvCollision(t *testing.T) {
 	_, err := runCLI(t, "features", "claude/work", "--enable", "automode-log")
 	if err == nil || !strings.Contains(err.Error(), "AUTOMODE_DECISION_LOG") {
 		t.Errorf("collision should fail naming the variable: %v", err)
+	}
+}
+
+// R3-6: when the colliding variable is the profile's model (a harness whose
+// model variable is a feature's env name), the error names the model and how to
+// clear it, not the extra_env that does not hold it.
+func TestFeaturesEnvCollisionWithModelNamesModel(t *testing.T) {
+	h := testutil.HermeticHome(t)
+	testutil.WriteFile(t, filepath.Join(h.ConfigHome, "aprofile", "harnesses.d", "claude.yaml"),
+		"name: claude\nmodel_var: AUTOMODE_DECISION_LOG\n")
+	mustCLI(t, "add", "claude", "work", "--auth-kind", "oauth-login", "--share", "content", "--model", "m1")
+	_, err := runCLI(t, "features", "claude/work", "--enable", "automode-log")
+	if err == nil {
+		t.Fatal("enabling a feature whose env name is the model variable should fail")
+	}
+	for _, want := range []string{"AUTOMODE_DECISION_LOG", "the profile's model", `aprofile edit claude/work --model ""`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "extra_env") || strings.HasPrefix(err.Error(), "extra env") {
+		t.Errorf("error points at the extra_env, which does not hold the variable: %v", err)
 	}
 }
 

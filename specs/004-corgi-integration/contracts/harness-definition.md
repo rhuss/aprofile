@@ -60,6 +60,13 @@ escaped); `{model}` expands to the raw model. The wrapper shell-quotes each argu
 ## Validation errors (file and field named, FR-012 of spec 001)
 
 - `folder_launch.env` / `key_command.location`: not `file#key`, or file not classified.
+- `folder_launch.env` / `key_command.location`: file is not a `.json` or `.toml` file.
+  *Amended by spec 006 (FR-010, FR-012): the launch planner, which also places feature entries
+  in JSON env blocks and nested TOML paths, parses and writes each file by its format, told by
+  its extension in any letter case, so a file of another format cannot take launch entries.
+  Before, such a file was parsed as JSON. A launch record entry left from an older definition in
+  a file of another format is dropped when the file is gone and the definition no longer names
+  it; while the file exists, sync reports that it cannot place launch settings there.*
 - `key_command.form`: unknown form; `provider-auth` without `selector`.
 - `launch_clear`: invalid name, config-folder variable, or `APROFILE_*`.
 - `model_arg`: placeholder missing or repeated.

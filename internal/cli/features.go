@@ -320,8 +320,12 @@ func featuresMutate(a *app, p *profile.Profile, def *harness.Definition, f *feat
 		// removes an extra env var, so the fix names the profile file it lives in.
 		// This command does not run the exec hook, so a collision with a variable
 		// only the hook's env output supplies is reported by the next sync instead.
-		if name, collides := launch.FeatureEnvCollision(def, launch.Decide(p, def, launch.Doc{}), target); collides {
-			return fmt.Errorf("extra env %s collides with an entry the %s feature places; remove the variable from the profile's extra_env (profile file: %s), or keep the variable and leave the feature off", name, target, a.store.Path(p.Harness, p.Name))
+		if s, collides := launch.FeatureEnvCollision(def, launch.Decide(p, def, launch.Doc{}), target); collides {
+			if s.IsExtra() {
+				return fmt.Errorf("extra env %s collides with an entry the %s feature places; remove the variable from the profile's extra_env (profile file: %s), or keep the variable and leave the feature off", s.Variable, target, a.store.Path(p.Harness, p.Name))
+			}
+			source, fix := launch.CollisionSource(s, def, p.ID(), "the profile's")
+			return fmt.Errorf("env %s, set by %s, collides with an entry the %s feature places; %s, or keep it and leave the feature off", s.Variable, source, target, fix)
 		}
 		p.Features = append(withoutFeature(p.Features, target), profile.FeatureState{Feature: target, Params: resolved})
 		p.NormalizeFeatures()

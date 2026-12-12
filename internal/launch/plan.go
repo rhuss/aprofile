@@ -99,10 +99,11 @@ func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 	// FR-015: a collision between a feature's entries and a variable the profile
 	// sets itself (exec hook output included) is never silently resolved; at plan
 	// time (a hand-edited record, or a hook variable) it is a problem naming the
-	// variable.
+	// variable, the feature and what sets the variable.
 	for _, fs := range p.Features {
-		if name, collides := FeatureEnvCollision(def, res.Settings, fs.Feature); collides {
-			return res, fmt.Errorf("features: env %s is also set as the profile's own env variable; disable the feature (aprofile features %s --disable <feature>) or remove the variable from the profile's extra_env", name, p.ID())
+		if s, collides := FeatureEnvCollision(def, res.Settings, fs.Feature); collides {
+			source, fix := CollisionSource(s, def, p.ID(), "the profile's")
+			return res, fmt.Errorf("features: env %s, which the %s feature places, is also set by %s; disable the feature (aprofile features %s --disable %s) or %s", s.Variable, fs.Feature, source, p.ID(), fs.Feature, fix)
 		}
 	}
 	fl := def.FolderLaunch
@@ -136,8 +137,10 @@ func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 
 	// Every file the definition names or the record lists.
 	fileSet := map[string]bool{}
+	named := map[string]bool{}
 	for _, f := range files(fl, def) {
 		fileSet[f] = true
+		named[f] = true
 	}
 	for _, e := range rec.Entries {
 		fileSet[e.File] = true
@@ -201,6 +204,15 @@ func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 			// Absent (an existing file has fd.Err): nothing can be placed in it or
 			// removed from it.
 			if !hasWant && len(recHere) == 0 {
+				continue
+			}
+			if !fd.Exists && !named[f] {
+				// Record entries left from an older definition in a file that is
+				// gone and that the definition no longer names: there is nothing
+				// to remove, so they are dropped from the record (FR-005).
+				for _, e := range recHere {
+					res.Steps = append(res.Steps, Step{Kind: StepRemove, File: f, Location: e.Location, Note: "the file no longer exists"})
+				}
 				continue
 			}
 			return res, fmt.Errorf("%s: cannot place launch settings: %v", f, errUnknownFormat)

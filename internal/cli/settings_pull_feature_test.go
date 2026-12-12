@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -191,5 +192,84 @@ func TestSettingsPullBackupFailurePlacesNothing(t *testing.T) {
 	}
 	if got := readOrEmpty(t, record); got != recBefore {
 		t.Errorf("the launch record changed:\nbefore %s\nafter  %s", recBefore, got)
+	}
+}
+
+// R3-2: settings pull --replace swaps a settings directory in and then fails to
+// remove the old copy (a read-only directory inside it). The directory was
+// replaced, so the pull still places the launch entries the swapped-in copy
+// dropped, makes the value it pulled at a feature's location what disabling the
+// feature restores (spec 006 SC-002), and reports the error.
+func TestSettingsPullReplacedDirCleanupFailureStillPlaces(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	h := testutil.HermeticHome(t)
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(h.Root, func(path string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				_ = os.Chmod(path, 0o755)
+			}
+			return nil
+		})
+	})
+	// A harness whose settings directory holds its folder_launch file.
+	testutil.WriteFile(t, filepath.Join(h.ConfigHome, "aprofile", "harnesses.d", "tx.yaml"),
+		"name: tx\nbinary: tx\nwrapper_prefix: tx\nconfig_env:\n  TX_DIR: \".\"\ndefault_config_location: \"~/.tx\"\nmodel_var: TX_MODEL\n"+
+			"classification:\n  - { entry: cfg/, layer: settings }\n  - { entry: cfg/launch.json, layer: settings }\n"+
+			"folder_launch:\n  env: cfg/launch.json#env\n"+
+			"features:\n  automode-log:\n    place:\n      - { file: cfg/launch.json, location: env.AUTOMODE_DECISION_LOG, value: \"1\" }\n")
+	defaultLaunch := filepath.Join(h.Root, ".tx", "cfg", "launch.json")
+	testutil.WriteFile(t, defaultLaunch, `{"env":{"AUTOMODE_DECISION_LOG":"0"}}`)
+	paths, err := config.ResolvePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustCLI(t, "add", "tx", "work", "--share", "content", "--model", "m1")
+	// The profile's copy of the settings directory, as a first sync makes it.
+	cfg := filepath.Join(paths.ProfileConfigDir("tx", "work"), "cfg")
+	launchFile := filepath.Join(cfg, "launch.json")
+	testutil.WriteFile(t, launchFile, `{"env":{"AUTOMODE_DECISION_LOG":"0"}}`)
+	mustCLI(t, "sync")
+	mustCLI(t, "features", "tx/work", "--enable", "automode-log")
+	mustCLI(t, "sync")
+	envOf := func() map[string]any {
+		t.Helper()
+		var doc struct {
+			Env map[string]any `json:"env"`
+		}
+		data := readOrEmpty(t, launchFile)
+		if err := json.Unmarshal([]byte(data), &doc); err != nil {
+			t.Fatalf("%v\n%s", err, data)
+		}
+		return doc.Env
+	}
+	if env := envOf(); env["TX_MODEL"] != "m1" || env["AUTOMODE_DECISION_LOG"] != "1" {
+		t.Fatalf("the launch entries are not placed: %v", env)
+	}
+
+	// The old copy holds a read-only directory, so it cannot be removed once the
+	// new copy is in place.
+	locked := filepath.Join(cfg, "locked")
+	testutil.WriteFile(t, filepath.Join(locked, "f"), "x")
+	if err := os.Chmod(locked, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WriteFile(t, defaultLaunch, `{"env":{"AUTOMODE_DECISION_LOG":"2"}}`)
+	out, err := runCLI(t, "settings", "pull", "tx/work", "--replace", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "could not be removed") {
+		t.Fatalf("settings pull should report the old copy it could not remove: %v\n%s", err, out)
+	}
+	if _, serr := os.Stat(locked); !os.IsNotExist(serr) {
+		t.Fatalf("the directory was not replaced: %v", serr)
+	}
+	if env := envOf(); env["TX_MODEL"] != "m1" || env["AUTOMODE_DECISION_LOG"] != "1" {
+		t.Errorf("the launch entries the swapped-in copy dropped are not placed again: %v", env)
+	}
+
+	mustCLI(t, "features", "tx/work", "--disable", "automode-log")
+	mustCLI(t, "sync")
+	if env := envOf(); env["AUTOMODE_DECISION_LOG"] != "2" {
+		t.Errorf("disable restored AUTOMODE_DECISION_LOG = %v, want the pulled 2", env["AUTOMODE_DECISION_LOG"])
 	}
 }

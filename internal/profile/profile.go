@@ -6,6 +6,8 @@ package profile
 
 import (
 	"fmt"
+	"maps"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -155,7 +157,10 @@ func (p *Profile) repairFeatures() {
 			p.LoadWarnings = append(p.LoadWarnings, fmt.Sprintf("profile %s: feature %q %s; it was dropped and places nothing (re-enable it with: aprofile features %s --enable %s)", p.ID(), fs.Feature, reason, p.ID(), fs.Feature))
 		}
 		bad := false
-		for name, v := range fs.Params {
+		// Sorted, so a file with several bad params warns in the same order on
+		// every load.
+		for _, name := range slices.Sorted(maps.Keys(fs.Params)) {
+			v := fs.Params[name]
 			fp, has := f.Param(name)
 			if !has {
 				drop(fmt.Sprintf("has no param %q", name))
@@ -366,6 +371,20 @@ func validateExtraEnv(e ExtraEnvVar) error {
 type FeatureState struct {
 	Feature string            `yaml:"feature"`
 	Params  map[string]string `yaml:"params,omitempty"`
+}
+
+// SameStored reports whether p and other are the same stored profile: every
+// field but LoadWarnings, which lists what a load repaired and is never saved. A
+// command that reads a profile again to check that no other command saved it
+// meanwhile compares with it, so a difference in the warnings alone is not
+// taken for a change.
+func (p *Profile) SameStored(other *Profile) bool {
+	if p == nil || other == nil {
+		return p == other
+	}
+	a, b := *p, *other
+	a.LoadWarnings, b.LoadWarnings = nil, nil
+	return reflect.DeepEqual(a, b)
 }
 
 // ID returns the canonical "<harness>/<name>" identifier used in messages.
