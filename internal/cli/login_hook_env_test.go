@@ -163,7 +163,7 @@ func TestLoginPlacesFolderLaunchSettingsFirst(t *testing.T) {
 	}
 	t.Cleanup(func() { execLogin = orig })
 
-	if out, err := runCLI(t, "add", "claude", "work", "--auth-kind", "oauth-login", "--share", "content",
+	if out, err := runCLI(t, "add", "claude/work", "--auth-kind", "oauth-login", "--share", "content",
 		"--model", "opus", "--endpoint", "https://gw.example"); err != nil {
 		t.Fatalf("add: %v\n%s", err, out)
 	}
@@ -206,7 +206,7 @@ func TestLoginRefusesWhenLaunchSettingsCannotBePlaced(t *testing.T) {
 	}
 	t.Cleanup(func() { execLogin = orig })
 
-	if out, err := runCLI(t, "add", "claude", "work", "--auth-kind", "oauth-login", "--share", "content", "--model", "opus"); err != nil {
+	if out, err := runCLI(t, "add", "claude/work", "--auth-kind", "oauth-login", "--share", "content", "--model", "opus"); err != nil {
 		t.Fatalf("add: %v\n%s", err, out)
 	}
 	paths, err := config.ResolvePaths()

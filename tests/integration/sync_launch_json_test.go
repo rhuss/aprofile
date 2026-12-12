@@ -58,7 +58,7 @@ func hasStep(steps []syncLaunchStep, want syncLaunchStep) bool {
 func TestSyncJSONLaunchSteps(t *testing.T) {
 	e := newEnv(t)
 	e.writeDefaultClaudeSettings(`{"env":{"ANTHROPIC_BASE_URL":"http://user.example"}}`)
-	e.run(nil, "add", "claude", "work", "--auth-kind", "oauth-login", "--share", "content",
+	e.run(nil, "add", "claude/work", "--auth-kind", "oauth-login", "--share", "content",
 		"--model", "gw-model", "--endpoint", "http://127.0.0.1:18801")
 
 	set := syncLaunchStep{Action: "launch-set", Path: "settings.json", Note: "env.ANTHROPIC_MODEL", Mutating: true}

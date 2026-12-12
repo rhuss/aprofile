@@ -50,7 +50,7 @@ func TestSettingsPullRefreshesFeatureRecovery(t *testing.T) {
 				return doc.Env
 			}
 
-			mustCLI(t, "add", "claude", "work", "--auth-kind", "oauth-login", "--share", "content")
+			mustCLI(t, "add", "claude/work", "--auth-kind", "oauth-login", "--share", "content")
 			mustCLI(t, "sync")
 			mustCLI(t, "features", "claude/work", "--enable", "telemetry", "--traces", "on", "--endpoint", "https://managed.example")
 			mustCLI(t, "sync")
@@ -90,7 +90,7 @@ func pullFixture(t *testing.T, h testutil.Home) (settings, record string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustCLI(t, "add", "claude", "work", "--auth-kind", "oauth-login", "--share", "content")
+	mustCLI(t, "add", "claude/work", "--auth-kind", "oauth-login", "--share", "content")
 	mustCLI(t, "sync")
 	mustCLI(t, "features", "claude/work", "--enable", "telemetry", "--traces", "on", "--endpoint", "https://managed.example")
 	mustCLI(t, "sync")
@@ -225,7 +225,7 @@ func TestSettingsPullReplacedDirCleanupFailureStillPlaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustCLI(t, "add", "tx", "work", "--share", "content", "--model", "m1")
+	mustCLI(t, "add", "tx/work", "--share", "content", "--model", "m1")
 	// The profile's copy of the settings directory, as a first sync makes it.
 	cfg := filepath.Join(paths.ProfileConfigDir("tx", "work"), "cfg")
 	launchFile := filepath.Join(cfg, "launch.json")

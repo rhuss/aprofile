@@ -46,7 +46,7 @@ func featureRecordEntries(t *testing.T, path string) []map[string]any {
 // Quickstart Scenario 1 (User Story 1): telemetry on Claude Code.
 func TestFeaturesTelemetryClaudeEndToEnd(t *testing.T) {
 	e := newEnv(t)
-	e.run(nil, "add", "claude", "work", "--auth-kind", "oauth-login", "--share", "content")
+	e.run(nil, "add", "claude/work", "--auth-kind", "oauth-login", "--share", "content")
 	// A first sync before any feature is enabled: aprofile writes the profile's
 	// settings.json (its neutralizing entries), and the bytes of that file are the
 	// state a later disable must return to (SC-002).
@@ -152,7 +152,7 @@ func readFileBytes(t *testing.T, path string) []byte {
 // Quickstart Scenario 2 (User Story 2): the Auto-mode decision log.
 func TestFeaturesAutomodeLogLifecycle(t *testing.T) {
 	e := newEnv(t)
-	e.run(nil, "add", "claude", "private", "--auth-kind", "oauth-login", "--share", "content")
+	e.run(nil, "add", "claude/private", "--auth-kind", "oauth-login", "--share", "content")
 
 	e.run(nil, "features", "claude/private", "--enable", "automode-log")
 	e.run(nil, "sync")
@@ -183,7 +183,7 @@ func TestFeaturesAutomodeLogLifecycle(t *testing.T) {
 // Quickstart Scenario 3 (User Story 3): discovery and gating.
 func TestFeaturesDiscoveryAndGating(t *testing.T) {
 	e := newEnv(t)
-	e.run(nil, "add", "codex", "work", "--auth-kind", "api-key", "--auth-key", "file:/keys/x", "--share", "content")
+	e.run(nil, "add", "codex/work", "--auth-kind", "api-key", "--auth-key", "file:/keys/x", "--share", "content")
 
 	out := e.run(nil, "features", "codex/work")
 	if !strings.Contains(out, "telemetry") {
@@ -227,7 +227,7 @@ func runFeaturesErr(e *env, args ...string) (string, error) {
 // hand-written key preservation.
 func TestFeaturesCodexTelemetryEndToEnd(t *testing.T) {
 	e := newEnv(t)
-	e.run(nil, "add", "codex", "work", "--auth-kind", "api-key", "--auth-key", "file:/keys/x", "--share", "content")
+	e.run(nil, "add", "codex/work", "--auth-kind", "api-key", "--auth-key", "file:/keys/x", "--share", "content")
 
 	e.run(nil, "features", "codex/work", "--enable", "telemetry",
 		"--traces", "on", "--logs", "on", "--endpoint", "https://otlp.example.com")
@@ -304,13 +304,13 @@ func TestFeaturesCodexTelemetryEndToEnd(t *testing.T) {
 func TestFeaturesIsolationAndCopy(t *testing.T) {
 	e := newEnv(t)
 	testutil.SeedDefaultsAt(t, e.root, "claude")
-	e.run(nil, "add", "claude", "work", "--auth-kind", "oauth-login", "--share", "content")
+	e.run(nil, "add", "claude/work", "--auth-kind", "oauth-login", "--share", "content")
 	e.run(nil, "features", "claude/work", "--enable", "telemetry",
 		"--traces", "on", "--logs", "on", "--endpoint", "https://otlp.example.com")
 	e.run(nil, "sync")
 
 	// Mutation refused at share level all with the hint; bare status still works.
-	e.run(nil, "add", "claude", "tmp", "--auth-kind", "oauth-login", "--share", "all")
+	e.run(nil, "add", "claude/tmp", "--auth-kind", "oauth-login", "--share", "all")
 	if out, err := e.tryRun(nil, "features", "claude/tmp", "--enable", "automode-log"); err == nil {
 		t.Fatalf("mutation at all should be refused:\n%s", out)
 	} else if !strings.Contains(out, "--share content") {
@@ -408,8 +408,8 @@ func TestFeaturesIsolationAndCopy(t *testing.T) {
 // caught, in both directions, and drift surfaces at sync and show time.
 func TestFeaturesCollisions(t *testing.T) {
 	e := newEnv(t)
-	e.run(nil, "add", "claude", "old", "--auth-kind", "oauth-login", "--share", "content")
-	e.run(nil, "add", "claude", "new", "--auth-kind", "oauth-login", "--share", "content")
+	e.run(nil, "add", "claude/old", "--auth-kind", "oauth-login", "--share", "content")
+	e.run(nil, "add", "claude/new", "--auth-kind", "oauth-login", "--share", "content")
 
 	// Direction 1: enabling over a hand-set extra env var fails naming it.
 	e.run(nil, "edit", "claude/old", "--env-literal", "AUTOMODE_DECISION_LOG=1")
@@ -501,7 +501,7 @@ func TestFeaturesCollisions(t *testing.T) {
 // it instead of deleting the entry (SC-002).
 func TestFeaturesReplacedValueSurvivesResync(t *testing.T) {
 	e := newEnv(t)
-	e.run(nil, "add", "claude", "work", "--auth-kind", "oauth-login", "--share", "content")
+	e.run(nil, "add", "claude/work", "--auth-kind", "oauth-login", "--share", "content")
 	e.run(nil, "sync")
 	settings := e.featureSettingsPath("claude", "work")
 	m := readSettings(t, settings)

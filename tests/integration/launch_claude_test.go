@@ -302,7 +302,7 @@ func execSh(t *testing.T, command string, args []string) string {
 // lists them without values and a second sync changes nothing.
 func TestLaunchClaudeLoginNeutralizes(t *testing.T) {
 	e := newEnv(t)
-	e.run(nil, "add", "claude", "work-login", "--auth-kind", "oauth-login", "--share", "content")
+	e.run(nil, "add", "claude/work-login", "--auth-kind", "oauth-login", "--share", "content")
 	settings := filepath.Join(e.configDir("claude", "work-login"), "settings.json")
 
 	dry := e.run(nil, "sync", "--dry-run")

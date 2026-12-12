@@ -21,7 +21,7 @@ func TestEnvHookRunsOncePerProfileAndCommand(t *testing.T) {
 	calls := filepath.Join(h.Root, "env-hook-calls")
 	installCLIHook(t, "claude", "#!/bin/sh\ncat >/dev/null\necho \"$1\" >>"+calls+"\necho HOOK_REGION=eu-west\n")
 	for _, n := range []string{"one", "two"} {
-		if out, err := runCLI(t, "add", "claude", n, "--auth-kind", "oauth-login", "--share", "content"); err != nil {
+		if out, err := runCLI(t, "add", "claude/"+n, "--auth-kind", "oauth-login", "--share", "content"); err != nil {
 			t.Fatalf("add %s: %v\n%s", n, err, out)
 		}
 	}

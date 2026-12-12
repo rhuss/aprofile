@@ -356,7 +356,7 @@ func TestLevelChangeLaunchSettings(t *testing.T) {
 func TestLevelChangeLoginNeutralizing(t *testing.T) {
 	e := newEnv(t)
 	testutil.SeedDefaultsAt(t, e.root, "claude")
-	e.run(nil, "add", "claude", "login", "--auth-kind", "oauth-login", "--share", "content")
+	e.run(nil, "add", "claude/login", "--auth-kind", "oauth-login", "--share", "content")
 	e.run(nil, "sync")
 	rec := filepath.Join(e.root, ".local", "share", "aprofile", "managed-launch", "claude", "login.json")
 	if _, err := os.Stat(rec); err != nil {

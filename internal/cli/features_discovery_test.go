@@ -17,9 +17,9 @@ func TestDisabledFeaturesDiscoverDefaults(t *testing.T) {
 	h := testutil.HermeticHome(t)
 	for _, tc := range []struct{ harness, protocol string }{{"claude", "http/protobuf"}, {"codex", "otlp-http json"}} {
 		testutil.SeedDefaults(t, h, tc.harness)
-		args := []string{"add", tc.harness, "work", "--auth-kind", "oauth-login", "--share", "content"}
+		args := []string{"add", tc.harness + "/work", "--auth-kind", "oauth-login", "--share", "content"}
 		if tc.harness == "codex" {
-			args = []string{"add", "codex", "work", "--auth-kind", "api-key", "--auth-key", "file:/k", "--share", "content"}
+			args = []string{"add", "codex/work", "--auth-kind", "api-key", "--auth-key", "file:/k", "--share", "content"}
 		}
 		if _, err := runCLI(t, args...); err != nil {
 			t.Fatal(err)
@@ -86,7 +86,7 @@ func TestHarnessInvalidStoredFeatureIsActionable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := testutil.HermeticHome(t)
 			testutil.SeedDefaults(t, h, "codex")
-			if out, err := runCLI(t, "add", "codex", "work", "--auth-kind", "api-key", "--auth-key", "file:/k", "--share", "content"); err != nil {
+			if out, err := runCLI(t, "add", "codex/work", "--auth-kind", "api-key", "--auth-key", "file:/k", "--share", "content"); err != nil {
 				t.Fatalf("%v: %s", err, out)
 			}
 			if _, err := runCLI(t, "features", "codex/work", "--traces", "on", "--endpoint", "https://e"); err != nil {

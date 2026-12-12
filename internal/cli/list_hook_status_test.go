@@ -59,7 +59,7 @@ func TestWrapperStatusRunsNoHookForMissingWrapper(t *testing.T) {
 		"name: claude\nexec_hook:\n  operations: [env]\n")
 	marker := filepath.Join(h.Root, "hook-ran")
 	installCLIHook(t, "claude", "#!/bin/sh\ncat >/dev/null\ntouch "+marker+"\n")
-	if out, err := runCLI(t, "add", "claude", "work", "--auth-kind", "oauth-login", "--share", "content"); err != nil {
+	if out, err := runCLI(t, "add", "claude/work", "--auth-kind", "oauth-login", "--share", "content"); err != nil {
 		t.Fatalf("add: %v\n%s", err, out)
 	}
 	cmd := &cobra.Command{}

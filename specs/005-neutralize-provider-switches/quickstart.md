@@ -16,7 +16,7 @@ wrapper-only for login kinds only), idempotent second `sync`, and Codex unchange
 
 ```bash
 export HOME=$(mktemp -d)
-aprofile add claude work-login --auth-kind oauth-login --share content
+aprofile add claude/work-login --auth-kind oauth-login --share content
 aprofile sync
 jq '.env' "$(aprofile show claude/work-login --json | jq -r .config_dir)/settings.json"
 ```
@@ -27,7 +27,7 @@ auth-clearing list. A second `aprofile sync` reports no changes.
 ## 3. Share level `all` report (SC-004)
 
 ```bash
-aprofile add claude private-all --auth-kind oauth-login --share all
+aprofile add claude/private-all --auth-kind oauth-login --share all
 aprofile show claude/private-all          # folder: not self-contained, wrapper-only: auth-clearing
 aprofile doctor; echo "exit=$?"           # info finding, exit status unchanged by it
 ```

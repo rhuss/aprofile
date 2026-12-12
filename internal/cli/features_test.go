@@ -18,7 +18,7 @@ func addFeatureProfile(t *testing.T, args ...string) {
 	t.Helper()
 	h := testutil.HermeticHome(t)
 	testutil.SeedDefaults(t, h, "claude")
-	if _, err := runCLI(t, "add", "claude", "work", "--auth-kind", "oauth-login", "--share", "content"); err != nil {
+	if _, err := runCLI(t, "add", "claude/work", "--auth-kind", "oauth-login", "--share", "content"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -216,7 +216,7 @@ func TestFeaturesShareAllRefusal(t *testing.T) {
 	h := testutil.HermeticHome(t)
 	testutil.SeedDefaults(t, h, "claude")
 	_ = h
-	if _, err := runCLI(t, "add", "claude", "shared", "--auth-kind", "oauth-login", "--share", "all"); err != nil {
+	if _, err := runCLI(t, "add", "claude/shared", "--auth-kind", "oauth-login", "--share", "all"); err != nil {
 		t.Fatal(err)
 	}
 	_, err := runCLI(t, "features", "claude/shared", "--enable", "automode-log")
@@ -252,7 +252,7 @@ func TestFeaturesEnvCollisionWithModelNamesModel(t *testing.T) {
 	h := testutil.HermeticHome(t)
 	testutil.WriteFile(t, filepath.Join(h.ConfigHome, "aprofile", "harnesses.d", "claude.yaml"),
 		"name: claude\nmodel_var: AUTOMODE_DECISION_LOG\n")
-	mustCLI(t, "add", "claude", "work", "--auth-kind", "oauth-login", "--share", "content", "--model", "m1")
+	mustCLI(t, "add", "claude/work", "--auth-kind", "oauth-login", "--share", "content", "--model", "m1")
 	_, err := runCLI(t, "features", "claude/work", "--enable", "automode-log")
 	if err == nil {
 		t.Fatal("enabling a feature whose env name is the model variable should fail")
@@ -288,10 +288,10 @@ func TestFeaturesStatusCrossHarness(t *testing.T) {
 	h := testutil.HermeticHome(t)
 	testutil.SeedDefaults(t, h, "claude")
 	testutil.SeedDefaults(t, h, "codex")
-	if _, err := runCLI(t, "add", "claude", "c1", "--auth-kind", "oauth-login", "--share", "content"); err != nil {
+	if _, err := runCLI(t, "add", "claude/c1", "--auth-kind", "oauth-login", "--share", "content"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runCLI(t, "add", "codex", "x1", "--auth-kind", "api-key", "--auth-key", "file:/k", "--share", "content"); err != nil {
+	if _, err := runCLI(t, "add", "codex/x1", "--auth-kind", "api-key", "--auth-key", "file:/k", "--share", "content"); err != nil {
 		t.Fatal(err)
 	}
 	status := func(ref string) string {
@@ -360,7 +360,7 @@ func TestFeaturesStatusCrossHarness(t *testing.T) {
 func TestFeaturesCopyToShareAllCarriesNone(t *testing.T) {
 	h := testutil.HermeticHome(t)
 	testutil.SeedDefaults(t, h, "claude")
-	if _, err := runCLI(t, "add", "claude", "src", "--auth-kind", "oauth-login", "--share", "content"); err != nil {
+	if _, err := runCLI(t, "add", "claude/src", "--auth-kind", "oauth-login", "--share", "content"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := runCLI(t, "features", "claude/src", "--enable", "automode-log"); err != nil {
@@ -386,7 +386,7 @@ func TestFeaturesCopyToShareAllCarriesNone(t *testing.T) {
 // the flags the user gave, not an --enable flag they never passed.
 func TestFeaturesParamFlagsOnUnsupportedHarnessNameGivenFlags(t *testing.T) {
 	testutil.HermeticHome(t)
-	if out, err := runCLI(t, "add", "pi", "work", "--auth-kind", "login", "--share", "content"); err != nil {
+	if out, err := runCLI(t, "add", "pi/work", "--auth-kind", "login", "--share", "content"); err != nil {
 		t.Fatalf("add: %v\n%s", err, out)
 	}
 	_, err := runCLI(t, "features", "pi/work", "--traces", "on", "--endpoint", "https://e")
@@ -466,10 +466,10 @@ func TestEditShareAllDryRunNamesClearedFeatures(t *testing.T) {
 	h := testutil.HermeticHome(t)
 	testutil.SeedDefaults(t, h, "claude")
 	testutil.SeedDefaults(t, h, "codex")
-	if out, err := runCLI(t, "add", "claude", "work", "--auth-kind", "oauth-login", "--share", "content"); err != nil {
+	if out, err := runCLI(t, "add", "claude/work", "--auth-kind", "oauth-login", "--share", "content"); err != nil {
 		t.Fatalf("add: %v\n%s", err, out)
 	}
-	if out, err := runCLI(t, "add", "codex", "work", "--auth-kind", "chatgpt-login", "--share", "content"); err != nil {
+	if out, err := runCLI(t, "add", "codex/work", "--auth-kind", "chatgpt-login", "--share", "content"); err != nil {
 		t.Fatalf("add: %v\n%s", err, out)
 	}
 	for _, c := range []struct{ ref, feature string }{

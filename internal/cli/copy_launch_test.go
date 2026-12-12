@@ -41,7 +41,7 @@ func TestCopySyncedFeaturesRestoreUserSettings(t *testing.T) {
 					t.Fatal(err)
 				}
 				add := func(name string) {
-					args := []string{"add", tc.harness, name, "--share", "content"}
+					args := []string{"add", tc.harness + "/" + name, "--share", "content"}
 					if tc.harness == "claude" {
 						args = append(args, "--auth-kind", "oauth-login")
 					}
@@ -150,7 +150,7 @@ func TestCopyKeepsRecoveryForUntouchedTargetFiles(t *testing.T) {
 				file = "config.toml"
 			}
 			for _, name := range []string{"src", "dst"} {
-				args := []string{"add", harness, name, "--share", "content"}
+				args := []string{"add", harness + "/" + name, "--share", "content"}
 				if harness == "claude" {
 					args = append(args, "--auth-kind", "oauth-login")
 				}
@@ -208,9 +208,9 @@ func TestCopyKeepsRecoveryForUntouchedTargetFiles(t *testing.T) {
 // saved target syncs.
 func TestCopyLeavesOutFeatureCollidingWithTargetEnv(t *testing.T) {
 	testutil.HermeticHome(t)
-	mustCLI(t, "add", "codex", "src", "--auth-kind", "chatgpt-login", "--share", "content")
+	mustCLI(t, "add", "codex/src", "--auth-kind", "chatgpt-login", "--share", "content")
 	mustCLI(t, "features", "codex/src", "--enable", "telemetry", "--traces", "on", "--endpoint", "https://otlp.example.com")
-	mustCLI(t, "add", "claude", "dst", "--auth-kind", "oauth-login", "--share", "content")
+	mustCLI(t, "add", "claude/dst", "--auth-kind", "oauth-login", "--share", "content")
 	mustCLI(t, "edit", "claude/dst", "--env-literal", "OTEL_TRACES_EXPORTER=console")
 
 	out := mustCLI(t, "copy", "codex/src", "claude/dst", "--overwrite", "--yes")
@@ -238,7 +238,7 @@ func TestCopyWritesTargetUnderItsLaunchLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, n := range []string{"src", "dst"} {
-		mustCLI(t, "add", "claude", n, "--auth-kind", "oauth-login", "--share", "content")
+		mustCLI(t, "add", "claude/"+n, "--auth-kind", "oauth-login", "--share", "content")
 	}
 	mustCLI(t, "sync")
 	srcFile := filepath.Join(paths.ProfileConfigDir("claude", "src"), "settings.json")
@@ -293,8 +293,8 @@ func TestCopyWritesTargetUnderItsLaunchLock(t *testing.T) {
 // target profile, so a record write that fails leaves the profile as it was.
 func TestCopyRecordSaveFailureLeavesTargetProfileUnsaved(t *testing.T) {
 	testutil.HermeticHome(t)
-	mustCLI(t, "add", "claude", "src", "--auth-kind", "oauth-login", "--share", "content", "--model", "opus")
-	mustCLI(t, "add", "claude", "dst", "--auth-kind", "oauth-login", "--share", "content", "--model", "sonnet")
+	mustCLI(t, "add", "claude/src", "--auth-kind", "oauth-login", "--share", "content", "--model", "opus")
+	mustCLI(t, "add", "claude/dst", "--auth-kind", "oauth-login", "--share", "content", "--model", "sonnet")
 	mustCLI(t, "sync")
 	before, err := os.ReadFile(mustProfilePath(t, "claude", "dst"))
 	if err != nil {

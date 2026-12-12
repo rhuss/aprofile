@@ -80,7 +80,7 @@ export APH=$(mktemp -d) && mkdir -p "$APH/.claude" && echo '{"env":{"CLAUDE_CODE
 **Run:**
 
 ```
-HOME="$APH" ./bin/aprofile add claude work --auth-kind oauth-login --share content && HOME="$APH" ./bin/aprofile sync
+HOME="$APH" ./bin/aprofile add claude/work --auth-kind oauth-login --share content && HOME="$APH" ./bin/aprofile sync
 ```
 
 **What you should see:** `created profile claude/work`, then `sync` lines `claude/work: settings.json: set env ...` for the auth-clearing names, one line `replaced user entry env CLAUDE_CODE_USE_VERTEX`, and a separate `note:` line saying the profile's own env `CLAUDE_CODE_USE_VERTEX` is replaced by an empty entry, with the fix `aprofile edit claude/work --env CLAUDE_CODE_USE_VERTEX=<value>`. No value appears anywhere.
@@ -134,7 +134,7 @@ HOME="$APH" ./bin/aprofile sync && HOME="$APH" ./bin/aprofile show claude/work |
 **Run:**
 
 ```
-HOME="$APH" ./bin/aprofile add claude token --auth-kind oauth-token --auth-key env:MY_TEST_OAUTH_TOKEN --share content && HOME="$APH" ./bin/aprofile sync >/dev/null && jq '.env | has("CLAUDE_CODE_OAUTH_TOKEN"), .CLAUDE_CODE_USE_VERTEX' "$(HOME="$APH" ./bin/aprofile show claude/token --json | jq -r .config_dir)/settings.json"
+HOME="$APH" ./bin/aprofile add claude/token --auth-kind oauth-token --auth-key env:MY_TEST_OAUTH_TOKEN --share content && HOME="$APH" ./bin/aprofile sync >/dev/null && jq '.env | has("CLAUDE_CODE_OAUTH_TOKEN"), .CLAUDE_CODE_USE_VERTEX' "$(HOME="$APH" ./bin/aprofile show claude/token --json | jq -r .config_dir)/settings.json"
 ```
 
 **What you should see:** `false` (no entry for the profile's own token variable), then `""` (the switch is still neutralized).
@@ -152,7 +152,7 @@ HOME="$APH" ./bin/aprofile add claude token --auth-kind oauth-token --auth-key e
 **Run:**
 
 ```
-HOME="$APH" ./bin/aprofile add claude priv --auth-kind oauth-login --share all && HOME="$APH" ./bin/aprofile sync >/dev/null; HOME="$APH" ./bin/aprofile show claude/priv | grep -A1 'folder:'; jq '.env' "$APH/.claude/settings.json"
+HOME="$APH" ./bin/aprofile add claude/priv --auth-kind oauth-login --share all && HOME="$APH" ./bin/aprofile sync >/dev/null; HOME="$APH" ./bin/aprofile show claude/priv | grep -A1 'folder:'; jq '.env' "$APH/.claude/settings.json"
 ```
 
 **What you should see:** `folder:         not self-contained` followed by `wrapper-only: auth-clearing (share level all: settings.json is linked)`, and the default setup's env block unchanged: `{"CLAUDE_CODE_USE_VERTEX": "1"}`.

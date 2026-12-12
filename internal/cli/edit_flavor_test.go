@@ -116,20 +116,26 @@ func TestEditEnvRefusesFlavorName(t *testing.T) {
 }
 
 // Checkpoint 2 review: yolo is never a folder launch setting, so a share level
-// change of a profile whose only launch setting is yolo prints no launch lines
-// (FR-024).
+// change of a profile whose only launch setting is yolo prints no launch lines of
+// its own (FR-024). Spec 005's neutralizing entries can still produce a launch
+// line for any login profile, so the plan must match that of the same profile
+// without yolo.
 func TestShareChangeIgnoresYolo(t *testing.T) {
 	testutil.HermeticHome(t)
 	t.Setenv("PATH", "/usr/bin:/bin")
 	mustCLI(t, "add", "claude/solo", "--auth-kind", "oauth-login", "--share", "content", "--yolo")
+	mustCLI(t, "add", "claude/plain", "--auth-kind", "oauth-login", "--share", "content")
 	mustCLI(t, "sync")
 	for _, level := range []string{"all", "none"} {
-		out, err := runCLI(t, "edit", "claude/solo", "--share", level, "--dry-run")
-		if err != nil {
-			t.Fatalf("edit --share %s --dry-run: %v\n%s", level, err, out)
+		plan := func(name string) string {
+			out, err := runCLI(t, "edit", "claude/"+name, "--share", level, "--dry-run")
+			if err != nil {
+				t.Fatalf("edit claude/%s --share %s --dry-run: %v\n%s", name, level, err, out)
+			}
+			return strings.ReplaceAll(out, "claude/"+name, "claude/<p>")
 		}
-		if strings.Contains(out, "launch settings") {
-			t.Errorf("share %s: yolo reported as a folder launch setting:\n%s", level, out)
+		if yolo, plain := plan("solo"), plan("plain"); yolo != plain {
+			t.Errorf("share %s: yolo changed the plan:\nwith yolo:\n%s\nwithout:\n%s", level, yolo, plain)
 		}
 	}
 }

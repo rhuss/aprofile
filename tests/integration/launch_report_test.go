@@ -193,8 +193,8 @@ func TestLaunchReportAuthClearingAtAll(t *testing.T) {
 	e := newEnv(t)
 	def := e.writeDefaultClaudeSettings(`{"theme":"dark"}`)
 	key := e.keyFile("k", "sk-auth-clearing-canary\n")
-	e.run(nil, "add", "claude", "private", "--share", "all", "--auth-kind", "oauth-login")
-	e.run(nil, "add", "claude", "keyed", "--share", "all", "--auth-kind", "api-key", "--auth-key", "file:"+key)
+	e.run(nil, "add", "claude/private", "--share", "all", "--auth-kind", "oauth-login")
+	e.run(nil, "add", "claude/keyed", "--share", "all", "--auth-kind", "api-key", "--auth-key", "file:"+key)
 	e.run(nil, "sync")
 	if data, _ := os.ReadFile(def); string(data) != `{"theme":"dark"}` {
 		t.Errorf("sync wrote into the linked default settings.json: %s", data)

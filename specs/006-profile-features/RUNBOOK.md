@@ -65,7 +65,7 @@ profile in a throwaway home so nothing real is touched.
 **Run:**
 
 ```
-export HOME=/tmp/aprofile-rb && rm -rf "$HOME" && mkdir -p "$HOME" && /tmp/aprofile-rb/aprofile add claude work --share content --auth-kind oauth-login --yes
+export HOME=/tmp/aprofile-rb && rm -rf "$HOME" && mkdir -p "$HOME" && /tmp/aprofile-rb/aprofile add claude/work --share content --auth-kind oauth-login --yes
 ```
 
 **What you should see:** a report that the profile `claude/work` was created at share
@@ -198,7 +198,7 @@ a completely different mechanism (`[otel]` in `config.toml`).
 **Run:**
 
 ```
-/tmp/aprofile-rb/aprofile add codex work --share content --auth-kind api-key --auth-key file:/tmp/aprofile-rb/key && /tmp/aprofile-rb/aprofile features codex/work --enable telemetry --traces on --logs on --endpoint https://otlp.example.com && /tmp/aprofile-rb/aprofile sync && rg -n "otel" "$HOME/.codex-work/config.toml"
+/tmp/aprofile-rb/aprofile add codex/work --share content --auth-kind api-key --auth-key file:/tmp/aprofile-rb/key && /tmp/aprofile-rb/aprofile features codex/work --enable telemetry --traces on --logs on --endpoint https://otlp.example.com && /tmp/aprofile-rb/aprofile sync && rg -n "otel" "$HOME/.codex-work/config.toml"
 ```
 
 **What you should see:** codex status enables telemetry with protocol default
@@ -241,7 +241,7 @@ carried by copy, cleared with a warning on the way into `all`.
 **Run:**
 
 ```
-/tmp/aprofile-rb/aprofile add claude tmp --share all --auth-kind oauth-login --yes && /tmp/aprofile-rb/aprofile features claude/tmp --enable automode-log; /tmp/aprofile-rb/aprofile features claude/tmp && /tmp/aprofile-rb/aprofile copy claude/work claude/work2 --yes && /tmp/aprofile-rb/aprofile features claude/work2 && /tmp/aprofile-rb/aprofile edit claude/work2 --share all --yes
+/tmp/aprofile-rb/aprofile add claude/tmp --share all --auth-kind oauth-login --yes && /tmp/aprofile-rb/aprofile features claude/tmp --enable automode-log; /tmp/aprofile-rb/aprofile features claude/tmp && /tmp/aprofile-rb/aprofile copy claude/work claude/work2 --yes && /tmp/aprofile-rb/aprofile features claude/work2 && /tmp/aprofile-rb/aprofile edit claude/work2 --share all --yes
 ```
 
 **What you should see:** the mutation on `claude/tmp` fails pointing at
@@ -264,7 +264,7 @@ hand, and `edit` must not silently take over one a feature placed.
 **Run:**
 
 ```
-/tmp/aprofile-rb/aprofile add claude old --share content --auth-kind oauth-login --yes && /tmp/aprofile-rb/aprofile edit claude/old --env-literal AUTOMODE_DECISION_LOG=1 && /tmp/aprofile-rb/aprofile features claude/old --enable automode-log; /tmp/aprofile-rb/aprofile add claude new --share content --auth-kind oauth-login --yes && /tmp/aprofile-rb/aprofile features claude/new --enable automode-log && /tmp/aprofile-rb/aprofile edit claude/new --env-literal AUTOMODE_DECISION_LOG=1
+/tmp/aprofile-rb/aprofile add claude/old --share content --auth-kind oauth-login --yes && /tmp/aprofile-rb/aprofile edit claude/old --env-literal AUTOMODE_DECISION_LOG=1 && /tmp/aprofile-rb/aprofile features claude/old --enable automode-log; /tmp/aprofile-rb/aprofile add claude/new --share content --auth-kind oauth-login --yes && /tmp/aprofile-rb/aprofile features claude/new --enable automode-log && /tmp/aprofile-rb/aprofile edit claude/new --env-literal AUTOMODE_DECISION_LOG=1
 ```
 
 **What you should see:** the first `features --enable` fails naming
