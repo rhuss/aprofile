@@ -21,3 +21,78 @@ findings:
   evidence: The confirmed public repository and this checkout remote are rhuss/aprofile;
     the clone command still names cc-deck/aprofile.
   status: collected
+- id: UF-3
+  source: aprofile
+  kind: doc-drift
+  locations:
+  - ref: README.md:7
+    quote: aprofile add takes the two parts as separate words
+  - ref: internal/cli/output.go:131-143
+  - ref: internal/cli/add.go:73-75
+  summary: README says aprofile add takes the harness and name as two words, but the
+    CLI rejects the two-argument form and requires <harness>/<name>
+  evidence: profileRefArgs rejects two bare words with a hint to use the slash form;
+    add uses profileRefArgs
+  status: collected
+- id: UF-4
+  source: aprofile
+  kind: doc-drift
+  locations:
+  - ref: README.md:100
+    quote: release packaging is not included in this baseline
+  - ref: .goreleaser.yaml:12-49
+  - ref: .github/workflows/release.yml:1-28
+  summary: README says release packaging is not included, but the repository ships
+    GoReleaser builds, archives, checksums, and a Homebrew formula
+  evidence: goreleaser config and release workflow build darwin/linux archives and
+    publish to rhuss/homebrew-tap
+  status: collected
+- id: UF-5
+  source: aprofile
+  kind: doc-drift
+  locations:
+  - ref: README.md:3-5
+    quote: each keep their login, settings and history in a single directory
+  - ref: docs/README.md:21-22
+  summary: README says every harness keeps login, settings, and history in a single
+    directory; OpenCode uses the XDG base set of directories
+  evidence: docs/README.md lists the XDG base set for OpenCode; opencode.yaml configures
+    those locations
+  status: collected
+- id: UF-6
+  source: aprofile
+  kind: missing-doc
+  locations:
+  - ref: docs/README.md:193
+  summary: 'docs/README.md understates the doctor information findings: it omits ignored
+    hook sets at share level all and the kept store of a deleted group'
+  evidence: internal/doctor/doctor.go implements both information findings
+  status: collected
+- id: UF-7
+  source: aprofile
+  kind: stale-reference
+  locations:
+  - ref: specs/003-history-groups/spec.md:502-503
+  summary: Spec 003 says the user guide lives on an unmerged branch, but the guide
+    is committed in-tree at this revision
+  evidence: docs/guide is part of the repository at the pinned commit
+  status: collected
+- id: UF-8
+  source: aprofile
+  kind: missing-doc
+  locations:
+  - ref: docs/README.md
+  summary: docs/README.md no longer states the concurrent-resume caveat that spec
+    002 says it documents; the limit now rests on the spec alone
+  evidence: share-levels page cites specs/002 for the concurrency limit because the
+    doc dropped it
+  status: collected
+- id: UF-9
+  source: aprofile
+  kind: stale-reference
+  locations:
+  - ref: internal/doctor/doctor.go:1-10
+  summary: The doctor package comment describes an older finding set than the code
+    implements
+  evidence: package comment lags the finding list in doctor.go
+  status: collected
