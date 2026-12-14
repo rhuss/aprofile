@@ -97,11 +97,12 @@ IDE extensions write lock files into the config dir of the session that started 
 | `aprofile add <harness>/<name>` | Create a profile. Flags: `--share`, `--group`, `--hook-sets`, `--exclude-hook-sets`, `--model`, `--endpoint`, `--auth-kind`, `--auth-key`, `--env`, `--env-literal`, `--color`, `--icon`, `--label`, `--primary`, `--herdr-agent`, `--adopt`. |
 | `aprofile list` | List profiles grouped by harness (`--json` for a stable schema). |
 | `aprofile show <harness>/<name>` | Show one profile: its share level, every config-dir entry with its treatment and reason, hook sets, and whether it has credentials (never the values): credential files in the config dir, whether each auth reference resolves now, and the exec hook's `auth-status` answer, which covers logins kept in the macOS Keychain. |
-| `aprofile edit <harness>/<name>` | Change a profile's fields. `--share` applies a level change and `--group <group>` or `--no-group` a history group change, each with `--dry-run` and `--yes`. |
+| `aprofile edit <harness>/<name>` | Change a profile's fields. `--share` applies a level change and `--group <group>` or `--no-group` a history group change, each with `--dry-run` and `--yes`. `--export-to <target>` (repeatable) sets the complete list of export targets and `--unset-export-to` clears it; neither is written into any target until the next `sync`. |
 | `aprofile group list\|show\|create\|delete` | Manage history groups (`--json`; `delete --purge` also removes the store). |
 | `aprofile rename <harness>/<name> <new-name>` | Rename a profile, moving its file, config dir and imported credential files together (references into that dir follow). Refused while the profile runs; where aprofile cannot check that, it asks first. `--force` skips both. |
 | `aprofile remove <harness>/<name>` | Remove a profile. `--purge` also deletes its config dir and the credential files `import` copied for it (after confirmation). |
-| `aprofile sync` | Write one wrapper per profile, prepare each config dir for its share level, place hook sets, publish the registry, and manage the PATH block. Idempotent. Removes temp entries (`.aprofile-tmp-*`, `.aprofile-new-*`) an interrupted aprofile write left in a config dir once they (and, for a directory, everything in it) are older than a minute, and counts each removal as a change; an entry that an interrupted directory swap left only in its `.<entry>.aprofile-new-*-old` temp is renamed back instead, and a temp entry it cannot remove or restore is a problem. The summary counts problems (`0 changes, 2 problems (see above)`); a run with problems is never reported as up to date. `--fix-links` repairs leaking links, `--relink` restores links a harness replaced with a real file. |
+| `aprofile sync` | Write one wrapper per profile, prepare each config dir for its share level, place hook sets, publish the registry, and manage the PATH block. Idempotent. Removes temp entries (`.aprofile-tmp-*`, `.aprofile-new-*`) an interrupted aprofile write left in a config dir once they (and, for a directory, everything in it) are older than a minute, and counts each removal as a change; an entry that an interrupted directory swap left only in its `.<entry>.aprofile-new-*-old` temp is renamed back instead, and a temp entry it cannot remove or restore is a problem. The summary counts problems (`0 changes, 2 problems (see above)`); a run with problems is never reported as up to date. `--fix-links` repairs leaking links, `--relink` restores links a harness replaced with a real file. After the registry write it runs every configured export target (see below), a no-op sync included; `--dry-run` runs none. `--export <target>` runs only that target and never limits what the sync rebuilds. |
+| `aprofile export <target>` | Print the export document a sync would send that target: a versioned JSON of the profiles marked for it (nothing else), for any target name, configured or not. Pipe it to an adapter, or use it to inspect what the launcher integration will see. |
 | `aprofile login <harness>/<name>` | Run the harness's own login flow with the profile's environment: the definition's `login_command` (`claude auth login`, `codex login`, `opencode auth login`; pi starts a session where you run `/login`), or the exec hook's `login` operation when the definition declares one. Before the flow starts, it places the launch settings the profile folder carries, as `sync` does, and names each change (a replaced entry of your own by name, never its value); when they cannot be placed, the login does not start and the error names the problem and `aprofile sync`. |
 | `aprofile copy <h>/<n> <h>/<n>` | Copy a profile within or across harnesses, converting MCP servers. `--overwrite` replaces an existing target's copied parts: it backs up what it replaces under `<data dir>/backups/` and asks first, and in a non-interactive run it requires `--yes` and exits with code 3 without it. `--adopt` reuses a leftover config dir; `--auth-key env:NAME` supplies the key a cross-harness target's auth kind needs. The target is in no history group unless `--group` names one of its harness; copy never carries history. |
 | `aprofile mcp list <h>/<n>` / `mcp copy <from> <to> [server...]` | Inspect or copy MCP servers. |
@@ -110,7 +111,7 @@ IDE extensions write lock files into the config dir of the session that started 
 | `aprofile settings pull <h>/<n> [key...]` | Refresh a `content` profile's settings from the default setup (merge, or `--replace`). |
 | `aprofile hook-sets list\|show\|import\|reapply` | Manage the hook-set library. |
 | `aprofile help sharing` | The share-level guide in the terminal. |
-| `aprofile registry path` | Print the registry location. Each registry entry carries `harness`, `name`, `label`, `color`, `icon`, `auth_kind`, `model` (the profile's configured model, `""` when unset; added at format version 1), `primary`, `config_dir`, `wrapper_path`, `share` and `history_group`. |
+| `aprofile registry path` | Print the registry location. Each registry entry carries `harness`, `name`, `label`, `color`, `icon`, `auth_kind`, `model` (the profile's configured model, `""` when unset; added at format version 1), `primary`, `config_dir`, `wrapper_path`, `share`, `history_group`, and additively `export_to`, `yolo` and `flavors` (`name`, `label` and the effective `yolo` each; spec 008). |
 | `aprofile import cc-deck` | One-time import of existing cc-deck profiles (never modifies cc-deck files). The report, `--dry-run` included, names each credential file it copies from outside cc-deck's own folders (path only). A cc-deck `backend` maps to environment variables through the harness definition's `backends` block; a profile with a backend the definition does not declare is skipped. |
 | `aprofile doctor` | Check for configuration problems (see below). |
 | `aprofile ui` | Browse and edit profiles interactively. |
@@ -120,6 +121,34 @@ Every operation is available as a non-interactive command. The interactive UI is
 Only `sync` writes or removes wrappers. After `add`, `edit`, `rename`, `copy`, `remove` or `import`, the affected wrappers are stale until the next `sync`; `list`, `show` and `doctor` report them as such. After `remove` or `rename` the old wrapper stays on `PATH` until the next `sync` removes it, and both commands say so. `list` prints one line about wrappers that carry the aprofile marker but belong to no profile, and `doctor` reports each of them as a problem with the fix `aprofile sync`.
 
 Wrapper names (`<wrapper_prefix>-<name>`) are unique: `add`, `rename`, `copy` and `import` refuse a profile whose wrapper name another profile already has and name that profile. Two harness definitions that declare the same `wrapper_prefix` are reported as a definition error.
+
+## Export targets
+
+Profiles can push to tools that read Corgi-style account inventories, and to anything else that
+can consume a document from stdin. A profile is marked with one or more target names
+(`aprofile edit <harness>/<name> --export-to <target>`), and `settings.yaml` maps each name to
+the command that does the pushing, as an argument array:
+
+```yaml
+exports:
+  corgi:
+    - /absolute/path/to/corgi-extensions/bin/corgi-aprofile-export
+```
+
+After every registry write of a `sync` (a no-op sync included; a `--dry-run` never), aprofile
+runs every configured target once, feeding it a versioned JSON document of the profiles marked
+for it: identity, label, absolute config dir and wrapper path, the profile's yolo, and each
+flavor's name, label and effective yolo (the wrapper applies the flavor itself through
+`APROFILE_FLAVOR`). The document is deterministic, carries no secrets and no fields a target
+must not see, and `aprofile export <target>` prints exactly the bytes the automatic run sends.
+aprofile attaches no meaning to a target name and ships no target command; the adapter that
+translates the document into a tool's own format lives with that tool's glue (the Corgi adapter
+in corgi-extensions is the first). Commands that fail, cannot start or hang (30-second
+timeout) print a warning naming the target and never change the aprofile command's exit
+status; the other targets still run. `aprofile sync --export <target>` runs one target by
+hand, and `doctor` reports markers without a configured command and malformed `exports`
+entries. The full contract, for adapter authors, is
+`specs/008-corgi-account-inventory/contracts/export-targets.md`.
 
 ## Secret references
 
@@ -190,7 +219,7 @@ Two alternatives need no hook set:
 
 ## doctor
 
-`aprofile doctor` (with `--json`) checks: the bin dir is on `PATH`; wrapper shadowing by a same-named executable earlier on `PATH`; stale or missing wrappers; missing harness binaries; unclassified config-dir entries (aprofile's own temp entries from an interrupted write are not entries and are never reported); state or credentials entries that are links; linked entries a harness replaced with a real file; managed hook entries edited by hand; hook sets that are referenced but missing, and scripts they reference that do not exist; deprecated `shared` rules and catch-all rules in user definitions; invalid definitions and hook sets; references that cannot be resolved now; a declared exec hook that is not on `PATH` (once per harness); a failing exec-hook `env` operation; the exec-hook `auth-status` result where a hook implements it; wrappers that carry the aprofile marker but belong to no profile (fix: `aprofile sync`); a profile whose auth kind its harness definition does not declare; a model or endpoint on a harness that cannot carry it; a profile folder whose placed launch entries are stale (fix: `aprofile sync`); and launch entries in a settings file that aprofile did not place (fix: remove the entry or set it on the profile). As information it reports whether each profile folder is self-contained and names each wrapper-only setting with its reason, and it lists `content` profiles whose settings differ from the default setup, seeded mixed-file keys that differ from the default setup, undeclared mixed-file keys of the default setup (once per harness, names only, never values), `$HOME` escapes, and default-setup entries that no profile borrows because they are unclassified. Each finding names the affected profile, if any, its severity (`problem` or `info`) and a fix. The exit status counts problems only.
+`aprofile doctor` (with `--json`) checks: the bin dir is on `PATH`; wrapper shadowing by a same-named executable earlier on `PATH`; stale or missing wrappers; missing harness binaries; unclassified config-dir entries (aprofile's own temp entries from an interrupted write are not entries and are never reported); state or credentials entries that are links; linked entries a harness replaced with a real file; managed hook entries edited by hand; hook sets that are referenced but missing, and scripts they reference that do not exist; deprecated `shared` rules and catch-all rules in user definitions; invalid definitions and hook sets; references that cannot be resolved now; a declared exec hook that is not on `PATH` (once per harness); a failing exec-hook `env` operation; the exec-hook `auth-status` result where a hook implements it; wrappers that carry the aprofile marker but belong to no profile (fix: `aprofile sync`); a profile whose auth kind its harness definition does not declare; a model or endpoint on a harness that cannot carry it; a profile folder whose placed launch entries are stale (fix: `aprofile sync`); launch entries in a settings file that aprofile did not place (fix: remove the entry or set it on the profile); a profile marked for an export target that settings do not configure and an `exports` entry that is not an argument array (fix: add or correct the `exports.<name>` entry). As information it reports whether each profile folder is self-contained and names each wrapper-only setting with its reason, and it lists `content` profiles whose settings differ from the default setup, seeded mixed-file keys that differ from the default setup, undeclared mixed-file keys of the default setup (once per harness, names only, never values), `$HOME` escapes, and default-setup entries that no profile borrows because they are unclassified. Each finding names the affected profile, if any, its severity (`problem` or `info`) and a fix. The exit status counts problems only.
 
 ## Platforms
 

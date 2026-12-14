@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -38,6 +40,90 @@ type Settings struct {
 	// DefaultShare is the share level of new profiles (FR-007): all, content or
 	// none. Empty means the built-in default, content.
 	DefaultShare string `yaml:"default_share,omitempty"`
+	// Exports maps each export target name to its command as an argument array
+	// (spec 008, FR-002), never a shell string. Loaded leniently, entry by entry:
+	// one whose value is not an argument array becomes an ExportProblems line and a
+	// skipped target (FR-010), because every aprofile command reads settings and a
+	// malformed entry must not fail them (research R3). Set by LoadSettings only.
+	Exports map[string]yaml.Node `yaml:"exports,omitempty"`
+
+	// ExportProblems names the malformed exports entries LoadSettings found
+	// (spec 008, FR-010b). Reported by doctor; never a load error.
+	ExportProblems []string `yaml:"-"`
+	// exportCommands holds the decoded valid entries; exportInvalid holds the
+	// malformed ones by name (reason without the settings prefix). Both are
+	// filled by normalizeExports at load time.
+	exportCommands map[string][]string
+	exportInvalid  map[string]string
+}
+
+// normalizeExports decodes every exports entry into an argument array and
+// collects the failures (spec 008, research R3). Called by LoadSettings only,
+// so a program-built Settings simply has no targets until the next load.
+func (s *Settings) normalizeExports() {
+	if len(s.Exports) == 0 {
+		return
+	}
+	s.exportCommands = make(map[string][]string, len(s.Exports))
+	s.exportInvalid = make(map[string]string, len(s.Exports))
+	for name, node := range s.Exports {
+		// The target-name rule first (review round 3): an empty or
+		// whitespace-bearing key can never match a valid marker, so the entry
+		// is malformed, not a runnable target.
+		if name == "" || strings.ContainsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+			reason := "invalid target name: a target name must be non-empty without whitespace or control characters"
+			s.exportInvalid[name] = reason
+			s.ExportProblems = append(s.ExportProblems, fmt.Sprintf("exports.%s: %s", name, reason))
+			continue
+		}
+		var argv []string
+		if err := node.Decode(&argv); err != nil || len(argv) == 0 {
+			reason := "expected a list of arguments (an argv array, never a shell string)"
+			s.exportInvalid[name] = reason
+			s.ExportProblems = append(s.ExportProblems, fmt.Sprintf("exports.%s: %s", name, reason))
+			continue
+		}
+		s.exportCommands[name] = argv
+	}
+	sort.Strings(s.ExportProblems)
+}
+
+// ExportNames returns the configured export target names whose command decoded,
+// sorted, so target runs and reports are deterministic (spec 008, FR-002).
+func (s *Settings) ExportNames() []string {
+	names := make([]string, 0, len(s.exportCommands))
+	for n := range s.exportCommands {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// ExportCommand returns the argument array of a configured target and whether
+// it is configured (spec 008, FR-002). The argv is returned verbatim; the runner
+// appends nothing.
+func (s *Settings) ExportCommand(name string) ([]string, bool) {
+	argv, ok := s.exportCommands[name]
+	return argv, ok
+}
+
+// ExportInvalidNames returns the names whose exports entry is malformed,
+// sorted, so a run can warn about them in a deterministic order (spec 008,
+// FR-010b: at run time a malformed entry is a warned, skipped target).
+func (s *Settings) ExportInvalidNames() []string {
+	names := make([]string, 0, len(s.exportInvalid))
+	for n := range s.exportInvalid {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// ExportInvalidProblem returns why name's exports entry is malformed and
+// whether it is (the doctor line's reason, without the settings prefix).
+func (s *Settings) ExportInvalidProblem(name string) (string, bool) {
+	reason, ok := s.exportInvalid[name]
+	return reason, ok
 }
 
 // BuiltinDefaultShare is the share level new profiles get when settings.yaml does
@@ -220,6 +306,7 @@ func LoadSettings(configDir string) (*Settings, error) {
 	if err := validBinDir(s.BinDir); err != nil {
 		return nil, fmt.Errorf("settings %s: %w", path, err)
 	}
+	s.normalizeExports()
 	return &s, nil
 }
 

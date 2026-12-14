@@ -274,3 +274,12 @@ Out-of-scope ideas captured from reviews and conversations, waiting for a brains
 - **Summary**: The telemetry endpoint is a free string, so a URL with embedded user:pass credentials would land in the profile-private settings.json.
 
 > V1 defers secret-bearing params; the ref/literal question the spec defers should also cover endpoint URLs when it is picked up.
+
+### doctor-duplicated-settings-load
+
+- **Source**: deep-review
+- **Date**: 2026-12-13
+- **Reference**: 008-corgi-account-inventory
+- **Summary**: doctor.Run re-loads settings.yaml although its only CLI caller (runDoctor) already holds the loaded settings from newApp, keeping an unreachable error branch for library callers.
+
+> Passing the loaded *config.Settings (as doctor already takes set and store) would remove the double load and the dead branch; revisit if doctor grows more settings-dependent checks.

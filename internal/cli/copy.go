@@ -458,6 +458,9 @@ func applySameHarnessSettings(target, src *profile.Profile, f *copyFlags) {
 	// Spec 007 FR-023: the same harness takes the same flavors and yolo.
 	target.Yolo = src.Yolo
 	target.Flavors = cloneFlavors(src.Flavors)
+	// Spec 008 key entity rule: the export marker is a target fact, not a harness
+	// fact, so it carries on every copy.
+	target.ExportTo = append([]string(nil), src.ExportTo...)
 	// Primary is not carried; an overwritten target keeps its own primary flag.
 }
 
@@ -567,6 +570,9 @@ func applyCrossHarnessSettings(target, src *profile.Profile, dstDef *harness.Def
 	target.Label = pick(f.label, src.Label)
 	target.Color = pick(f.color, src.Color)
 	target.Icon = pick(f.icon, src.Icon)
+	// Spec 008 key entity rule: the export marker is a target fact, not a harness
+	// fact, so it carries on every copy, new or overwritten.
+	target.ExportTo = append([]string(nil), src.ExportTo...)
 	if auth.set {
 		target.AuthKind = auth.kind
 		target.AuthRefs = auth.refs

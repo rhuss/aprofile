@@ -42,6 +42,13 @@ unaffected. Profiles without a stored level are published as `all`.
 from the profile store, `""` when unset) was added additively at `format_version` 1, after
 `auth_kind`; a reader that ignores unknown fields is unaffected.
 
+**Addition (spec 008, `specs/008-corgi-account-inventory`)**: `export_to` (the profile's export
+target names, sorted, empty array when none), `yolo` (the profile's full-bypass setting) and
+`flavors` (the profile's named launch variants, each `{name, label, yolo}` with the effective
+yolo, sorted by name, empty array when none) were added additively at `format_version 1`, after
+`history_group`; a reader that ignores unknown fields is unaffected. Labels and names only: no
+model, effort, environment, endpoint, auth or secret value ever appears in these fields.
+
 ## Omarchy export (opt-in, FR-031)
 
 Written only on `aprofile registry export --format omarchy`, one file per provider at

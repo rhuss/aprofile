@@ -1,7 +1,16 @@
 <!--
 Sync Impact Report
 - Version change: (unversioned template) → 1.0.0 → 1.0.1 → 1.0.2 → 1.0.3 → 1.0.4 → 1.1.0 → 1.2.0
-  → 2.0.0 → 2.1.0 → 2.1.1
+  → 2.0.0 → 2.1.0 → 2.1.1 → 2.2.0
+- 2.2.0 (MINOR, spec 008-corgi-account-inventory FR-012): Principle V is expanded for export
+  targets. Profiles gain an `export_to` marker, settings map target names to commands, and
+  after every registry rewrite aprofile runs the commands the user enabled, feeding each a
+  versioned export document of the profiles marked for it. User-enabled export targets may run
+  commands that write into herdr, corgi or cc-deck; running them is the configured command's
+  doing. aprofile's own code stays pull-only: it ships no target command, knows no target's
+  data format and attaches no semantics to a target name.
+  Modified principles: V (title unchanged). Added/removed sections: none.
+  Follow-up: none.
 - 2.1.1 (PATCH, spec 006-profile-features FR-018): Principle II's launch-entry
   parenthetical now names feature-placed entries alongside the launch variables, key
   command and provider `auth` block ("the launch variables, key command, provider
@@ -225,6 +234,12 @@ Rationale: wrappers that embed secrets are a stated failure, and generated files
 - Integration with herdr, corgi and cc-deck is pull-only: aprofile publishes a machine-readable
   registry and a neutral env contract (`APROFILE_*`). aprofile MUST NOT require changes in those
   tools, and MUST NOT import from or write into them.
+- Export targets are the push exception, and the user's: commands the user enables in settings
+  may run after every registry rewrite and may write into those tools; running them is the
+  configured command's doing, not aprofile's (spec 008). aprofile's own code stays pull-only:
+  it ships no target command, knows no target's data format and attaches no semantics to a
+  target name; it only feeds each configured command a versioned document of the profiles
+  marked for it.
 - The registry format and env contract are public interfaces: breaking changes require a
   versioned format and a migration note.
 
@@ -293,4 +308,4 @@ Rationale: a bug in this tool damages live accounts; tests are the only safe pla
 - Compliance is reviewed at each spex gate and in code review. Violations are either fixed or
   recorded as justified exceptions in the plan's Complexity Tracking section.
 
-**Version**: 2.1.1 | **Ratified**: 2026-11-02 | **Last Amended**: 2026-12-12
+**Version**: 2.2.0 | **Ratified**: 2026-11-02 | **Last Amended**: 2026-12-13
