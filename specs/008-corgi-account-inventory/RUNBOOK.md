@@ -176,7 +176,7 @@ jq '.' "$T/target/document.json" && grep -c scratch "$T/target/document.json"; t
 ```
 
 **What you should see:** One profile, `claude/work`, with a `flavors` entry named `deep`
-whose `label` is `Work · deep`; the printed `0` confirms `claude/scratch` never reached the
+whose `label` is `deep · work` (flavor first); the printed `0` confirms `claude/scratch` never reached the
 document; `yolo` is `false`; the flavor entry has no `model`.
 
 **If you see something else:** `"flavors": null` or a missing `wrapper_path` means the shape

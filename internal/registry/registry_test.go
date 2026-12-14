@@ -205,8 +205,8 @@ func TestRegistryEntryExtension(t *testing.T) {
 			ExportTo: []string{"herdr", "corgi", "corgi"},
 			Yolo:     true,
 			Flavors: []registry.RegFlavor{
-				{Name: "quick", Label: "Work · quick", Yolo: true},
-				{Name: "deep", Label: "Work · deep", Yolo: true},
+				{Name: "quick", Label: "quick · Work", Yolo: true},
+				{Name: "deep", Label: "deep · Work", Yolo: true},
 			},
 		},
 	}
@@ -215,7 +215,7 @@ func TestRegistryEntryExtension(t *testing.T) {
 		t.Fatal(err)
 	}
 	str := string(data)
-	for _, want := range []string{`"export_to"`, `"yolo": true`, `"flavors"`, `"name": "deep"`, `"name": "quick"`, `"label": "Work · deep"`} {
+	for _, want := range []string{`"export_to"`, `"yolo": true`, `"flavors"`, `"name": "deep"`, `"name": "quick"`, `"label": "deep · Work"`} {
 		if !strings.Contains(str, want) {
 			t.Errorf("marshal lacks %s:\n%s", want, data)
 		}
@@ -251,8 +251,8 @@ func TestRegistryEntryExtension(t *testing.T) {
 		ExportTo: []string{"corgi", "herdr"},
 		Yolo:     true,
 		Flavors: []registry.RegFlavor{
-			{Name: "deep", Label: "Work · deep", Yolo: true},
-			{Name: "quick", Label: "Work · quick", Yolo: true},
+			{Name: "deep", Label: "deep · Work", Yolo: true},
+			{Name: "quick", Label: "quick · Work", Yolo: true},
 		},
 	}}
 	other, err := registry.Marshal(rev)

@@ -171,8 +171,8 @@ func TestDocumentShape(t *testing.T) {
 	}
 	// The flavor label is derived (contracts/export-targets.md): profile display
 	// label plus the flavor name.
-	if flavorList[0].Label != "Work · deep" {
-		t.Errorf("deep label = %q, want \"Work · deep\"", flavorList[0].Label)
+	if flavorList[0].Label != "deep · Work" {
+		t.Errorf("deep label = %q, want \"deep · Work\"", flavorList[0].Label)
 	}
 }
 
