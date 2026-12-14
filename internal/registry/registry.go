@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 
 	"github.com/rhuss/aprofile/internal/config"
@@ -44,6 +45,39 @@ type Entry struct {
 	// HistoryGroup is the profile's history group (feature 003, FR-024), empty for
 	// an isolated profile. Added additively at format_version 1.
 	HistoryGroup string `json:"history_group"`
+	// ExportTo names the export targets the profile is marked for (spec 008,
+	// FR-011), sorted with duplicates collapsed, empty when none. Added additively
+	// at format_version 1.
+	ExportTo []string `json:"export_to"`
+	// Yolo is the profile's full-bypass setting (spec 007 FR-001, surfaced in the
+	// registry by spec 008 FR-011). Added additively at format_version 1.
+	Yolo bool `json:"yolo"`
+	// Flavors are the profile's named launch variants as pull-readers list them
+	// (spec 008 FR-011), each with its effective yolo. Sorted by name. Added
+	// additively at format_version 1.
+	Flavors []RegFlavor `json:"flavors"`
+}
+
+// RegFlavor is one flavor of a registry entry (spec 008, FR-011). Exported: the
+// entry type is a public interface.
+type RegFlavor struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+	Yolo  bool   `json:"yolo"`
+}
+
+// Equal reports whether two entries carry the same data. Spec 008's additive
+// fields made Entry a struct with slices, so == no longer works; sync compares
+// old and new entries to decide update against unchanged. slices.Equal holds
+// nil and empty equal, so an entry read from a pre-008 registry (that lacks the
+// fields) equals one written with empty marker, yolo and flavors.
+func (e Entry) Equal(other Entry) bool {
+	return e.Harness == other.Harness && e.Name == other.Name && e.Label == other.Label &&
+		e.Color == other.Color && e.Icon == other.Icon && e.AuthKind == other.AuthKind &&
+		e.Model == other.Model && e.Primary == other.Primary && e.ConfigDir == other.ConfigDir &&
+		e.WrapperPath == other.WrapperPath && e.Share == other.Share &&
+		e.HistoryGroup == other.HistoryGroup && e.Yolo == other.Yolo &&
+		slices.Equal(e.ExportTo, other.ExportTo) && slices.Equal(e.Flavors, other.Flavors)
 }
 
 // Marshal renders the registry JSON deterministically: entries sorted by
@@ -57,6 +91,9 @@ func Marshal(entries []Entry) ([]byte, error) {
 		}
 		return sorted[i].Name < sorted[j].Name
 	})
+	for i := range sorted {
+		sorted[i].normalizeExtension()
+	}
 	if sorted == nil {
 		sorted = []Entry{}
 	}
@@ -86,6 +123,38 @@ func Write(path string, entries []Entry) (changed bool, err error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// normalizeExtension sorts and de-duplicates the additive extension fields
+// (spec 008, FR-011), so the registry document is deterministic whatever the
+// caller passed, exactly as the profile store normalizes the same lists. The
+// lists are rebuilt, never sorted in place: a struct copy still shares slice
+// backing arrays, and serializing must not rewrite the caller's data.
+func (e *Entry) normalizeExtension() {
+	if len(e.ExportTo) == 0 {
+		e.ExportTo = []string{}
+	} else {
+		seen := map[string]bool{}
+		out := make([]string, 0, len(e.ExportTo))
+		for _, n := range e.ExportTo {
+			if !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+		sort.Strings(out)
+		e.ExportTo = out
+	}
+	if len(e.Flavors) == 0 {
+		e.Flavors = []RegFlavor{}
+		return
+	}
+	// A fresh slice here too (review round 3): sorting in place would reorder
+	// the caller's backing array, the same aliasing the ExportTo fix removed.
+	sorted := make([]RegFlavor, len(e.Flavors))
+	copy(sorted, e.Flavors)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
+	e.Flavors = sorted
 }
 
 // Read parses a registry file. A missing file yields an empty registry.

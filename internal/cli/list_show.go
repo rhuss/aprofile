@@ -59,6 +59,9 @@ type profileJSON struct {
 	// APROFILE_FLAVOR (flavor list --json shape). Neither lives in the folder.
 	Yolo    bool         `json:"yolo"`
 	Flavors []flavorJSON `json:"flavors"`
+	// Spec 008: the export targets the profile is marked for (FR-004), empty
+	// when none.
+	ExportTo []string `json:"export_to"`
 }
 
 type listJSON struct {
@@ -365,6 +368,11 @@ func runShow(cmd *cobra.Command, ref string, asJSON bool) error {
 	if def != nil {
 		printYoloAndFlavors(a, p, def, sj.FlavorNotes)
 	}
+	// Spec 008 FR-004: the export targets, so the marker is visible next to
+	// everything else (no line without a marker).
+	if len(p.ExportTo) > 0 {
+		fmt.Fprintf(a.out, "  export targets: %s\n", strings.Join(p.ExportTo, ", "))
+	}
 	if len(sj.Features) > 0 {
 		for i, f := range sj.Features {
 			label := "  features:       "
@@ -490,6 +498,8 @@ func (a *app) profileToJSON(p *profile.Profile, def *harness.Definition, ls laun
 
 		Yolo:    p.Yolo,
 		Flavors: flavorsToJSON(p),
+
+		ExportTo: append([]string{}, p.ExportTo...),
 	}
 	if def != nil {
 		// list does not call the auth-status hook (one hook call per profile would slow

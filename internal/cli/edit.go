@@ -33,6 +33,12 @@ func newEditCmd() *cobra.Command {
 	f.bind(cmd)
 	cmd.Flags().BoolVar(&f.noGroup, "no-group", false, "leave the profile's history group: its history becomes its own again (fresh and empty; the group's history is not changed)")
 	cmd.MarkFlagsMutuallyExclusive("group", "no-group")
+	// Spec 008 FR-003: the export marker flags (edit only). StringArray, not
+	// StringSlice: target names are opaque data (FR-001), so a comma in a name
+	// must not split it into two markers (review round 3).
+	cmd.Flags().StringArrayVar(&f.exportTo, "export-to", nil, "export targets the profile is marked for (repeatable; the complete list)")
+	cmd.Flags().BoolVar(&f.unsetExportTo, "unset-export-to", false, "clear the profile's export target list")
+	cmd.MarkFlagsMutuallyExclusive("export-to", "unset-export-to")
 	cmd.Flags().BoolVar(&f.dryRun, "dry-run", false, "with --share, --group or --no-group: list the changes without making them")
 	cmd.Flags().BoolVar(&f.yes, "yes", false, "with --share, --group or --no-group: confirm changes that replace, move or set aside profile data (required off a terminal)")
 	return cmd
@@ -86,7 +92,7 @@ var editValueFlags = []string{
 	"--model", "--endpoint", "--auth-kind", "--auth-key", "--env", "--env-literal",
 	"--color", "--icon", "--label", "--primary", "--herdr-agent",
 	"--share", "--hook-sets", "--exclude-hook-sets", "--group", "--no-group",
-	"--yolo", "--no-yolo",
+	"--yolo", "--no-yolo", "--export-to", "--unset-export-to",
 }
 
 // anyProfileFlagChanged reports whether the user set any value flag on an edit.
@@ -95,7 +101,7 @@ func anyProfileFlagChanged(cmd *cobra.Command) bool {
 		"model", "endpoint", "auth-kind", "auth-key", "env", "env-literal",
 		"color", "icon", "label", "primary", "herdr-agent",
 		"share", "hook-sets", "exclude-hook-sets", "group", "no-group",
-		"yolo", "no-yolo",
+		"yolo", "no-yolo", "export-to", "unset-export-to",
 	} {
 		if cmd.Flags().Changed(name) {
 			return true
@@ -166,6 +172,10 @@ func applyEditForm(a *app, cmd *cobra.Command, p *profile.Profile, def *harness.
 			return !v.Yolo && p.Yolo
 		case "no-group":
 			return v.HistoryGroup == "" && p.HistoryGroup != ""
+		case "export-to", "unset-export-to":
+			// The form collects no export targets (spec 008 leaves the TUI out);
+			// a form edit must never silently clear the marker.
+			return false
 		default:
 			return true
 		}
@@ -259,6 +269,16 @@ func applyEditFields(a *app, cmd *cobra.Command, p *profile.Profile, def *harnes
 	}
 	if changed("no-yolo") && f.noYolo {
 		p.Yolo = false
+	}
+	// Spec 008 FR-003: --export-to sets the complete list; --unset-export-to
+	// clears it. The profile rule (non-empty without whitespace or control
+	// characters) is enforced by profile.Validate at save time, before anything
+	// is written.
+	if changed("export-to") {
+		p.ExportTo = f.exportTo
+	}
+	if changed("unset-export-to") && f.unsetExportTo {
+		p.ExportTo = nil
 	}
 	if changed("auth-kind") || changed("auth-key") {
 		if err := applyAuthEdit(p, def, f, changed); err != nil {

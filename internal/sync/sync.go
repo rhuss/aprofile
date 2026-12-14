@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/rhuss/aprofile/internal/config"
+	"github.com/rhuss/aprofile/internal/export"
 	"github.com/rhuss/aprofile/internal/harness"
 	"github.com/rhuss/aprofile/internal/history"
 	"github.com/rhuss/aprofile/internal/hooksets"
@@ -39,6 +40,14 @@ type Options struct {
 	Relink  bool
 	Confirm func(profileID string, steps []layer.Step) bool
 	Backup  func(harness, name string, paths []string) (string, error)
+	// ExportTarget, when set, runs only the named export target after the sync
+	// instead of every configured one (spec 008, FR-009; `sync --export`). It
+	// never limits what the sync rebuilds.
+	ExportTarget string
+	// ExportWarn receives one warning line per failed target run as it happens
+	// (spec 008, FR-007). Nil buffers nothing: the outcomes still land in
+	// Result.ExportRuns for `sync --json`.
+	ExportWarn func(string)
 }
 
 // Result is a structured report of what the sync did.
@@ -55,6 +64,10 @@ type Result struct {
 	Notes            []string // reported conditions that changed nothing (FR-018: unclassified/leaking links)
 	HookChanges      int      // managed hook entries placed or removed
 	LaunchChanges    int      // launch entries placed, restored or removed (spec 004)
+	// ExportRuns are the export targets' outcomes (spec 008). Deliberately not
+	// Problems: a failing target warns and never changes the exit status
+	// (FR-007, research R2).
+	ExportRuns []export.ExportRun
 	// Profiles is the per-profile plan (dry run) or outcome, sorted by profile id;
 	// it backs `sync --json` (FR-041).
 	Profiles []ProfilePlan
@@ -439,12 +452,17 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store, settings *
 			Share:       string(p.ShareLevel()),
 
 			HistoryGroup: p.HistoryGroup,
+			// Spec 008 FR-011: the additive fields pull-readers see, straight
+			// from the profile store.
+			ExportTo: p.ExportTo,
+			Yolo:     p.Yolo,
+			Flavors:  regFlavors(p),
 		}
 		regEntries = append(regEntries, entry)
 		switch old, ok := oldByID[p.ID()]; {
 		case !ok:
 			pp.Registry = ActionAdd
-		case old != entry:
+		case !old.Equal(entry): // Entry holds slices since spec 008; == no longer works
 			pp.Registry = ActionUpdate
 		default:
 			pp.Registry = ActionUnchanged
@@ -533,6 +551,15 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store, settings *
 	// PATH management.
 	res.Path = EnsurePath(paths.BinDir, settings, opts.RemovePath, opts.DryRun)
 
+	// Spec 008 FR-006: after the registry write of a non-dry-run sync, every
+	// configured target runs, once per command, whether or not the rewrite
+	// changed anything. A dry run writes nothing and runs nothing; a run that
+	// failed before the registry write never got here. Outcomes, never problems
+	// (FR-007).
+	if !opts.DryRun {
+		res.ExportRuns = export.Run(settings, store, set, paths, opts.ExportTarget, opts.ExportWarn)
+	}
+
 	ids := make([]string, 0, len(plans))
 	for id := range plans {
 		ids = append(ids, id)
@@ -542,6 +569,25 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store, settings *
 		res.Profiles = append(res.Profiles, *plans[id])
 	}
 	return res, nil
+}
+
+// regFlavors turns the profile's flavors into registry entries: name, derived
+// label and effective yolo, the same values the export document carries
+// (spec 008 FR-011, research R8; FlavorLabel and FlavorYolo are the single
+// definitions both consumers share).
+func regFlavors(p *profile.Profile) []registry.RegFlavor {
+	if len(p.Flavors) == 0 {
+		return nil
+	}
+	out := make([]registry.RegFlavor, 0, len(p.Flavors))
+	for _, f := range p.Flavors {
+		out = append(out, registry.RegFlavor{
+			Name:  f.Name,
+			Label: p.FlavorLabel(f),
+			Yolo:  p.FlavorYolo(f),
+		})
+	}
+	return out
 }
 
 // stepPath is the profile-relative path of a step, or the given fallback.

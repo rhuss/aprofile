@@ -1,6 +1,6 @@
 # Brainstorm Overview
 
-Last updated: 2026-12-12
+Last updated: 2026-12-13
 
 ## Sessions
 
@@ -48,14 +48,10 @@ Last updated: 2026-12-12
 - Secret-bearing feature parameters (OTLP headers, auth) and the ref/literal distinction. (from #007)
 - `doctor` warnings for features depending on undocumented, version-dependent mechanisms. (from #007)
 - `features` interaction with `settings pull`. (from #007)
-- When Corgi's `accounts.json` differs from the adapter's last push: list what the push overwrites and push anyway, or refuse? (from #008)
-- Where the adapter keeps its last-push copy, and what the first push does without one. (from #008)
-- Shape of the export a target command receives on stdin (registry plus flavors and yolo). (from #008)
-- Does Corgi's preview pass a launch's `env` to the wrapper when it asks for the model? (from #008)
-- Whether export targets also run on a `sync` that changes nothing. (from #008)
 - Corgi's inventory has no version field and rejects unknown keys: raise forward compatibility with tals? (from #008)
 - Adapter language and install path in corgi-extensions. (from #008)
 - Before trying the Corgi export: rebuild debaser with tals/corgi#285. (from #008)
+- Optional nicety to mention to tals: an env-aware launcher preview would show a flavor's model. (from #008, optional)
 - What is the main job of `aprofile ui`: an overview, an editor, a launcher, or all three? (from #009)
 - Keep huh forms inside a redrawn full-screen view, or move to a Bubble Tea app with its own views? (from #009)
 - Should the UI run `sync` itself after a change, offer it as an action, or keep it manual? (from #009)

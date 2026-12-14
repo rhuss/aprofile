@@ -444,3 +444,94 @@ Resolved since 2026-12-11: removing or unmarking a profile removes its account t
 launches (launches made in Corgi no longer exist under `--readonly`); how Codex receives effort and
 yolo (spec 007, research R2); the spec split (spec 007 covers flavors and yolo; export targets and
 the adapter follow).
+
+---
+
+## Revisit: 2026-12-13
+
+The four export-target threads were settled (the author took all of Claude's proposals), and the
+launcher preview question was closed against the Corgi source.
+
+### Findings (source check, upstream corgi)
+
+- `src/providers/claude/launcher.ts`: for a wrapper account, the preview's `model()` builds its
+  client from the account env only (`vocabulary.config_env`), never a launch's `env`, and returns
+  `client.defaultFor(cwd)` with the source "Claude Code wrapper". `APROFILE_FLAVOR` is therefore
+  not set during the probe: every flavor row in the launcher shows the profile's base model. The
+  2026-12-12 decision (no models in the export) already made this the expected shape, and
+  per-launch models stay dropped (two translators would drift). Accepted. An env-aware preview is
+  a nicety to mention to tals, not a blocker.
+
+### New Approaches Considered
+
+The surviving options per thread:
+
+- **Drift policy:** warn and push anyway (destroys a deliberate override edit the moment the
+  warning scrolls past); push plus a backup of Corgi's file (a second file to manage for a rare,
+  deliberate case); refuse with a diff (chosen).
+- **Last-push copy:** inside the corgi-extensions clone (lost on a re-clone or move); beside
+  Corgi's `accounts.json` (a foreign file in Corgi's state dir); adapter-owned XDG state (chosen).
+- **Stdin shape:** the raw registry (sends unmarked profiles and secret references, both already
+  ruled out on 2026-12-11); a purpose-built export document (chosen).
+- **No-op sync:** run only when the export changed (needs a last-export record, contradicting the
+  2026-12-12 removal of records); run only when the registry changed (a registry diff, state where
+  bugs live); always run (chosen).
+
+### Updated Decision
+
+All four chosen, judged on simplicity, least surprise and debuggability. The 2026-12-12 decisions
+otherwise stand.
+
+1. **Drift: refuse.** When Corgi's `accounts.json` differs from the adapter's last push, the
+   adapter prints a per-account diff of what the push would overwrite, naming the `aprofile edit`
+   or `aprofile flavor` command that would adopt each change, and does not write. A hand-run
+   adapter call with `--force` pushes after printing the same diff. Reason: edits behind Corgi's
+   override are deliberate and meant to be adopted, the hook cannot prompt (stdin carries the
+   export), and refuse-then-reconcile makes data loss impossible without a loud path.
+2. **Last-push copy:** `~/.local/state/corgi-extensions/last-push.corgi.json`, one file per
+   target, sitting next to `~/.local/state/corgi/accounts.json` so debugging a drift means
+   diffing two adjacent readable files. The first push without a copy assumes no drift: it pushes,
+   records the baseline, and prints any account whose `dir` is an aprofile folder that it is
+   replacing (which covers the hand-added `private`). Drift detection starts from that baseline.
+3. **Stdin: a versioned, purpose-built export document.** Only the profiles marked for the
+   target, per profile `harness`, `name`, `label`, `config_dir`, `wrapper_path`, `yolo`, and
+   `flavors` with `name`, `label` and the effective `yolo` each:
+
+   ```json
+   {
+     "version": 1,
+     "target": "corgi",
+     "profiles": [
+       {
+         "harness": "claude", "name": "work", "label": "Work",
+         "config_dir": "/…/work", "wrapper_path": "/…/bin/claude-work",
+         "yolo": false,
+         "flavors": [{"name": "deep", "label": "Work · deep", "yolo": true}]
+       }
+     ]
+   }
+   ```
+
+   No secrets, color, icon, auth kind or share level; no model, effort or env, because the wrapper
+   applies those from the profile folder and the adapter writes `APROFILE_FLAVOR` itself. The
+   `version` field lets the document evolve without the strict-key problems Corgi's format has;
+   the `target` field makes a misconfigured hook diagnosable from the warning alone.
+4. **No-op sync: targets run.** Every command that rewrites the registry (including a `sync` that
+   rewrites identical content) pushes. No change-detection state anywhere in aprofile; an
+   identical push is exactly the no-drift case, so repeated pushes are idempotent. Cost: one
+   `corgi account refresh` per registry-rewriting command, quiet and local.
+
+Requirements deltas against 2026-12-12: the adapter bullet "keeps a copy of its last push and
+compares" gains the refuse policy, the `--force` path and the copy's location; the export-target
+bullet "a failing, slow or missing command warns" keeps a refused push in the warned set; the
+stdin bullet is now this document instead of "the export for that target's profiles"; the run
+condition is every registry rewrite, no-op syncs included.
+
+### Open Threads
+
+- Corgi's inventory has no version field and rejects unknown keys: a newer adapter against an
+  older Corgi fails whole. Raise forward compatibility with tals? (carried over)
+- Adapter language and install path in corgi-extensions. (carried over)
+- Before trying the Corgi export: rebuild debaser with tals/corgi#285. (carried over)
+- Optional nicety to mention to tals: an env-aware launcher preview would show a flavor's model.
+  (new, optional)

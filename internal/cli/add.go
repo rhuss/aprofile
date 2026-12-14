@@ -40,6 +40,9 @@ type profileFlags struct {
 	// Spec 007: the profile's yolo setting (add, edit).
 	yolo   bool
 	noYolo bool
+	// Spec 008 FR-003: the export marker (edit only).
+	exportTo      []string
+	unsetExportTo bool
 	// edit only: preview or confirm a share level change.
 	dryRun bool
 	yes    bool

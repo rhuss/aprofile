@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/rhuss/aprofile/internal/feature"
 	"github.com/rhuss/aprofile/internal/secret"
@@ -55,6 +56,11 @@ type Profile struct {
 	// Flavors are the profile's named launch variants, chosen per start with
 	// APROFILE_FLAVOR (spec 007 FR-003). Stored sorted by name.
 	Flavors []Flavor `yaml:"flavors,omitempty"`
+	// ExportTo names the export targets the profile is marked for (spec 008,
+	// FR-001), empty when it is exported nowhere. aprofile attaches no semantics
+	// to a target name; it is only looked up in settings. Stored sorted, duplicates
+	// collapsed, each name non-empty without whitespace or control characters.
+	ExportTo []string `yaml:"export_to,omitempty"`
 	// Features lists the profile's enabled features with their parameter values
 	// (spec 006, FR-009), stored sorted by feature id beside ExtraEnv. Values are
 	// validated at mutation time; an invalid stored value loads with a warning and
@@ -109,6 +115,8 @@ func (p *Profile) ShareLevel() Share {
 func (p *Profile) normalizeLists() {
 	p.HookSets = sortedUnique(p.HookSets)
 	p.ExcludeHookSets = sortedUnique(p.ExcludeHookSets)
+	// The export target marker is stored the same way (spec 008, FR-001).
+	p.ExportTo = sortedUnique(p.ExportTo)
 	// Flavors are stored sorted by name (spec 007 data-model.md).
 	sort.SliceStable(p.Flavors, func(i, j int) bool { return p.Flavors[i].Name < p.Flavors[j].Name })
 	p.NormalizeFeatures()
@@ -209,6 +217,24 @@ type ExtraEnvVar struct {
 	Name    string `yaml:"name"`
 	Value   string `yaml:"value"`
 	Literal bool   `yaml:"literal,omitempty"`
+}
+
+// FlavorYolo returns the effective yolo of a start that chose flavor f: the
+// flavor's explicit value when it sets one, else the profile's yolo (spec 008,
+// research R8; the wrapper renders the same rule, spec 007 FR-007).
+func (p *Profile) FlavorYolo(f Flavor) bool {
+	if f.Yolo != nil {
+		return *f.Yolo
+	}
+	return p.Yolo
+}
+
+// FlavorLabel returns the display label a launcher shows for a flavor: the
+// profile's display label plus the flavor name ("Work · deep", the shape
+// contracts/export-targets.md documents). One definition so the export
+// document and the registry entry can never drift (spec 008).
+func (p *Profile) FlavorLabel(f Flavor) string {
+	return p.DisplayLabel() + " · " + f.Name
 }
 
 // Flavor is a named set of overrides on top of the profile (spec 007). Every field
@@ -429,6 +455,15 @@ func (p *Profile) Validate() error {
 			if !NameValid(n) {
 				return fmt.Errorf("profile %s: hook set name %q must match ^[a-z][a-z0-9-]{0,62}[a-z0-9]$", p.ID(), n)
 			}
+		}
+	}
+	// Spec 008 FR-001: a target name is any non-empty string without whitespace
+	// or control characters, ASCII or Unicode (names reach aprofile's own
+	// terminal output, so a name must not carry escape sequences, and the rule
+	// is not spelled in ASCII alone). aprofile interprets nothing beyond that.
+	for _, n := range p.ExportTo {
+		if n == "" || strings.ContainsFunc(n, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+			return fmt.Errorf("profile %s: export target name %q must be non-empty without whitespace or control characters", p.ID(), n)
 		}
 	}
 	// Auth references accept only env:/file: (already enforced by Reference's

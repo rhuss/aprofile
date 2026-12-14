@@ -81,6 +81,21 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store) ([]Finding
 	// Installation-wide: the bin dir must be on PATH for wrappers to be found (FR-044).
 	findings = append(findings, pathFindings(paths.BinDir)...)
 
+	// Spec 008 FR-010: export configuration is doctor's business too. The
+	// settings are loaded leniently (a malformed exports entry never fails the
+	// load), so an unreadable settings.yaml is the only hard error here.
+	settings, settingsErr := config.LoadSettings(paths.ConfigDir)
+	if settingsErr != nil {
+		findings = append(findings, Finding{Message: "settings: " + settingsErr.Error(), Fix: "correct settings.yaml"})
+	} else {
+		for _, p := range settings.ExportProblems {
+			findings = append(findings, Finding{
+				Message: p + " (the target is skipped at run time)",
+				Fix:     "write the command as a list of arguments, one argv entry per line",
+			})
+		}
+	}
+
 	profiles, failures, err := store.List()
 	if err != nil {
 		return nil, err
@@ -99,6 +114,22 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store) ([]Finding
 
 	groups := history.NewManager(paths, set, store)
 	for _, p := range profiles {
+		// Spec 008 FR-010a: a marker whose target settings do not configure is a
+		// silent no-op (nothing runs for it), so it is a problem finding naming
+		// the settings entry to add. Reported for every profile, including one
+		// whose harness has no definition.
+		if settingsErr == nil {
+			for _, name := range p.ExportTo {
+				if _, ok := settings.ExportCommand(name); !ok {
+					findings = append(findings, Finding{
+						Profile:  p.ID(),
+						Severity: SeverityProblem,
+						Message:  fmt.Sprintf("marked for export target %q but settings.yaml has no exports.%s; the target never runs", name, name),
+						Fix:      fmt.Sprintf("add an exports.%s entry to settings.yaml, or clear the marker: aprofile edit %s --unset-export-to", name, p.ID()),
+					})
+				}
+			}
+		}
 		def, ok := set.Get(p.Harness)
 		if !ok {
 			findings = append(findings, Finding{Profile: p.ID(), Message: fmt.Sprintf("no definition for harness %q", p.Harness), Fix: "install the harness definition"})

@@ -14,6 +14,7 @@
 - [Share conversation history with a group](user/history-groups.md)
 - [Manage profiles](user/manage-profiles.md)
 - [Start a profile in named variants](user/flavors.md)
+- [Push profiles to an export target](user/export-targets.md)
 - [Troubleshoot profiles](user/troubleshooting.md)
 - [Register profiles with Corgi](user/corgi.md)
 
