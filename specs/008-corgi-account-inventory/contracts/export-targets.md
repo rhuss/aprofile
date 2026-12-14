@@ -24,7 +24,7 @@ Sent on the target command's stdin on every automatic run, and printed by
       "flavors": [
         {
           "name": "deep",
-          "label": "Work · deep",
+          "label": "deep · Work",
           "yolo": false
         }
       ]
@@ -45,7 +45,7 @@ Field rules (spec FR-005, [data-model.md](../data-model.md)):
 | `profiles[].wrapper_path` | absolute path of the exec-style wrapper; run it with the harness's arguments, including a per-run flavor selection via the `APROFILE_FLAVOR` environment variable |
 | `profiles[].yolo` | the profile's full-bypass setting; the wrapper applies it, the target need not pass it |
 | `profiles[].flavors[].name` | flavor name, `-`-separated lowercase; `APROFILE_FLAVOR=<name>` selects it on a start (the reserved name `default` selects no flavor) |
-| `profiles[].flavors[].label` | the flavor's display label |
+| `profiles[].flavors[].label` | the flavor's display label: the flavor name, then the profile's display label (`deep · Work`); flavor first, because a launcher truncates long labels and the flavor name is what tells a profile's flavor rows apart |
 | `profiles[].flavors[].yolo` | the flavor's effective yolo (explicit value, else the profile's); the wrapper applies it |
 
 Guarantees for adapters:

@@ -230,11 +230,13 @@ func (p *Profile) FlavorYolo(f Flavor) bool {
 }
 
 // FlavorLabel returns the display label a launcher shows for a flavor: the
-// profile's display label plus the flavor name ("Work · deep", the shape
-// contracts/export-targets.md documents). One definition so the export
-// document and the registry entry can never drift (spec 008).
+// flavor name, then the profile's display label ("deep · Work", the shape
+// contracts/export-targets.md documents). The flavor comes first because a
+// launcher truncates long labels, and the flavor name is the part that tells
+// a profile's flavor rows apart. One definition so the export document and
+// the registry entry can never drift (spec 008).
 func (p *Profile) FlavorLabel(f Flavor) string {
-	return p.DisplayLabel() + " · " + f.Name
+	return f.Name + " · " + p.DisplayLabel()
 }
 
 // Flavor is a named set of overrides on top of the profile (spec 007). Every field
