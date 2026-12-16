@@ -45,8 +45,10 @@ Names and signatures the tasks share.
   a missing file or key is an empty list, malformed JSON is the error, never a panic);
   `func ReadProfileEntries(def *harness.Definition, configDir string) ([]HookEntry, error)` (the
   same semantics for the profile's hook location);
-  `func ApplyingSets(lib map[string]*Set, p *profile.Profile) []*Set` (the loop `PlanHooks` uses
-  today with its `Applies` and `ValidateFor` guards; invalid sets are excluded);
+  `func ApplyingSets(def *harness.Definition, lib map[string]*Set, p *profile.Profile) ([]*Set,
+  []invalidSet)` (the loop `PlanHooks` uses today with its `Applies` and `ValidateFor` guards;
+  invalid sets are excluded from the applying list and returned for PlanHooks' reporting; the
+  definition parameter is what `ValidateFor` needs);
   `func Gaps(def *harness.Definition, defaultEntries, profileEntries []HookEntry, applying []*Set) []HookEntry`
   (uncovered default entries, deduplicated per triple, set bodies count as coverage; T014 adds a
   `declines []profile.Decline` parameter that silences declined entries, and the `shareFindings`

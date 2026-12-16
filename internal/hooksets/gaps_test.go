@@ -74,6 +74,11 @@ func TestReadDefaultEntries(t *testing.T) {
 			want: nil,
 		},
 		{
+			name: "whitespace-only file is an empty document",
+			json: "  \n",
+			want: nil,
+		},
+		{
 			name: "null key is an empty list",
 			json: `{"hooks": null}`,
 			want: nil,
@@ -329,6 +334,105 @@ bodies:
 // profileFor builds a profile of the gapdemo harness at a share level.
 func profileFor(name string, level profile.Share) *profile.Profile {
 	return &profile.Profile{Harness: "gapdemo", Name: name, Share: level}
+}
+
+// T018/T020: stale and moot classification (FR-009, data-model "Finding
+// kinds"): stale when the default setup no longer holds the entry, moot when it
+// is covered or the profile can no longer receive gaps; moot wins when both
+// match; an effective decline reports nothing; duplicates collapse.
+func TestIneffectiveDeclines(t *testing.T) {
+	def := gapDef(t)
+	rtk := hooksets.HookEntry{Event: "PreToolUse", Matcher: "Bash", Command: "rtk-hook"}
+	covered := hooksets.HookEntry{Event: "Stop", Command: "covered.sh"}
+
+	_, lib := library(t, map[string]string{
+		"cover": `name: cover
+bodies:
+  gapdemo:
+    Stop: [{ hooks: [{ command: covered.sh }] }]
+`,
+	})
+
+	cases := []struct {
+		name           string
+		defaults       []hooksets.HookEntry
+		profileEntries []hooksets.HookEntry
+		applying       []*hooksets.Set
+		declines       []profile.Decline
+		canReceive     bool
+		want           []hooksets.Ineffective
+	}{
+		{
+			name:       "effective decline reports nothing",
+			defaults:   []hooksets.HookEntry{rtk},
+			declines:   []profile.Decline{{Event: rtk.Event, Matcher: rtk.Matcher, Command: rtk.Command}},
+			canReceive: true,
+			want:       nil,
+		},
+		{
+			name:       "stale when the default setup lost the entry",
+			defaults:   []hooksets.HookEntry{rtk},
+			declines:   []profile.Decline{{Event: "Stop", Command: "gone.sh"}},
+			canReceive: true,
+			want:       []hooksets.Ineffective{{Decline: profile.Decline{Event: "Stop", Command: "gone.sh"}, Kind: "stale"}},
+		},
+		{
+			name:           "moot when the profile's location covers the entry",
+			defaults:       []hooksets.HookEntry{covered},
+			profileEntries: []hooksets.HookEntry{covered},
+			declines:       []profile.Decline{{Event: covered.Event, Command: covered.Command}},
+			canReceive:     true,
+			want:           []hooksets.Ineffective{{Decline: profile.Decline{Event: covered.Event, Command: covered.Command}, Kind: "moot"}},
+		},
+		{
+			name:       "moot when an applying set covers the entry",
+			defaults:   []hooksets.HookEntry{covered},
+			applying:   []*hooksets.Set{lib["cover"]},
+			declines:   []profile.Decline{{Event: covered.Event, Command: covered.Command}},
+			canReceive: true,
+			want:       []hooksets.Ineffective{{Decline: profile.Decline{Event: covered.Event, Command: covered.Command}, Kind: "moot"}},
+		},
+		{
+			name:       "moot when the profile can no longer receive gaps",
+			defaults:   []hooksets.HookEntry{rtk},
+			declines:   []profile.Decline{{Event: rtk.Event, Matcher: rtk.Matcher, Command: rtk.Command}},
+			canReceive: false,
+			want:       []hooksets.Ineffective{{Decline: profile.Decline{Event: rtk.Event, Matcher: rtk.Matcher, Command: rtk.Command}, Kind: "moot"}},
+		},
+		{
+			// data-model: a decline matching both the stale and moot conditions
+			// reports once, as moot (covered wins over the missing default entry).
+			name:           "moot wins over stale when both match",
+			profileEntries: []hooksets.HookEntry{covered},
+			declines:       []profile.Decline{{Event: covered.Event, Command: covered.Command}},
+			canReceive:     true,
+			want:           []hooksets.Ineffective{{Decline: profile.Decline{Event: covered.Event, Command: covered.Command}, Kind: "moot"}},
+		},
+		{
+			name:     "duplicate declines report once",
+			defaults: []hooksets.HookEntry{},
+			declines: []profile.Decline{
+				{Event: "Stop", Command: "gone.sh"},
+				{Event: "Stop", Command: "gone.sh"},
+			},
+			canReceive: true,
+			want:       []hooksets.Ineffective{{Decline: profile.Decline{Event: "Stop", Command: "gone.sh"}, Kind: "stale"}},
+		},
+		{
+			name:       "no declines, no findings",
+			defaults:   []hooksets.HookEntry{rtk},
+			canReceive: true,
+			want:       nil,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := hooksets.IneffectiveDeclines(def, tc.defaults, tc.profileEntries, tc.applying, tc.declines, tc.canReceive)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("IneffectiveDeclines = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
 }
 
 // T010: ShellQuote single-quotes values so a fix line pasted into a fresh shell

@@ -29,11 +29,6 @@ type HookEntry struct {
 	Command string
 }
 
-// same reports whether two entries are the same triple.
-func (e HookEntry) same(o HookEntry) bool {
-	return e.Event == o.Event && e.Matcher == o.Matcher && e.Command == o.Command
-}
-
 // ReadDefaultEntries reads the default setup's hook entries for a harness with an
 // event-groups hook location: every (event, matcher, command) triple of
 // def.DefaultPath(def.Hooks.File()) at key def.Hooks.Key(), deduplicated. A
@@ -52,7 +47,8 @@ func ReadProfileEntries(def *harness.Definition, configDir string) ([]HookEntry,
 
 // readEntries decodes one event-groups hook location: the file at path, key
 // def.Hooks.Key(). A harness without an event-groups hook location has no entry
-// triples (FR-004); a missing file or key is an empty list.
+// triples (FR-004); a missing file or key is an empty list. A whitespace-only
+// file is an empty document, as PlanHooks reads it.
 func readEntries(def *harness.Definition, path string) ([]HookEntry, error) {
 	if def.Hooks == nil || def.Hooks.Form != harness.HookFormEventGroups {
 		return nil, nil
@@ -63,6 +59,9 @@ func readEntries(def *harness.Definition, path string) ([]HookEntry, error) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, nil
 	}
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(data, &doc); err != nil {
