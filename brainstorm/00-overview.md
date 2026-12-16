@@ -1,6 +1,6 @@
 # Brainstorm Overview
 
-Last updated: 2026-12-13
+Last updated: 2026-12-16
 
 ## Sessions
 
@@ -15,6 +15,7 @@ Last updated: 2026-12-13
 | 008 | 2026-12-07 | corgi-account-inventory | active | - | [tals/corgi#270](https://github.com/tals/corgi/issues/270) |
 | 009 | 2026-12-12 | tui-polish | idea | - | - |
 | 010 | 2026-12-12 | flavor-tier-pins | idea | - | - |
+| 011 | 2026-12-16 | hook-gap-resolution | active | - | - |
 
 ## Open Threads
 
@@ -60,6 +61,10 @@ Last updated: 2026-12-13
 - Which `launch_clear` names a flavor may set (all but the model and endpoint variables?), and where a start flavor lives (profile, registry, `APROFILE_*` contract). (from #010)
 - Built-in Pi definition: declare `model_arg`, `flavor_model_arg` and `effort_arg` (`--model`, `--thinking`) and classify `agent/models.json` as owned. (from #010)
 - OpenCode model flavors through `OPENCODE_CONFIG_CONTENT` need `server.standalone: true`: document the recipe, add a flavor model variable to the definition, or warn when it is missing? (from #010)
+- Command syntax for addressing a hook entry on the decline and undo commands, and the fix lines `doctor` prints. (from #011)
+- Storage shape of a decline in the profile definition: which fields identify an entry. (from #011)
+- Stale declines: what happens when the default-setup entry behind a decline disappears. (from #011)
+- Whether the TUI edit form shows declines. (from #011)
 
 ## Parked Ideas
 
