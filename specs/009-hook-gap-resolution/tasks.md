@@ -104,7 +104,7 @@ finding's fix text names the decline command and the accept path.
   same event+matcher+command means covered (whoever placed it), a differing command or matcher is a
   different entry, an entry held by an applying set counts as covered, repeated default copies are
   one entry.
-- [ ] T007 [P] [US1] Failing doctor end-to-end tests in internal/doctor/doctor_gaps_test.go
+- [x] T007 [P] [US1] Failing doctor end-to-end tests in internal/doctor/doctor_gaps_test.go
   covering spec acceptance scenarios 1-5: gap reported per content profile, covered entry silent,
   changed command re-surfaces, `none`/`all` profiles, hook-location-less harnesses and files-form
   hook locations silent, diverged managed copy still reported as a gap, a malformed default or
@@ -114,10 +114,10 @@ finding's fix text names the decline command and the accept path.
 - [x] T008 [US1] Implement coverage evaluation and gap computation in internal/hooksets/gaps.go:
   default entries minus (profile hook-location entries, applying-set entries) per whole triple.
   Makes T006 pass.
-- [ ] T009 [US1] Wire the gap findings into `shareFindings` in internal/doctor/doctor.go: guard on
+- [x] T009 [US1] Wire the gap findings into `shareFindings` in internal/doctor/doctor.go: guard on
   `content` level and the event-groups form, severity info, message naming profile, event, matcher
   and command, additive `hook_gap` JSON field per contracts/cli.md. Makes T007 pass.
-- [ ] T010 [US1] Add the shared shell-quoting helper `ShellQuote` in internal/hooksets/gaps.go with
+- [x] T010 [US1] Add the shared shell-quoting helper `ShellQuote` in internal/hooksets/gaps.go with
   table tests in internal/hooksets/gaps_test.go (plain value, value with spaces, value with a
   single quote, value with `$` and backticks), and render the fix lines in
   internal/doctor/doctor.go: the full `aprofile hook-sets decline <id> --event ...
@@ -150,7 +150,7 @@ hook sets; a same-harness `copy` carries it and a cross-harness `copy` drops it 
 - [ ] T013 [US2] Implement `hook-sets decline <harness>/<name> --event <event> [--matcher <matcher>]
   --command <command>` in internal/cli/hooksets.go per contracts/cli.md (profile resolution like
   `reapply`, FR-005 refusals, sorted deduplicated write). Makes T011 pass.
-- [ ] T014 [US2] Extend `Gaps` in internal/hooksets/gaps.go with a `declines []profile.Decline`
+- [x] T014 [US2] Extend `Gaps` in internal/hooksets/gaps.go with a `declines []profile.Decline`
   parameter that silences exactly that profile's declined entries, and pass `p.DeclinedHooks` from
   `shareFindings` in internal/doctor/doctor.go (FR-006: placement untouched; a set still places a
   declined entry).
@@ -177,14 +177,14 @@ moot finding for the stranded decline.
 - [ ] T017 [P] [US3] Failing CLI tests for `hook-sets undecline` in internal/cli/hooksets_gaps_test.go:
   removes the decline and lets the gap return, refuses when no matching decline exists (naming what
   was searched), still works for a decline stranded by a level change.
-- [ ] T018 [P] [US3] Failing doctor tests for stale and moot findings in
+- [x] T018 [P] [US3] Failing doctor tests for stale and moot findings in
   internal/doctor/doctor_gaps_test.go: stale (default setup lost the entry), moot (entry covered by
   the location or an applying set), moot (profile can no longer receive gap findings, including a
   level change to `none`/`all`, US3 scenario 4), each with the `hook_gap` kind and an undecline
   fix line (FR-009, FR-010).
 - [ ] T019 [US3] Implement `hook-sets undecline <harness>/<name> --event <event> [--matcher <matcher>]
   --command <command>` in internal/cli/hooksets.go per contracts/cli.md (FR-008). Makes T017 pass.
-- [ ] T020 [US3] Implement stale/moot evaluation and its findings in internal/hooksets/gaps.go and
+- [x] T020 [US3] Implement stale/moot evaluation and its findings in internal/hooksets/gaps.go and
   internal/doctor/doctor.go, with the undecline fix lines; they appear for every profile holding a
   decline, outside the gap guard's content-level check. Makes T018 pass.
 
