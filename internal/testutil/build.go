@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -15,6 +16,33 @@ import (
 // module and build caches (GOPATH, GOMODCACHE, GOCACHE) even while a test has
 // relocated HOME.
 var origEnv = os.Environ()
+
+// goBin resolves the go executable the build helper runs. exec.Command looks
+// the name up in the current process PATH, which HermeticHome has pinned to
+// system directories by the time a test builds a binary, so the lookup walks
+// the snapshot's PATH instead and falls back to the toolchain that compiled
+// the test binary.
+func goBin(t testing.TB) string {
+	t.Helper()
+	for _, kv := range origEnv {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			for _, d := range filepath.SplitList(v) {
+				p := filepath.Join(d, "go")
+				if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
+					return p
+				}
+			}
+		}
+	}
+	if p := filepath.Join(runtime.GOROOT(), "bin", "go"); func() bool {
+		fi, err := os.Stat(p)
+		return err == nil && fi.Mode().IsRegular()
+	}() {
+		return p
+	}
+	t.Fatal("testutil: cannot find the go executable (neither the original PATH nor GOROOT/bin holds it)")
+	return ""
+}
 
 // buildCache memoises built binaries by import path for the lifetime of the test
 // process, so the (slow) `go build` runs at most once per binary across the whole
@@ -69,7 +97,7 @@ func build(t testing.TB, importPath, outName, tags string) string {
 	if tags != "" {
 		args = append(args, "-tags", tags)
 	}
-	cmd := exec.Command("go", append(args, importPath)...)
+	cmd := exec.Command(goBin(t), append(args, importPath)...)
 	cmd.Dir = moduleRoot(t)
 	cmd.Env = origEnv
 	if combined, err := cmd.CombinedOutput(); err != nil {

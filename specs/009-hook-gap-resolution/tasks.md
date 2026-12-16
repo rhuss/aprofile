@@ -141,24 +141,24 @@ quiet for that entry while other profiles keep their findings; `show` lists the 
 hook sets; a same-harness `copy` carries it and a cross-harness `copy` drops it with a
 `declined_hooks_left_out` report entry.
 
-- [ ] T011 [P] [US2] Failing CLI tests for `hook-sets decline` in internal/cli/hooksets_gaps_test.go:
+- [x] T011 [P] [US2] Failing CLI tests for `hook-sets decline` in internal/cli/hooksets_gaps_test.go:
   records the decline (T001/T003 shape) and silences the finding, refuses when the default setup
   holds no such entry (naming what was searched), refuses for `none`/`all` profiles and harnesses
   without an event-groups hook location, idempotent re-decline reports the standing decline, and
   `sync` still places a declined entry an applying set holds, decline intact (US2 scenario 4).
-- [ ] T012 [P] [US2] Failing show and copy tests: `declined hooks:` line next to `hook sets:` and
+- [x] T012 [P] [US2] Failing show and copy tests: `declined hooks:` line next to `hook sets:` and
   the `declined_hooks` JSON field in internal/cli/list_show_gaps_test.go; same-harness carry,
   cross-harness drop and the report fields in internal/cli/copy_gaps_test.go.
-- [ ] T013 [US2] Implement `hook-sets decline <harness>/<name> --event <event> [--matcher <matcher>]
+- [x] T013 [US2] Implement `hook-sets decline <harness>/<name> --event <event> [--matcher <matcher>]
   --command <command>` in internal/cli/hooksets.go per contracts/cli.md (profile resolution like
   `reapply`, FR-005 refusals, sorted deduplicated write). Makes T011 pass.
 - [x] T014 [US2] Extend `Gaps` in internal/hooksets/gaps.go with a `declines []profile.Decline`
   parameter that silences exactly that profile's declined entries, and pass `p.DeclinedHooks` from
   `shareFindings` in internal/doctor/doctor.go (FR-006: placement untouched; a set still places a
   declined entry).
-- [ ] T015 [US2] List declines in `show` and carry `declined_hooks` in `show --json` (and the shared
+- [x] T015 [US2] List declines in `show` and carry `declined_hooks` in `show --json` (and the shared
   profile JSON) in internal/cli/list_show.go per contracts/cli.md. Makes the show half of T012 pass.
-- [ ] T016 [US2] Carry declines in `copy` within the same harness and drop them across harnesses,
+- [x] T016 [US2] Carry declines in `copy` within the same harness and drop them across harnesses,
   with `declined_hooks_carried`/`declined_hooks_left_out` report fields, in internal/cli/copy.go.
   Makes the copy half of T012 pass.
 
@@ -176,7 +176,7 @@ run reports the stale decline with an undecline fix line that, pasted, empties t
 covering a declined entry yields a moot finding; a share-level change away from `content` yields a
 moot finding for the stranded decline.
 
-- [ ] T017 [P] [US3] Failing CLI tests for `hook-sets undecline` in internal/cli/hooksets_gaps_test.go:
+- [x] T017 [P] [US3] Failing CLI tests for `hook-sets undecline` in internal/cli/hooksets_gaps_test.go:
   removes the decline and lets the gap return, refuses when no matching decline exists (naming what
   was searched), still works for a decline stranded by a level change.
 - [x] T018 [P] [US3] Failing doctor tests for stale and moot findings in
@@ -184,7 +184,7 @@ moot finding for the stranded decline.
   the location or an applying set), moot (profile can no longer receive gap findings, including a
   level change to `none`/`all`, US3 scenario 4), each with the `hook_gap` kind and an undecline
   fix line (FR-009, FR-010).
-- [ ] T019 [US3] Implement `hook-sets undecline <harness>/<name> --event <event> [--matcher <matcher>]
+- [x] T019 [US3] Implement `hook-sets undecline <harness>/<name> --event <event> [--matcher <matcher>]
   --command <command>` in internal/cli/hooksets.go per contracts/cli.md (FR-008). Makes T017 pass.
 - [x] T020 [US3] Implement stale/moot evaluation and its findings in internal/hooksets/gaps.go and
   internal/doctor/doctor.go, with the undecline fix lines; they appear for every profile holding a
