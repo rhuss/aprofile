@@ -196,10 +196,10 @@ moot finding for the stranded decline.
 
 ## Phase 5: Polish & Cross-Cutting Concerns
 
-- [ ] T021 [P] Document the gap finding, both fixes and the two commands in the README.md hook-set
+- [x] T021 [P] Document the gap finding, both fixes and the two commands in the README.md hook-set
   section (FR-011).
-- [ ] T022 Run `gofmt`, `go vet` and the full test suite (`go test ./...`) until green.
-- [ ] T023 Run the quickstart.md scenarios against a temporary home and record the outcome.
+- [x] T022 Run `gofmt`, `go vet` and the full test suite (`go test ./...`) until green.
+- [x] T023 Run the quickstart.md scenarios against a temporary home and record the outcome.
 
 ---
 
