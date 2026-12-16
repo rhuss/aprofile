@@ -36,11 +36,16 @@ to the hook sets; `show --json` carries `declined_hooks`.
 ## Scenario 2: pasted fix lines run as-is (SC-003)
 
 ```sh
-HOME=$T aprofile doctor | sed -n 's/^ *fix: //p' | sh
+# export the scratch environment first: the fix lines run aprofile inside the
+# receiving shell, which must resolve the scratch home too, not the real one
+export HOME=$T XDG_CONFIG_HOME=$T/.config XDG_DATA_HOME=$T/.local/share XDG_STATE_HOME=$T/.local/state XDG_CACHE_HOME=$T/.cache
+# the sed pipeline extracts only the decline invocations: doctor's other fix
+# lines are prose remedies, not paste-ready commands
+aprofile doctor | sed -n "s/^ *fix: decline it for this profile: //p" | sed 's/; or accept it:.*//' | sh
 ```
 
-Expected: every pasted decline command succeeds (the other profile's finding is declined too), and
-the next `doctor` run reports no gaps.
+Expected: every extracted decline command succeeds (the other profile's finding is declined too),
+and the next `doctor` run reports no gaps.
 
 ## Scenario 3: stale and moot declines are pointed out and undone (User Story 3)
 

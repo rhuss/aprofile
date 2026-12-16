@@ -353,13 +353,16 @@ type hookEntries struct {
 // defaultEntriesCache reads a harness's default-setup hook entries once per
 // doctor run (plan.md Performance Goals), error included, so a harness with
 // several content profiles reads the default location once and every profile of
-// the run judges the same snapshot.
+// the run judges the same snapshot. A memoized read error is also reported once
+// per harness: the malformed file is a harness-level condition, not a
+// per-profile one (missingHookFindings' pattern).
 type defaultEntriesCache struct {
-	m map[string]hookEntries
+	m        map[string]hookEntries
+	reported map[string]bool
 }
 
 func newDefaultEntriesCache() *defaultEntriesCache {
-	return &defaultEntriesCache{m: map[string]hookEntries{}}
+	return &defaultEntriesCache{m: map[string]hookEntries{}, reported: map[string]bool{}}
 }
 
 func (c *defaultEntriesCache) get(def *harness.Definition) ([]hooksets.HookEntry, error) {
@@ -369,6 +372,17 @@ func (c *defaultEntriesCache) get(def *harness.Definition) ([]hooksets.HookEntry
 	entries, err := hooksets.ReadDefaultEntries(def)
 	c.m[def.Name] = hookEntries{entries: entries, err: err}
 	return entries, err
+}
+
+// reportOnce reports whether the harness's memoized read error should become a
+// finding now: once per doctor run, since one shared default file backs every
+// profile of the harness.
+func (c *defaultEntriesCache) reportOnce(def *harness.Definition) bool {
+	if c.reported[def.Name] {
+		return false
+	}
+	c.reported[def.Name] = true
+	return true
 }
 
 // strandedDeclineFindings reports every decline of a profile that cannot receive
@@ -386,7 +400,7 @@ func strandedDeclineFindings(p *profile.Profile) []Finding {
 // hookGapFindings reports the spec 009 information findings of one profile: each
 // default-setup entry neither in the profile nor in an applying set (FR-001), and
 // each decline that went stale or moot (FR-009). A malformed default hook
-// location is one problem finding naming the file; doctor completes.
+// location is one problem finding per harness naming the file; doctor completes.
 func hookGapFindings(def *harness.Definition, p *profile.Profile, lib map[string]*hooksets.Set, configDir string, defaults *defaultEntriesCache) []Finding {
 	var out []Finding
 	id := p.ID()
@@ -397,7 +411,12 @@ func hookGapFindings(def *harness.Definition, p *profile.Profile, lib map[string
 	}
 	defaultEntries, err := defaults.get(def)
 	if err != nil {
-		return []Finding{{Profile: id, Message: err.Error(), Fix: "correct the file"}}
+		// The malformed default file is harness-level (one shared file): report it
+		// once per run, without a profile tag (missingHookFindings' pattern).
+		if defaults.reportOnce(def) {
+			return []Finding{{Message: err.Error(), Fix: "correct the file"}}
+		}
+		return nil
 	}
 	profileEntries, err := hooksets.ReadProfileEntries(def, configDir)
 	if err != nil {

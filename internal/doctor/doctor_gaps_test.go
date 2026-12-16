@@ -72,16 +72,17 @@ func TestDoctorReportsHookGaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	gaps := gapFindingsOf(findings)
-	if len(gaps) != 2 {
-		t.Fatalf("want one gap finding per content profile, got %d: %s", len(gaps), dump(findings))
+	perProfile := map[string]int{}
+	for _, f := range gaps {
+		perProfile[f.Profile]++
+	}
+	// SC-001: both Claude content profiles appear, each exactly once.
+	if len(perProfile) != 2 || perProfile["claude/work"] != 1 || perProfile["claude/personal"] != 1 {
+		t.Fatalf("want one gap finding per content profile, got %v: %s", perProfile, dump(findings))
 	}
 	for _, f := range gaps {
 		if f.Severity != SeverityInfo {
 			t.Errorf("gap finding must be information, got %q: %+v", f.Severity, f)
-		}
-		if f.Profile != "claude/work" && f.Profile != "claude/personal" {
-			t.Errorf("gap finding for unexpected profile %q", f.Profile)
-			continue
 		}
 		if f.HookGap.Kind != "gap" || f.HookGap.Event != rtkEntry.Event || f.HookGap.Matcher != rtkEntry.Matcher || f.HookGap.Command != rtkEntry.Command {
 			t.Errorf("hook_gap = %+v, want the rtk entry %+v", f.HookGap, rtkEntry)
@@ -142,8 +143,8 @@ func TestDoctorHookGapBoundaries(t *testing.T) {
 	paths, set, store := gapsSetup(t)
 	_ = prepared(t, paths, set, store, "claude", "noneprof", profile.ShareNone)
 	_ = prepared(t, paths, set, store, "claude", "allprof", profile.ShareAll)
-	_ = prepared(t, paths, set, store, "opencode", "oc", profile.ShareContent) // files form
-	_ = prepared(t, paths, set, store, "nohooks", "nn", profile.ShareNone)     // no hook location
+	_ = prepared(t, paths, set, store, "opencode", "oc", profile.ShareContent)  // files form
+	_ = prepared(t, paths, set, store, "nohooks", "nn", profile.ShareContent)   // no hook location, content profile
 
 	findings, err := Run(paths, set, store)
 	if err != nil {
@@ -197,8 +198,10 @@ func TestDoctorHookGapMalformedLocations(t *testing.T) {
 	paths, set, store := gapsSetup(t)
 	def, _ := set.Get("claude")
 
-	// A malformed default setup hook location.
+	// A malformed default setup hook location: two content profiles of the same
+	// harness, one problem finding (the file is harness-level, not per-profile).
 	_ = prepared(t, paths, set, store, "claude", "work", profile.ShareContent)
+	_ = prepared(t, paths, set, store, "claude", "team", profile.ShareContent)
 	defaultSettings := def.DefaultPath(def.Hooks.File())
 	testutil.WriteFile(t, defaultSettings, `{"hooks": {`)
 	findings, err := Run(paths, set, store)
@@ -212,7 +215,7 @@ func TestDoctorHookGapMalformedLocations(t *testing.T) {
 		}
 	}
 	if len(naming) != 1 || naming[0].Severity != SeverityProblem {
-		t.Errorf("want exactly one problem finding naming %s, got %s", defaultSettings, dump(naming))
+		t.Errorf("want exactly one problem finding naming %s (once per harness, not per profile), got %s", defaultSettings, dump(naming))
 	}
 
 	// A malformed profile hook location: the hook-set check reports it once and

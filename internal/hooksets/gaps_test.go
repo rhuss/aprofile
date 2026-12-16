@@ -112,6 +112,24 @@ func TestReadDefaultEntries(t *testing.T) {
 			want: []hooksets.HookEntry{{Event: "PreToolUse", Matcher: "Bash", Command: "x"}},
 		},
 		{
+			name: "two entries sharing a command under different matchers stay distinct",
+			json: `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "x"}]}, {"matcher": "Read", "hooks": [{"command": "x"}]}]}}`,
+			want: []hooksets.HookEntry{
+				{Event: "PreToolUse", Matcher: "Bash", Command: "x"},
+				{Event: "PreToolUse", Matcher: "Read", Command: "x"},
+			},
+		},
+		{
+			name: "empty event key is not an entry",
+			json: `{"hooks": {"": [{"hooks": [{"command": "x"}]}]}}`,
+			want: nil,
+		},
+		{
+			name:    "hooks key that is not an object of event groups is the error",
+			json:    `{"hooks": "nope"}`,
+			wantErr: "is not an object of event groups",
+		},
+		{
 			name:    "malformed JSON is the error",
 			json:    `{"hooks": {"PreToolUse": `,
 			wantErr: "not valid JSON",

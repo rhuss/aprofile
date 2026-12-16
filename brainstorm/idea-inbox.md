@@ -283,3 +283,48 @@ Out-of-scope ideas captured from reviews and conversations, waiting for a brains
 - **Summary**: doctor.Run re-loads settings.yaml although its only CLI caller (runDoctor) already holds the loaded settings from newApp, keeping an unreachable error branch for library callers.
 
 > Passing the loaded *config.Settings (as doctor already takes set and store) would remove the double load and the dead branch; revisit if doctor grows more settings-dependent checks.
+
+### copy-carries-dead-declines
+
+- **Source**: deep-review
+- **Date**: 2026-12-16
+- **Reference**: 009-hook-gap-resolution
+- **Summary**: A same-harness `copy` carries declines into a `none`/`all` target unconditionally, where no gap finding can ever exist, so doctor immediately reports every carried decline as moot.
+
+> FR-007 has no share-level exception, so this is spec-conformant; a level rule ("a target at none/all carries no declines, reported as left out") would mirror `carryFeaturesForLevel` if a future spec revision wants it.
+
+### copy-report-pipe-encoding
+
+- **Source**: deep-review
+- **Date**: 2026-12-16
+- **Reference**: 009-hook-gap-resolution
+- **Summary**: The copy report encodes declines as pipe-joined strings ("event|matcher|command", contract-mandated), ambiguous when a hook command contains `|`, while doctor's `hook_gap` and show's `declined_hooks` carry the same triple as a structured object.
+
+> A structured element (the `declineJSON` shape) would make the feature's three JSON surfaces consistent and unambiguous; the contract would need the same update.
+
+### decline-command-secret-shape
+
+- **Source**: deep-review
+- **Date**: 2026-12-16
+- **Reference**: 009-hook-gap-resolution
+- **Summary**: A decline persists the default setup's hook command verbatim into the profile YAML without the secret-shaped-value check that `hook-sets import` and the library loader apply, and which the profile package's own doc comment promises on every load.
+
+> Spec 009's FR-007 mandates storing the whole triple, so this is a recorded tension with spec 002's FR-028; either apply `secret.CheckPrefix` to decline fields or document `declined_hooks` as the FR-028 exception.
+
+### decline-values-terminal-escaping
+
+- **Source**: deep-review
+- **Date**: 2026-12-16
+- **Reference**: 009-hook-gap-resolution
+- **Summary**: Decline event and matcher values reach the terminal raw in doctor messages, show output and fix lines (only the command is `%q`-escaped); `ExportTo` names reject control characters for exactly this reason, and nothing validates decline fields for them.
+
+> A `hasControl` check in `Profile.Validate` or `%q`-escaping the matcher in `EntryText` would close the hardening gap; the threat model is weak (values originate in the user's own files).
+
+### doctor-double-coverage-pass
+
+- **Source**: deep-review
+- **Date**: 2026-12-16
+- **Reference**: 009-hook-gap-resolution
+- **Summary**: For each content profile doctor runs `PlanHooks` (which computes `ApplyingSets` with `ValidateFor` over every library set and reads the profile hook file) and then `hookGapFindings` recomputes `ApplyingSets` and re-reads the same file.
+
+> Quantified as microseconds against the two exec-hook subprocesses per profile, so no fix is owed today; exposing `Applying` on `HookPlan` would remove the double work and pin the plan's view and the coverage view together by construction.

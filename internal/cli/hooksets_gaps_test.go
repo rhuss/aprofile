@@ -304,6 +304,18 @@ func TestHookSetsUndeclineStrandedDecline(t *testing.T) {
 	}
 }
 
+// pasteInFreshShell runs a pasted fix line in a fresh shell with the built
+// aprofile on PATH (SC-003).
+func pasteInFreshShell(t *testing.T, cmd string) {
+	t.Helper()
+	bin := testutil.BuildBinary(t, "github.com/rhuss/aprofile/cmd/aprofile", "aprofile")
+	sh := exec.Command("sh", "-c", cmd)
+	sh.Env = append(os.Environ(), "PATH="+filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if out, err := sh.CombinedOutput(); err != nil {
+		t.Fatalf("the pasted fix line must run: %v\n%s", err, out)
+	}
+}
+
 // SC-003: a decline command exactly as doctor's fix line prints runs as pasted
 // in a fresh shell, quoting included.
 func TestDoctorFixLineDeclinesAsPasted(t *testing.T) {
@@ -329,13 +341,7 @@ func TestDoctorFixLineDeclinesAsPasted(t *testing.T) {
 	}
 	cmd = strings.TrimPrefix(cmd, "decline it for this profile: ")
 
-	// Run the pasted command in a fresh shell with the built aprofile on PATH.
-	bin := testutil.BuildBinary(t, "github.com/rhuss/aprofile/cmd/aprofile", "aprofile")
-	sh := exec.Command("sh", "-c", cmd)
-	sh.Env = append(os.Environ(), "PATH="+filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if out, err := sh.CombinedOutput(); err != nil {
-		t.Fatalf("the pasted fix line must run: %v\n%s", err, out)
-	}
+	pasteInFreshShell(t, cmd)
 	p := loadProfile(t, "claude", "work")
 	want := []profile.Decline{{Event: "PreToolUse", Matcher: "Bash", Command: `rtk proxy "$@"`}}
 	if !reflect.DeepEqual(p.DeclinedHooks, want) {
@@ -343,5 +349,129 @@ func TestDoctorFixLineDeclinesAsPasted(t *testing.T) {
 	}
 	if got := gapsFor(doctorFindings(t), "claude/work"); len(got) != 0 {
 		t.Errorf("after running the pasted fix line the gap must be silenced, got %+v", got)
+	}
+}
+
+// SC-003: the undecline command exactly as doctor's stale-decline fix line
+// prints runs as pasted in a fresh shell, single-quote escaping included.
+func TestDoctorFixLineUndeclinesAsPasted(t *testing.T) {
+	declineSetup(t)
+	home, _ := os.UserHomeDir()
+	settings := filepath.Join(home, ".claude", "settings.json")
+	// A default-setup hook whose command embeds a single quote, so the fix line
+	// must spell the '\'' escape.
+	testutil.WriteFile(t, settings,
+		`{"permissions": {}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo 'hi'"}]}]}}`)
+
+	// Decline through the gap finding's pasted fix line.
+	gaps := gapsFor(doctorFindings(t), "claude/work")
+	if len(gaps) != 1 || gaps[0].HookGap.Command != "echo 'hi'" {
+		t.Fatalf("want the single-quote gap finding for claude/work, got %+v", gaps)
+	}
+	cmd := gaps[0].Fix
+	if i := strings.Index(cmd, ";"); i >= 0 {
+		cmd = cmd[:i]
+	}
+	cmd = strings.TrimPrefix(cmd, "decline it for this profile: ")
+	pasteInFreshShell(t, cmd)
+	want := []profile.Decline{{Event: "PreToolUse", Matcher: "Bash", Command: "echo 'hi'"}}
+	if got := loadProfile(t, "claude", "work").DeclinedHooks; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the pasted decline recorded %+v, want %+v", got, want)
+	}
+
+	// The default setup loses the entry: the decline goes stale, and its fix
+	// line, pasted as printed, takes it back.
+	testutil.WriteFile(t, settings, `{"permissions": {}}`)
+	var stale *doctorFindingJSON
+	for _, f := range doctorFindings(t) {
+		if f.Profile == "claude/work" && f.HookGap != nil && f.HookGap.Kind == "stale" && f.HookGap.Command == "echo 'hi'" {
+			stale = &f
+		}
+	}
+	if stale == nil {
+		t.Fatal("no stale decline finding for claude/work")
+	}
+	pasteInFreshShell(t, stale.Fix)
+	if got := loadProfile(t, "claude", "work").DeclinedHooks; len(got) != 0 {
+		t.Errorf("the pasted undecline must remove the decline, got %+v", got)
+	}
+}
+
+// T017: undecline removes exactly the named decline when the profile holds
+// several, leaving the others in place.
+func TestHookSetsUndeclineRemovesTheNamedDecline(t *testing.T) {
+	declineSetup(t)
+	home, _ := os.UserHomeDir()
+	// A second default-setup entry, so the profile can hold two declines.
+	testutil.WriteFile(t, filepath.Join(home, ".claude", "settings.json"),
+		`{"permissions": {}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "`+rtkCommand+`"}]}], "Stop": [{"hooks": [{"type": "command", "command": "notify.sh"}]}]}}`)
+	mustCLI(t, "hook-sets", "decline", "claude/work", "--event", "PreToolUse", "--matcher", "Bash", "--command", rtkCommand)
+	mustCLI(t, "hook-sets", "decline", "claude/work", "--event", "Stop", "--command", "notify.sh")
+
+	out := mustCLI(t, "hook-sets", "undecline", "claude/work", "--event", "Stop", "--command", "notify.sh")
+	if !strings.Contains(out, "claude/work") || !strings.Contains(out, "Stop") {
+		t.Errorf("undecline output should name the profile and the entry:\n%s", out)
+	}
+	want := []profile.Decline{{Event: "PreToolUse", Matcher: "Bash", Command: rtkCommand}}
+	if got := loadProfile(t, "claude", "work").DeclinedHooks; !reflect.DeepEqual(got, want) {
+		t.Errorf("only the named decline must be gone, got %+v, want %+v", got, want)
+	}
+}
+
+// T011: decline against a default hook location that cannot be parsed refuses,
+// changes nothing, and names the file.
+func TestHookSetsDeclineMalformedDefaultLocation(t *testing.T) {
+	declineSetup(t)
+	home, _ := os.UserHomeDir()
+	testutil.WriteFile(t, filepath.Join(home, ".claude", "settings.json"), `{"hooks": {`)
+	out, err := runCLIInput(t, "", "hook-sets", "decline", "claude/work",
+		"--event", "PreToolUse", "--matcher", "Bash", "--command", rtkCommand)
+	if err == nil || exitCode(err) == 0 {
+		t.Fatalf("decline against a malformed default hook location must fail:\n%s", out)
+	}
+	if !strings.Contains(out+err.Error(), "settings.json") {
+		t.Errorf("refusal should name the file:\n%s\n%v", out, err)
+	}
+	if p := loadProfile(t, "claude", "work"); len(p.DeclinedHooks) != 0 {
+		t.Errorf("the refusal must change nothing: %+v", p.DeclinedHooks)
+	}
+}
+
+// FR-010 / contracts/cli.md: doctor --json omits hook_gap.matcher when the
+// entry has none.
+func TestDoctorJSONOmitsMatcherWhenAbsent(t *testing.T) {
+	declineSetup(t)
+	home, _ := os.UserHomeDir()
+	// A default-setup entry without a matcher.
+	testutil.WriteFile(t, filepath.Join(home, ".claude", "settings.json"),
+		`{"permissions": {}, "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "notify.sh"}]}]}}`)
+	out, _ := runCLIInput(t, "", "doctor", "--json")
+	var doc struct {
+		Findings []struct {
+			HookGap json.RawMessage `json:"hook_gap"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("doctor --json is not parseable: %v\n%s", err, out)
+	}
+	found := false
+	for _, f := range doc.Findings {
+		if len(f.HookGap) == 0 {
+			continue
+		}
+		var hg map[string]json.RawMessage
+		if err := json.Unmarshal(f.HookGap, &hg); err != nil {
+			t.Fatalf("hook_gap is not an object: %v (%s)", err, f.HookGap)
+		}
+		if string(hg["command"]) != `"notify.sh"` {
+			continue
+		}
+		found = true
+		if _, has := hg["matcher"]; has {
+			t.Errorf("hook_gap must omit matcher when the entry has none: %s", f.HookGap)
+		}
+	}
+	if !found {
+		t.Fatalf("the matcher-less Stop gap finding is missing:\n%s", out)
 	}
 }

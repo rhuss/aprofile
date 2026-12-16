@@ -79,6 +79,9 @@ func readEntries(def *harness.Definition, path string) ([]HookEntry, error) {
 	var out []HookEntry
 	seen := map[HookEntry]bool{}
 	for _, ev := range sortedKeys(events) {
+		if ev == "" {
+			continue // an empty event key is not a declinable entry (data-model: Event non-empty)
+		}
 		for _, g := range events[ev] {
 			matcher := matcherOf(g)
 			for _, c := range commandsOf(g) {
@@ -102,6 +105,9 @@ func setEntries(def *harness.Definition, s *Set) []HookEntry {
 	}
 	var out []HookEntry
 	for _, ev := range b.EventNames() {
+		if ev == "" {
+			continue // an empty event key is not a declinable entry (data-model: Event non-empty)
+		}
 		for _, g := range b.Events[ev] {
 			matcher := matcherOf(g)
 			for _, c := range commandsOf(g) {
@@ -202,7 +208,7 @@ func IneffectiveDeclines(def *harness.Definition, defaultEntries, profileEntries
 }
 
 // ShellQuote quotes v for a POSIX shell (FR-003, SC-003): single quotes around
-// the whole value, a single quote inside spelled '\” so a fix line pasted into a
+// the whole value, a single quote inside spelled '\'' so a fix line pasted into a
 // fresh shell passes the entry's values exactly as the settings file holds them.
 func ShellQuote(v string) string {
 	return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"

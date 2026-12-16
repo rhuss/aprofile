@@ -99,7 +99,8 @@ entry, with a paste-ready decline fix line and the accept description.
 
 **Independent Test**: On a temp home, one `doctor --json` run reports the gap finding (kind `gap`,
 event, matcher, command, `hook_gap` JSON field) for a content profile lacking the entry, nothing for
-`none`/`all` profiles, and nothing for a diverged-copy profile beyond its existing finding; the
+`none`/`all` profiles, and a diverged-copy profile reports the default entry as a gap next to its
+existing divergence finding; the
 finding's fix text names the decline command and the accept path.
 
 - [x] T006 [P] [US1] Failing table tests for coverage evaluation in internal/hooksets/gaps_test.go:

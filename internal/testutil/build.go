@@ -34,10 +34,8 @@ func goBin(t testing.TB) string {
 			}
 		}
 	}
-	if p := filepath.Join(runtime.GOROOT(), "bin", "go"); func() bool {
-		fi, err := os.Stat(p)
-		return err == nil && fi.Mode().IsRegular()
-	}() {
+	p := filepath.Join(runtime.GOROOT(), "bin", "go")
+	if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
 		return p
 	}
 	t.Fatal("testutil: cannot find the go executable (neither the original PATH nor GOROOT/bin holds it)")
