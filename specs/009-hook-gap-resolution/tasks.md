@@ -65,22 +65,22 @@ Names and signatures the tasks share.
 
 **Purpose**: The data and helpers every story needs. No user-visible behavior yet.
 
-- [ ] T001 [P] Failing table tests for the `declined_hooks` profile field in
+- [x] T001 [P] Failing table tests for the `declined_hooks` profile field in
   internal/profile/profile_test.go: normalization (sorted by event, matcher, command; one decline
   per triple; matcher serialized only when non-empty), validation (event and command non-empty),
   YAML round-trip.
-- [ ] T002 [P] Failing table tests for the default-setup hook entry reader in
+- [x] T002 [P] Failing table tests for the default-setup hook entry reader in
   internal/hooksets/gaps_test.go: missing hook file or key is an empty entry list, event groups
   decode into (event, matcher, command) triples, an empty-string matcher equals an absent one,
   repeated copies of one triple collapse into one entry.
-- [ ] T003 [P] Implement the `Decline` struct and `DeclinedHooks` field in
+- [x] T003 [P] Implement the `Decline` struct and `DeclinedHooks` field in
   internal/profile/profile.go, next to `hook_sets`/`exclude_hook_sets` (constraints: uniqueness one
   per triple, sorting by event, matcher, command, matcher omitted when empty, event and command
   non-empty). Makes T001 pass.
-- [ ] T004 [P] Extract the applying-set loop from `PlanHooks` into an `ApplyingSets` helper in
+- [x] T004 [P] Extract the applying-set loop from `PlanHooks` into an `ApplyingSets` helper in
   internal/hooksets/place.go and call it from `PlanHooks` (no behavior change; existing
   internal/hooksets tests stay green).
-- [ ] T005 [P] Implement the default-setup hook entry reader in internal/hooksets/gaps.go: read
+- [x] T005 [P] Implement the default-setup hook entry reader in internal/hooksets/gaps.go: read
   `def.DefaultPath(def.Hooks.File())`, decode key `def.Hooks.Key()` as event groups for the
   event-groups form (reuse the `ImportFromDefault` decode and `matcherOf`/`commandsOf`), return
   deduplicated entries; a missing file or key is an empty list, malformed JSON is the returned
@@ -100,7 +100,7 @@ event, matcher, command, `hook_gap` JSON field) for a content profile lacking th
 `none`/`all` profiles, and nothing for a diverged-copy profile beyond its existing finding; the
 finding's fix text names the decline command and the accept path.
 
-- [ ] T006 [P] [US1] Failing table tests for coverage evaluation in internal/hooksets/gaps_test.go:
+- [x] T006 [P] [US1] Failing table tests for coverage evaluation in internal/hooksets/gaps_test.go:
   same event+matcher+command means covered (whoever placed it), a differing command or matcher is a
   different entry, an entry held by an applying set counts as covered, repeated default copies are
   one entry.
@@ -111,7 +111,7 @@ finding's fix text names the decline command and the accept path.
   profile hook location becomes one problem finding
   naming the file while doctor completes; plus the FR-010 `hook_gap` JSON shape and the FR-003 fix
   text.
-- [ ] T008 [US1] Implement coverage evaluation and gap computation in internal/hooksets/gaps.go:
+- [x] T008 [US1] Implement coverage evaluation and gap computation in internal/hooksets/gaps.go:
   default entries minus (profile hook-location entries, applying-set entries) per whole triple.
   Makes T006 pass.
 - [ ] T009 [US1] Wire the gap findings into `shareFindings` in internal/doctor/doctor.go: guard on

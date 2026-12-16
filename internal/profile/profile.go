@@ -46,6 +46,12 @@ type Profile struct {
 	// every-profile sets it opts out of (FR-025, FR-026). Both are stored sorted.
 	HookSets        []string `yaml:"hook_sets,omitempty"`
 	ExcludeHookSets []string `yaml:"exclude_hook_sets,omitempty"`
+	// DeclinedHooks lists the default-setup hook entries this profile
+	// intentionally does not carry (spec 009, FR-007), each identified by its
+	// whole entry triple. A decline silences that profile's gap finding only: it
+	// never blocks sync or set placement (FR-006). Stored sorted by event,
+	// matcher and command, one decline per triple.
+	DeclinedHooks []Decline `yaml:"declined_hooks,omitempty"`
 	// HistoryGroup names the history group of the profile's harness the profile
 	// belongs to (spec 003); empty means isolated. "home" is the built-in group whose
 	// store is the default setup.
@@ -120,6 +126,47 @@ func (p *Profile) normalizeLists() {
 	// Flavors are stored sorted by name (spec 007 data-model.md).
 	sort.SliceStable(p.Flavors, func(i, j int) bool { return p.Flavors[i].Name < p.Flavors[j].Name })
 	p.NormalizeFeatures()
+	p.normalizeDeclines()
+}
+
+// Decline is a recorded decision that one default-setup hook entry is
+// intentionally absent from one profile (spec 009, FR-007): the whole entry
+// triple, stored under declined_hooks next to hook_sets and exclude_hook_sets.
+// An empty matcher means the entry has none; it is serialized only when
+// non-empty. One decline per triple, sorted by event, matcher, command.
+type Decline struct {
+	Event   string `yaml:"event"`
+	Matcher string `yaml:"matcher,omitempty"`
+	Command string `yaml:"command"`
+}
+
+// normalizeDeclines sorts the declines by event, matcher and command and drops
+// duplicate triples, so the stored file is deterministic (spec 009, FR-007).
+func (p *Profile) normalizeDeclines() {
+	if len(p.DeclinedHooks) == 0 {
+		p.DeclinedHooks = nil
+		return
+	}
+	sort.SliceStable(p.DeclinedHooks, func(i, j int) bool {
+		a, b := p.DeclinedHooks[i], p.DeclinedHooks[j]
+		if a.Event != b.Event {
+			return a.Event < b.Event
+		}
+		if a.Matcher != b.Matcher {
+			return a.Matcher < b.Matcher
+		}
+		return a.Command < b.Command
+	})
+	out := p.DeclinedHooks[:0]
+	seen := map[Decline]bool{}
+	for _, d := range p.DeclinedHooks {
+		if seen[d] {
+			continue
+		}
+		seen[d] = true
+		out = append(out, d)
+	}
+	p.DeclinedHooks = out
 }
 
 // NormalizeFeatures sorts the feature states by feature id and drops a
@@ -457,6 +504,16 @@ func (p *Profile) Validate() error {
 			if !NameValid(n) {
 				return fmt.Errorf("profile %s: hook set name %q must match ^[a-z][a-z0-9-]{0,62}[a-z0-9]$", p.ID(), n)
 			}
+		}
+	}
+	// Spec 009 FR-007: a decline identifies a whole entry triple, so its event
+	// and command are required; the matcher may be empty (no matcher).
+	for _, d := range p.DeclinedHooks {
+		if d.Event == "" {
+			return fmt.Errorf("profile %s: declined hook %q needs an event", p.ID(), d.Command)
+		}
+		if d.Command == "" {
+			return fmt.Errorf("profile %s: declined hook %q needs a command", p.ID(), d.Event)
 		}
 	}
 	// Spec 008 FR-001: a target name is any non-empty string without whitespace
