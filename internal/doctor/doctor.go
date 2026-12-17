@@ -45,6 +45,20 @@ type Finding struct {
 	Severity string `json:"severity"`
 	Message  string `json:"message"`
 	Fix      string `json:"fix,omitempty"`
+	// HookGap carries the entry of a gap, stale or moot finding (spec 009,
+	// FR-010); nil on every other finding. Matcher is empty when the entry has
+	// none, and Kind is gap, stale or moot.
+	HookGap *HookGap `json:"hook_gap,omitempty"`
+}
+
+// HookGap is the additive finding detail of the spec 009 information findings:
+// which default-setup hook entry (event, matcher when present, command) the
+// finding is about, and which of the three kinds it is.
+type HookGap struct {
+	Kind    string `json:"kind"` // gap | stale | moot
+	Event   string `json:"event"`
+	Matcher string `json:"matcher,omitempty"`
+	Command string `json:"command"`
 }
 
 // HasProblems reports whether any finding has problem severity (FR-020).
@@ -111,6 +125,7 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store) ([]Finding
 	for _, e := range libErrs {
 		findings = append(findings, Finding{Message: "invalid hook set: " + e.Error(), Fix: "correct the hook set file"})
 	}
+	defaults := newDefaultEntriesCache()
 
 	groups := history.NewManager(paths, set, store)
 	for _, p := range profiles {
@@ -152,7 +167,7 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store) ([]Finding
 		hookEnv, hookErr := harness.RunEnvHook(def, launch.HookContextFor(p, configDir))
 		findings = append(findings, fitFindings(def, p)...)
 		findings = append(findings, isolationFindings(def, configDir, p.ID(), p.ShareLevel() != profile.ShareNone, hs)...)
-		findings = append(findings, shareFindings(paths, def, p, lib, configDir, hs)...)
+		findings = append(findings, shareFindings(paths, def, p, lib, configDir, hs, defaults)...)
 		findings = append(findings, historyPermissionFindings(def, p.ID(), configDir, hs)...)
 		findings = append(findings, launchFindings(paths, def, p, configDir, hookEnv, hookErr)...)
 		findings = append(findings, flavorFolderFindings(def, p, configDir)...)
@@ -238,8 +253,9 @@ func undeclaredKeyFindings(d *harness.Definition) []Finding {
 // shareFindings reports the share-level checks of FR-020 for one profile: linked
 // entries replaced by real files, diverged managed hooks, missing hook sets and
 // scripts (problems); settings that differ from the default setup and $HOME
-// escapes (information).
-func shareFindings(paths *config.Paths, def *harness.Definition, p *profile.Profile, lib map[string]*hooksets.Set, configDir string, hs layer.HistoryStore) []Finding {
+// escapes (information). defaults memoizes the default setup's hook entries per
+// harness across the whole doctor run (plan.md Performance Goals).
+func shareFindings(paths *config.Paths, def *harness.Definition, p *profile.Profile, lib map[string]*hooksets.Set, configDir string, hs layer.HistoryStore, defaults *defaultEntriesCache) []Finding {
 	var out []Finding
 	id := p.ID()
 	if entries, err := layer.TreatmentsWithPlaced(def, p, "", configDir, hs, launch.LoadPlaced(paths.ManagedLaunchPath(p.Harness, p.Name))); err == nil {
@@ -288,7 +304,10 @@ func shareFindings(paths *config.Paths, def *harness.Definition, p *profile.Prof
 			Fix:     "aprofile edit " + id + " --share content (to use them), or remove hook_sets from the profile file"})
 	}
 	if def.Hooks == nil || p.ShareLevel() == profile.ShareAll {
-		return out
+		// Spec 009 FR-009: a decline stranded here (a level change to all, a hook
+		// location removed from the definition) can never silence a gap finding;
+		// it is moot, whatever the hook locations hold (US3 scenario 4).
+		return append(out, strandedDeclineFindings(p)...)
 	}
 	rec, err := hooksets.LoadRecord(paths.ManagedHooksPath(p.Harness, p.Name))
 	if err != nil {
@@ -311,7 +330,131 @@ func shareFindings(paths *config.Paths, def *harness.Definition, p *profile.Prof
 	for _, d := range hp.Divergences {
 		out = append(out, Finding{Profile: id, Message: d.String(), Fix: "aprofile hook-sets reapply " + id + " --dry-run"})
 	}
+	// Spec 009: default-setup hook gaps (FR-001) and ineffective declines
+	// (FR-009). The gap evaluation reads the profile's hook location only after
+	// PlanHooks accepted it, so a malformed file is reported once, by the check
+	// above.
+	return append(out, hookGapFindings(def, p, lib, configDir, defaults)...)
+}
+
+// canReceiveGaps reports whether doctor can produce gap findings for the
+// profile (FR-001, FR-004): a content profile of a harness with an event-groups
+// hook location.
+func canReceiveGaps(def *harness.Definition, p *profile.Profile) bool {
+	return def.Hooks != nil && def.Hooks.Form == harness.HookFormEventGroups && p.ShareLevel() == profile.ShareContent
+}
+
+// hookEntries is one harness's default-setup hook entries, or the read error.
+type hookEntries struct {
+	entries []hooksets.HookEntry
+	err     error
+}
+
+// defaultEntriesCache reads a harness's default-setup hook entries once per
+// doctor run (plan.md Performance Goals), error included, so a harness with
+// several content profiles reads the default location once and every profile of
+// the run judges the same snapshot. A memoized read error is also reported once
+// per harness: the malformed file is a harness-level condition, not a
+// per-profile one (missingHookFindings' pattern).
+type defaultEntriesCache struct {
+	m        map[string]hookEntries
+	reported map[string]bool
+}
+
+func newDefaultEntriesCache() *defaultEntriesCache {
+	return &defaultEntriesCache{m: map[string]hookEntries{}, reported: map[string]bool{}}
+}
+
+func (c *defaultEntriesCache) get(def *harness.Definition) ([]hooksets.HookEntry, error) {
+	if v, ok := c.m[def.Name]; ok {
+		return v.entries, v.err
+	}
+	entries, err := hooksets.ReadDefaultEntries(def)
+	c.m[def.Name] = hookEntries{entries: entries, err: err}
+	return entries, err
+}
+
+// reportOnce reports whether the harness's memoized read error should become a
+// finding now: once per doctor run, since one shared default file backs every
+// profile of the harness.
+func (c *defaultEntriesCache) reportOnce(def *harness.Definition) bool {
+	if c.reported[def.Name] {
+		return false
+	}
+	c.reported[def.Name] = true
+	return true
+}
+
+// strandedDeclineFindings reports every decline of a profile that cannot receive
+// gap findings as moot (FR-009, US3 scenario 4): no finding it could silence
+// exists anymore.
+func strandedDeclineFindings(p *profile.Profile) []Finding {
+	var out []Finding
+	for _, ine := range hooksets.IneffectiveDeclines(nil, nil, nil, nil, p.DeclinedHooks, false) {
+		out = append(out, declineFinding(p.ID(), ine,
+			"this profile can no longer receive hook gap findings (its share level or hook form changed)"))
+	}
 	return out
+}
+
+// hookGapFindings reports the spec 009 information findings of one profile: each
+// default-setup entry neither in the profile nor in an applying set (FR-001), and
+// each decline that went stale or moot (FR-009). A malformed default hook
+// location is one problem finding per harness naming the file; doctor completes.
+func hookGapFindings(def *harness.Definition, p *profile.Profile, lib map[string]*hooksets.Set, configDir string, defaults *defaultEntriesCache) []Finding {
+	var out []Finding
+	id := p.ID()
+	if !canReceiveGaps(def, p) {
+		// A none profile, or a files-form hook location: no gap finding can exist
+		// (FR-004), so every recorded decline is moot (FR-009).
+		return append(out, strandedDeclineFindings(p)...)
+	}
+	defaultEntries, err := defaults.get(def)
+	if err != nil {
+		// The malformed default file is harness-level (one shared file): report it
+		// once per run, without a profile tag (missingHookFindings' pattern).
+		if defaults.reportOnce(def) {
+			return []Finding{{Message: err.Error(), Fix: "correct the file"}}
+		}
+		return nil
+	}
+	profileEntries, err := hooksets.ReadProfileEntries(def, configDir)
+	if err != nil {
+		return []Finding{{Profile: id, Message: err.Error(), Fix: "correct the file"}}
+	}
+	applying, _ := hooksets.ApplyingSets(def, lib, p)
+	for _, g := range hooksets.Gaps(def, defaultEntries, profileEntries, applying, p.DeclinedHooks) {
+		out = append(out, Finding{
+			Profile:  id,
+			Severity: SeverityInfo,
+			Message:  fmt.Sprintf("the default setup's hook %s is neither in this profile nor placed by an applying hook set", hooksets.EntryText(g)),
+			Fix: fmt.Sprintf("decline it for this profile: %s; or accept it: put the entry into a hook set that applies to the profile, then run: aprofile sync",
+				hooksets.DeclineCommand(id, g)),
+			HookGap: &HookGap{Kind: "gap", Event: g.Event, Matcher: g.Matcher, Command: g.Command},
+		})
+	}
+	for _, ine := range hooksets.IneffectiveDeclines(def, defaultEntries, profileEntries, applying, p.DeclinedHooks, true) {
+		reason := "the entry is covered by the profile's hook location or an applying hook set"
+		if ine.Kind == "stale" {
+			reason = "the default setup no longer holds it"
+		}
+		out = append(out, declineFinding(id, ine, reason))
+	}
+	return out
+}
+
+// declineFinding renders one stale or moot decline finding with the paste-ready
+// undecline command as its fix (FR-009).
+func declineFinding(id string, ine hooksets.Ineffective, reason string) Finding {
+	d := ine.Decline
+	return Finding{
+		Profile:  id,
+		Severity: SeverityInfo,
+		Message: fmt.Sprintf("the declined default-setup hook %s is %s: %s",
+			hooksets.EntryText(hooksets.HookEntry{Event: d.Event, Matcher: d.Matcher, Command: d.Command}), ine.Kind, reason),
+		Fix:     hooksets.UndeclineCommand(id, d),
+		HookGap: &HookGap{Kind: ine.Kind, Event: d.Event, Matcher: d.Matcher, Command: d.Command},
+	}
 }
 
 // isGlobMatch reports whether an entry is classified by a glob rule (named rules

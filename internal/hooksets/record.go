@@ -91,7 +91,10 @@ func Fingerprint(group json.RawMessage) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// commandsOf returns the commands of a group's hooks.
+// commandsOf returns the commands of a group's hooks. A group that fails to
+// decode reads as having no commands on every coverage side (default setup,
+// profile location, set bodies), so gap detection stays consistent and never
+// panics on a hand-edited file; the decode error is deliberately ignored here.
 func commandsOf(group json.RawMessage) []string {
 	var g struct {
 		Hooks []struct {
@@ -108,7 +111,9 @@ func commandsOf(group json.RawMessage) []string {
 	return out
 }
 
-// matcherOf returns a group's "matcher" string, if any.
+// matcherOf returns a group's "matcher" string, if any. As with commandsOf, a
+// group that fails to decode reads as no-matcher on every coverage side, so the
+// comparison stays consistent; the decode error is deliberately ignored here.
 func matcherOf(group json.RawMessage) string {
 	var g struct {
 		Matcher string `json:"matcher"`

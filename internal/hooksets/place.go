@@ -77,23 +77,17 @@ func PlanHooks(def *harness.Definition, p *profile.Profile, lib map[string]*Set,
 	for _, m := range hp.MissingSets {
 		missing[m] = true
 	}
+	// A set that failed to load never applies; its entries are left unchanged.
 	for _, name := range SortedNames(lib) {
-		s := lib[name]
-		if s.LoadErr != nil {
+		if lib[name].LoadErr != nil {
 			missing[name] = true
-			continue
 		}
-		if p.ShareLevel() == profile.ShareAll || !Applies(s, p) {
-			continue
-		}
-		// A set with a body of the wrong form is never applied (an every-profile
-		// set is not validated when a profile is edited).
-		if err := ValidateFor(s, def); err != nil {
-			hp.InvalidSets = append(hp.InvalidSets, err.Error())
-			missing[name] = true
-			continue
-		}
-		applying = append(applying, s)
+	}
+	var invalid []invalidSet
+	applying, invalid = ApplyingSets(def, lib, p)
+	for _, s := range invalid {
+		hp.InvalidSets = append(hp.InvalidSets, s.err)
+		missing[s.name] = true
 	}
 	if p.ShareLevel() == profile.ShareAll {
 		missing = map[string]bool{} // at all everything aprofile placed goes
@@ -109,6 +103,40 @@ func PlanHooks(def *harness.Definition, p *profile.Profile, lib map[string]*Set,
 		err = planFiles(def, applying, missing, rec, configDir, opts, hp)
 	}
 	return hp, err
+}
+
+// invalidSet is a library set whose body does not fit the harness's hook form:
+// it never applies, and its placed entries stay unchanged.
+type invalidSet struct {
+	name string
+	err  string
+}
+
+// ApplyingSets returns the library's sets that apply to the profile, in set-name
+// order, plus the valid-shaped candidates whose body does not fit the harness's
+// hook form (never applied; PlanHooks reports them). This is the loop PlanHooks
+// uses (spec 009, research R3); the spec's coverage rule counts exactly these
+// sets, so what sync places and what doctor counts as covering can never drift.
+func ApplyingSets(def *harness.Definition, lib map[string]*Set, p *profile.Profile) ([]*Set, []invalidSet) {
+	var applying []*Set
+	var invalid []invalidSet
+	for _, name := range SortedNames(lib) {
+		s := lib[name]
+		if s.LoadErr != nil {
+			continue // reported by the loader; its entries are left unchanged
+		}
+		if p.ShareLevel() == profile.ShareAll || !Applies(s, p) {
+			continue
+		}
+		// A set with a body of the wrong form is never applied (an every-profile
+		// set is not validated when a profile is edited).
+		if err := ValidateFor(s, def); err != nil {
+			invalid = append(invalid, invalidSet{name: name, err: err.Error()})
+			continue
+		}
+		applying = append(applying, s)
+	}
+	return applying, invalid
 }
 
 type desiredGroup struct {
