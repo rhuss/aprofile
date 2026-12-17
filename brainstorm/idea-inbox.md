@@ -283,3 +283,12 @@ Out-of-scope ideas captured from reviews and conversations, waiting for a brains
 - **Summary**: doctor.Run re-loads settings.yaml although its only CLI caller (runDoctor) already holds the loaded settings from newApp, keeping an unreachable error branch for library callers.
 
 > Passing the loaded *config.Settings (as doctor already takes set and store) would remove the double load and the dead branch; revisit if doctor grows more settings-dependent checks.
+
+### opencode-history-groups
+
+- **Source**: conversation
+- **Date**: 2026-12-16
+- **Reference**: 003-history-groups; EnMaaS profile refresh design (~/.config/aprofile/design/2026-12-16-enmaas-profile-refresh-design.md)
+- **Summary**: OpenCode keeps sessions in one SQLite database (data/opencode), so history groups cannot relink or merge its conversations the way they do for Claude Code, Codex and Pi. One-profile-per-model setups therefore fragment OpenCode sessions. A group would share the data dir across profiles (excluding data/opencode/auth.json, a credentials entry) and needs a story for two standalone servers writing one database.
+
+> Filed while restructuring the EnMaaS profiles to one profile per model; the design accepted the split for now.
