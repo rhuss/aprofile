@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rhuss/aprofile/internal/buildinfo"
 	"github.com/rhuss/aprofile/internal/config"
 	"github.com/rhuss/aprofile/internal/harness"
 	"github.com/rhuss/aprofile/internal/history"
@@ -58,7 +59,10 @@ func NewRootCmd() *cobra.Command {
 		Short:         "Manage side-by-side profiles for coding harnesses",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		Version:       buildinfo.Line(),
 	}
+	// sandcast reads the first dotted number on this line as the version.
+	root.SetVersionTemplate("aprofile {{.Version}}\n")
 	root.AddCommand(
 		newAddCmd(),
 		newListCmd(),

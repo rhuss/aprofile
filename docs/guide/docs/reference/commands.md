@@ -118,5 +118,6 @@ Flavors apply at launch: the wrapper reads `APROFILE_FLAVOR` before anything els
 | `aprofile doctor` | Check profiles and config dirs for isolation and configuration problems. Add `--json` for machine-readable findings. |
 | `aprofile ui` | Browse and edit profiles interactively (add, edit, flavors, copy, remove). The same operations are available as commands. |
 | `aprofile --help` | Show top-level command help. Append `--help` to a command for its usage and flags. |
+| `aprofile --version` | Show the version, commit and build time. |
 
 Use [Troubleshoot profiles](../user/troubleshooting.md) to investigate doctor findings. Run `aprofile <command> --help` when you need available flags.
