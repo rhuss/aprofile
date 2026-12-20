@@ -2,12 +2,19 @@
 GO ?= go
 BINDIR ?= bin
 
+# Build information for `aprofile --version`; empty values fall back to "dev"/"unknown".
+PKG := github.com/rhuss/aprofile/internal/buildinfo
+VERSION = $(shell git describe --tags --always --dirty 2>/dev/null)
+COMMIT = $(shell git rev-parse --short=7 HEAD 2>/dev/null)
+DATE = $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+LDFLAGS = -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT) -X $(PKG).Date=$(DATE)
+
 .PHONY: all build test vet fmt fmt-check tidy clean check
 
 all: check build
 
 build:
-	$(GO) build -o $(BINDIR)/aprofile ./cmd/aprofile
+	$(GO) build -ldflags "$(LDFLAGS)" -o $(BINDIR)/aprofile ./cmd/aprofile
 
 test:
 	$(GO) test ./...
