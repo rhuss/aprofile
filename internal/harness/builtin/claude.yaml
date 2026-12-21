@@ -168,6 +168,7 @@ classification:
       messageIdleNotifThresholdMs: settings # known
       respectGitignore: settings          # known
       todoFeatureEnabled: settings        # known
+      diffSidebarOpen: settings
       # State: projects, trust and repository paths.
       projects: state
       githubRepoPaths: state
@@ -177,6 +178,7 @@ classification:
       anonymousId: state                  # known
       installMethod: state
       firstStartTime: state
+      firstStartVersion: state
       claudeCodeFirstTokenDate: state
       deepLinkTerminal: state
       # env may hold literal secrets: private, never seeded.
@@ -191,6 +193,8 @@ classification:
       cachedExperimentData: state
       cachedExperimentFeatures: state
       cachedExtraUsageDisabledReason: state
+      cachedFeatureFlags: state
+      cachedFeatureFlagsAt: state
       cachedGrowthBookFeatures: state
       cachedGrowthBookFeaturesAt: state
       cachedUsageUtilization: state
@@ -202,6 +206,7 @@ classification:
       modelAccessCache: state
       orgModelDefaultCache: state
       passesEligibilityCache: state
+      privacyCheckupCache: state
       s1mAccessCache: state               # known
       replBridgePlaceholders: state
       # State: usage counters and statistics.
@@ -210,6 +215,7 @@ classification:
       ideHintShownCount: state
       lspRecommendationIgnoredCount: state
       passesLastSeenRemaining: state
+      passesLastSeenByOrg: state
       passesUpsellSeenCount: state
       promoStartupSeenCount: state
       promptQueueUseCount: state
@@ -242,6 +248,9 @@ classification:
       effortCalloutV2Dismissed: state
       transcriptShareDismissed: state
       groveChoiceSeenAt: state
+      trainingConsentSettledAt: state
+      lowerAutoWindowAskedOf: state
+      lowerAutoWindowToldTo: state
       additionalModelOptionsAnsweredAt: state
       hasOpenedAgentsView: state
       hasResetAutoModeOptInForDefaultOffer: state
@@ -266,6 +275,7 @@ classification:
       officialMarketplaceAutoInstalled: state
       opusProMigrationComplete: state
       sonnet1m45MigrationComplete: state
+      sonnet46PickMoveDone: state
       unpinFable5LaunchEffort: state
       unpinOpus47LaunchEffort: state
       unpinOpus48LaunchEffort: state
@@ -308,6 +318,12 @@ classification:
   - { entry: "mcp-needs-auth-cache.json", layer: state }
   - { entry: ".last-cleanup", layer: state }
   - { entry: ".last-update-result.json", layer: state }
+  # Left behind by interrupted atomic writes of .claude.json (seen 2026-12-20).
+  - { entry: ".claude.json.tmp.*", layer: state }
+  # Corgi's hook integration writes a lock and a settings backup into every config
+  # dir it manages (seen 2026-12-20). Per-profile, never shared.
+  - { entry: ".corgi-hooks.lock", layer: state }
+  - { entry: "settings.json.corgi-backup", layer: state }
   # Content: hand-written material reused by every non-none profile.
   - { entry: "CLAUDE.md", layer: content }
   - { entry: "skills/", layer: content }
