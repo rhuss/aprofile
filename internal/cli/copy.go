@@ -339,6 +339,9 @@ func runCopy(cmd *cobra.Command, srcRef, dstRef string, f *copyFlags) (err error
 	// is removed again if the copy fails before the profile is saved, so a retry
 	// needs no --adopt (FR-004). A dir that existed (adopted) or belongs to an
 	// existing target is never removed.
+	if err := a.ensurePrivate(target); err != nil {
+		return err
+	}
 	createsDir := !targetExists && !layer.PathExists(dstConfigDir)
 	saved := false
 	defer func() {

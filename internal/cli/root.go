@@ -103,6 +103,19 @@ func Execute() int {
 // groups returns the history group manager (spec 003).
 func (a *app) groups() *history.Manager { return history.NewManager(a.paths, a.set, a.store) }
 
+// ensurePrivate creates the directories that hold p's config dir and, for a member of
+// a history group with a store of its own, the group stores, for their owner only,
+// before a command writes below them (spec 010 FR-016).
+func (a *app) ensurePrivate(p *profile.Profile) error {
+	if err := config.EnsurePrivateDir(a.paths.ProfilesDir()); err != nil {
+		return err
+	}
+	if p.HistoryGroup == "" || p.HistoryGroup == history.Home {
+		return nil
+	}
+	return config.EnsurePrivateDir(a.paths.GroupsDir())
+}
+
 // checkParents refuses command for a profile whose config dir has a leaking link
 // above one of its entries (spec 010 FR-006): the command would write through it.
 // Commands call it before their first write or prompt, also under --dry-run.

@@ -65,6 +65,9 @@ type Result struct {
 	Notes            []string // reported conditions that changed nothing (FR-018: unclassified/leaking links)
 	HookChanges      int      // managed hook entries placed or removed
 	LaunchChanges    int      // launch entries placed, restored or removed (spec 004)
+	// PrivateDirs lists the private data directories whose access was (or, in a dry
+	// run, would be) taken from group and others (spec 010 FR-017).
+	PrivateDirs []config.PrivateDirResult
 	// ExportRuns are the export targets' outcomes (spec 008). Deliberately not
 	// Problems: a failing target warns and never changes the exit status
 	// (FR-007, research R2).
@@ -130,7 +133,7 @@ func newProfilePlan(id string) *ProfilePlan {
 // Changed reports whether the sync changed anything.
 func (r *Result) Changed() bool {
 	return len(r.WrappersWritten) > 0 || len(r.WrappersRemoved) > 0 ||
-		r.ConfigDirChanges > 0 || r.RegistryChanged || r.Path.Changed || r.HookChanges > 0 || r.LaunchChanges > 0
+		r.ConfigDirChanges > 0 || r.RegistryChanged || r.Path.Changed || r.HookChanges > 0 || r.LaunchChanges > 0 || len(r.PrivateDirs) > 0
 }
 
 // HasProblems reports whether any profile/definition failed to load or clashed.
@@ -198,6 +201,8 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store, settings *
 	for _, e := range set.Errors() {
 		res.Problems = append(res.Problems, "harness definition error: "+e.Error())
 	}
+
+	tightenPrivateDirs(paths, opts.DryRun, res)
 
 	// Detect wrapper-name clashes (FR-002): skip both sides, report, but keep their
 	// existing files (do not treat as stale). A profile that fails to load still claims
@@ -272,6 +277,12 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store, settings *
 
 		configDir := paths.ProfileConfigDir(p.Harness, p.Name)
 		pp.ConfigDir.Path = configDir
+		if !opts.DryRun {
+			if err := config.EnsurePrivateDir(paths.ProfilesDir()); err != nil {
+				problem(p.ID(), fmt.Sprintf("profile %s: %v", p.ID(), err))
+				continue
+			}
+		}
 		// T091 (FR-018): an interrupted atomic write leaves aprofile's own temp
 		// entries behind. They are never profile entries: restore an entry an
 		// interrupted swap left only in its "-old" temp, and remove the stale temps
@@ -312,6 +323,12 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store, settings *
 		} else if st != nil {
 			prep.HistoryStore = st
 			if !st.IsHome() {
+				if !opts.DryRun {
+					if err := config.EnsurePrivateDir(paths.GroupsDir()); err != nil {
+						problem(p.ID(), fmt.Sprintf("profile %s: %v", p.ID(), err))
+						continue
+					}
+				}
 				if _, serr := os.Lstat(st.Root()); os.IsNotExist(serr) && !missingStores[st.Root()] {
 					missingStores[st.Root()] = true
 					note(p.ID(), fmt.Sprintf("config-dir %s: the store of history group %s is missing at %s; sync recreates its entries empty, the group's earlier history is gone", p.ID(), p.HistoryGroup, st.Root()))
@@ -607,6 +624,23 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store, settings *
 		res.Profiles = append(res.Profiles, *plans[id])
 	}
 	return res, nil
+}
+
+// tightenPrivateDirs takes the access of group and others from the directories that
+// hold all profiles, group stores and set-aside history (spec 010 FR-017), once per
+// run. A mode that stays open is a problem and does not stop the sync.
+func tightenPrivateDirs(paths *config.Paths, dryRun bool, res *Result) {
+	for _, d := range paths.TightenPrivateDirs(dryRun) {
+		switch {
+		case d.Linked:
+			res.Notes = append(res.Notes, fmt.Sprintf("private-dir %s: is a link; the mode of its target was left alone", d.Path))
+		case d.Err != nil:
+			res.Problems = append(res.Problems, fmt.Sprintf("private-dir %s: access for group and others could not be removed: %v", d.Path, d.Err))
+		default:
+			res.PrivateDirs = append(res.PrivateDirs, d)
+			res.Changes = append(res.Changes, fmt.Sprintf("private-dir %s: access for group and others removed (%s -> %s)", d.Path, config.Octal(d.OldMode), config.Octal(d.NewMode)))
+		}
+	}
 }
 
 // regFlavors turns the profile's flavors into registry entries: name, derived

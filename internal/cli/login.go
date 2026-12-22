@@ -80,6 +80,9 @@ func runLogin(cmd *cobra.Command, ref string) error {
 
 	// Ensure the config dir exists so credentials land in the profile.
 	configDir := a.paths.ProfileConfigDir(h, n)
+	if err := a.ensurePrivate(p); err != nil {
+		return err
+	}
 	if _, err := layer.PrepareConfigDirWith(def, p, configDir, a.prepareOptions(def, p)); err != nil {
 		return err
 	}

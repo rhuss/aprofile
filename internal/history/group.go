@@ -280,6 +280,9 @@ func (m *Manager) Create(harnessName, group string, now time.Time) (*Group, erro
 		_ = os.RemoveAll(st.Root())
 		return nil, fmt.Errorf("create store of %s/%s: %w", harnessName, group, err)
 	}
+	if err := config.EnsurePrivateDir(m.paths.GroupsDir()); err != nil {
+		return fail(err)
+	}
 	for _, r := range def.HistoryRules() {
 		dir := st.EntryPath(r.Path())
 		if !r.IsDir() {

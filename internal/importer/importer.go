@@ -288,6 +288,9 @@ func importOne(paths *config.Paths, store *profile.Store, def *harness.Definitio
 		}()
 	}
 
+	if err := config.EnsurePrivateDir(paths.ProfilesDir()); err != nil {
+		return err
+	}
 	bk := &backup{paths: paths, harness: p.Harness, name: p.Name, now: opts.now, act: act}
 	live := ccLiveDir(dataDir, p.Harness, p.Name)
 	if err := applyConfig(def, live, destDir, exists, p.ShareLevel(), opts, bk, act); err != nil {

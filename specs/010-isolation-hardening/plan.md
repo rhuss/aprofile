@@ -130,8 +130,9 @@ aprofile placed.
 11. **Private directories** (`config/private.go`, new): `Paths.PrivateDirs()`, `EnsurePrivateDir(path)` for
     creation (missing ancestors get their usual mode, the directory itself 0700, an existing one is never
     changed) and `TightenPrivateDirs(dryRun)`. Creation sites: every command that can be the first to write
-    below one of the three: `sync`, `login`, `copy`, `mcp copy`, `settings pull`, `edit --share`,
-    `hook-sets reapply`, rename, import, group creation, joins that set history aside.
+    below one of the three: `sync`, `login`, `copy`, `settings pull`, `edit --share`, `hook-sets reapply`,
+    `add --group`, import, group creation, joins that set history aside. `mcp copy` and rename need a config
+    dir that exists, so they never create one of the three.
 
 ### Existing assertions that change (SC-007)
 

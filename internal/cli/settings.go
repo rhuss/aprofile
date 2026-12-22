@@ -149,6 +149,9 @@ func runSettingsPull(cmd *cobra.Command, ref string, keys []string, f *settingsP
 	if err != nil {
 		return err
 	}
+	if err := a.ensurePrivate(p); err != nil {
+		return err
+	}
 	if beforePull != nil {
 		beforePull()
 	}

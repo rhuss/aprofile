@@ -80,10 +80,10 @@
 
 **Independent test**: `go test ./internal/config ./tests/integration -run Private`
 
-- [ ] T025 [P] [US4] Write failing tests in `internal/config/private_test.go` for every row of data-model.md "Private directory", including special mode bits kept, no permission added, a mode that stays open reported as a failure, and missing ancestors created with their usual mode
-- [ ] T026 [US4] Implement `internal/config/private.go` (DD 11)
-- [ ] T027 [US4] Write failing integration tests in `tests/integration/private_dirs_test.go`: fresh `add` and `sync`, `group create`, a join that sets history aside, `copy`, `mcp copy`, `settings pull`, `edit --share`, `rename` and `import` each as the first writer create private directories; `sync` tightens open ones and leaves everything below alone; dry run; `--json`; second sync 0 changes; a linked directory gives a note (scenarios 1 to 4)
-- [ ] T028 [US4] Call `EnsurePrivateDir` at the creation sites in `internal/sync/sync.go`, `internal/cli/login.go`, `internal/cli/copy.go`, `internal/cli/mcp.go`, `internal/cli/settings.go`, `internal/cli/hooksets.go`, `internal/cli/edit.go`, `internal/cli/history_groups.go`, `internal/importer/importer.go` and `internal/history/group.go`, and tighten and report in `internal/sync/sync.go` and `internal/cli/sync.go` (contracts/cli.md "Private directories")
+- [X] T025 [P] [US4] Write failing tests in `internal/config/private_test.go` for every row of data-model.md "Private directory", including special mode bits kept, no permission added, a mode that stays open reported as a failure, and missing ancestors created with their usual mode
+- [X] T026 [US4] Implement `internal/config/private.go` (DD 11)
+- [X] T027 [US4] Write failing integration tests in `tests/integration/private_dirs_test.go`: fresh `add` and `sync`, `group create`, a join that sets history aside, `copy`, `mcp copy`, `settings pull`, `edit --share`, `rename` and `import` each as the first writer create private directories; `sync` tightens open ones and leaves everything below alone; dry run; `--json`; second sync 0 changes; a linked directory gives a note (scenarios 1 to 4)
+- [X] T028 [US4] Call `EnsurePrivateDir` at the creation sites in `internal/sync/sync.go`, `internal/cli/login.go`, `internal/cli/copy.go`, `internal/cli/mcp.go`, `internal/cli/settings.go`, `internal/cli/hooksets.go`, `internal/cli/edit.go`, `internal/cli/history_groups.go`, `internal/importer/importer.go` and `internal/history/group.go`, and tighten and report in `internal/sync/sync.go` and `internal/cli/sync.go` (contracts/cli.md "Private directories")
 
 **Checkpoint**: all stories complete; full test suite green.
 

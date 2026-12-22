@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rhuss/aprofile/internal/config"
 	"github.com/rhuss/aprofile/internal/harness"
 	"github.com/rhuss/aprofile/internal/history"
 	"github.com/rhuss/aprofile/internal/layer"
@@ -73,6 +74,9 @@ func (a *app) joinNewProfile(def *harness.Definition, p *profile.Profile) error 
 		return groupExitErr(err)
 	}
 	configDir := a.paths.ProfileConfigDir(p.Harness, p.Name)
+	if err := a.ensurePrivate(p); err != nil {
+		return err
+	}
 	if _, err := layer.PrepareConfigDirWith(def, p, configDir, layer.PrepareOptions{HistoryStore: st, ExplicitJoin: true}); err != nil {
 		return fmt.Errorf("prepare config dir of %s: %w", p.ID(), err)
 	}
@@ -224,6 +228,15 @@ func (a *app) changeGroup(cmd *cobra.Command, p *profile.Profile, def *harness.D
 		// completes the join, instead of an isolated profile with links into a store.
 		p.HistoryGroup = to
 		if err := a.store.Save(p); err != nil {
+			return false, err
+		}
+	}
+	// p is a member of the target group here, or leaves one whose store exists.
+	if err := a.ensurePrivate(p); err != nil {
+		return false, err
+	}
+	if history.NeedsConfirmation(steps) {
+		if err := config.EnsurePrivateDir(a.paths.SetAsidesDir()); err != nil {
 			return false, err
 		}
 	}
