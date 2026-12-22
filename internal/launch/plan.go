@@ -163,6 +163,13 @@ func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 		featHere := featureEntriesIn(featRest, f)
 		hasWant := (envHere && len(want.env) > 0) || (keyHere && (want.shellCmd != "" || want.auth != nil)) || len(featHere) > 0
 
+		if fd.leakingDir(p, def) != "" {
+			// Nothing is placed, removed or reported below a leaking link: the link is
+			// reported as a whole, and the entries count as placed until it is repaired
+			// (spec 010 FR-001, FR-003).
+			res.NewRecord.Entries = append(res.NewRecord.Entries, recHere...)
+			continue
+		}
 		if fd.Linked {
 			if len(featHere) > 0 || (envHere && len(featEnv) > 0) {
 				// Spec 006 edge case: feature entries are never written into a file

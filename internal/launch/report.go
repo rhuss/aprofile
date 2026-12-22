@@ -94,6 +94,9 @@ func ReasonText(r Reason, p *profile.Profile, def *harness.Definition) string {
 			file = def.FolderLaunch.KeyCommand.File()
 		}
 	}
+	if dir, ok := strings.CutPrefix(string(r), string(ReasonLinkedDir)); ok {
+		return fmt.Sprintf("directory %s is a link, so %s is not the profile's own; run: aprofile sync --fix-links", dir, file)
+	}
 	switch r {
 	case ReasonReferenceValue:
 		return "reference value"

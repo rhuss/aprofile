@@ -3,6 +3,7 @@ package sync
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -143,5 +144,140 @@ func TestSyncWrapperClashCountsLoadFailures(t *testing.T) {
 	}
 	if count(res.Problems, `"foo-bar-px"`) != 1 || count(res.Problems, "hb/px") == 0 {
 		t.Errorf("want a clash problem naming the wrapper and hb/px:\n%s", strings.Join(res.Problems, "\n"))
+	}
+}
+
+// linkedDef keeps everything sync writes in the unclassified container conf:
+// settings with launch entries and a config patch, hooks and a skills directory. The
+// exec hook writes there too.
+const linkedDef = `name: nest
+binary: sh
+wrapper_prefix: nest
+config_env: { NEST_HOME: "." }
+default_config_location: "~/.nest"
+model_var: NEST_MODEL
+default_auth_kind: login
+auth_kinds: [{ name: login, vars: {} }]
+auth_clears: [NEST_SWITCH]
+folder_launch: { env: "conf/settings.json#env" }
+classification:
+  - { entry: "conf/settings.json", layer: settings }
+  - { entry: "conf/skills/", layer: content }
+  - { entry: "own/", layer: settings }
+  - { entry: "notes/", layer: content }
+config_patches:
+  - { file: "conf/settings.json", merge: { patched: true } }
+  - { file: "conf/absent.json", merge: { patched: true } }
+hooks: { location: "conf/hooks.json#hooks", form: event-groups }
+exec_hook: { operations: [write-config] }
+`
+
+// Spec 010 DD 6, SC-002: with a linked parent sync changes nothing below it and does
+// not run write-config; with --fix-links the dry run lists what the real run does,
+// launch entries, patches and recorded hooks included, and the next sync changes
+// nothing.
+func TestSyncLinkedParent(t *testing.T) {
+	paths, set, store := setup(t, map[string]string{"nest": linkedDef})
+	def, ok := set.Get("nest")
+	if !ok {
+		t.Fatal(set.Errors())
+	}
+	bin := t.TempDir()
+	calls := filepath.Join(t.TempDir(), "calls")
+	testutil.WriteFile(t, filepath.Join(bin, "aprofile-harness-nest"), "#!/bin/sh\necho \"$1\" >> '"+calls+"'\necho changed=false\n")
+	if err := os.Chmod(filepath.Join(bin, "aprofile-harness-nest"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	home := filepath.Dir(def.DefaultPath("x"))
+	testutil.WriteFile(t, filepath.Join(home, "conf", "settings.json"), `{"a":1}`)
+	testutil.WriteFile(t, filepath.Join(home, "conf", "skills", "s", "SKILL.md"), "# s\n")
+	testutil.WriteFile(t, filepath.Join(home, "notes", "n.md"), "# n\n")
+	testutil.WriteFile(t, filepath.Join(paths.HooksDir(), "base.yaml"),
+		"name: base\nbodies:\n  nest:\n    Stop: [{ matcher: m, hooks: [{ type: command, command: base-hook }] }]\n")
+	p := &profile.Profile{Harness: "nest", Name: "work", Share: profile.ShareContent, AuthKind: "login", Model: "m", HookSets: []string{"base"}}
+	if err := store.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	run := func(opts Options) *Result {
+		t.Helper()
+		res, err := Run(paths, set, store, nil, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Problems) != 0 {
+			t.Fatalf("problems: %v", res.Problems)
+		}
+		return res
+	}
+	run(Options{})
+	dir := paths.ProfileConfigDir("nest", "work")
+	// The user's own notes: a needs-confirm step at --relink, skipped by sync.
+	if err := os.Remove(filepath.Join(dir, "notes")); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WriteFile(t, filepath.Join(dir, "notes", "mine.md"), "mine")
+	settings, err := os.ReadFile(filepath.Join(dir, "conf", "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	link := filepath.Join(dir, "conf")
+	if err := os.RemoveAll(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(home, "conf"), link); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(filepath.Join(home, "conf", "settings.json"))
+	_ = os.Remove(calls)
+	run(Options{}) // the wrapper takes over the settings the folder no longer carries
+	for _, dry := range []bool{true, false} {
+		res := run(Options{DryRun: dry})
+		if res.Changed() || count(res.Notes, "leaking-link") != 1 || count(res.Notes, "exec hook write-config was not run") != 1 {
+			t.Errorf("dry run %v: changes %v, notes %v", dry, res.Changes, res.Notes)
+		}
+		if n := count(res.Notes, "conf/") + count(res.Notes, "config patch"); n != 0 {
+			t.Errorf("dry run %v: entries below the link are reported: %v", dry, res.Notes)
+		}
+	}
+	if _, err := os.Stat(calls); err == nil {
+		t.Error("write-config ran with a linked parent")
+	}
+	if b, _ := os.ReadFile(filepath.Join(home, "conf", "settings.json")); string(b) != string(before) {
+		t.Errorf("the default setup changed: %s", b)
+	}
+
+	withoutHookSteps := func(res *Result) ([]StepPlan, []StepPlan) {
+		var steps []StepPlan
+		for _, s := range res.Profiles[0].ConfigDir.Steps {
+			if s.Action != ActionWriteConfig {
+				steps = append(steps, s)
+			}
+		}
+		return steps, res.Profiles[0].Hooks
+	}
+	opts := Options{FixLinks: true, Relink: true}
+	plan := run(Options{FixLinks: true, Relink: true, DryRun: true})
+	real := run(opts)
+	planSteps, planHooks := withoutHookSteps(plan)
+	realSteps, realHooks := withoutHookSteps(real)
+	if !reflect.DeepEqual(planSteps, realSteps) || !reflect.DeepEqual(planHooks, realHooks) {
+		t.Errorf("dry run and real run differ:\nplan %+v\n     %+v\nreal %+v\n     %+v", planSteps, planHooks, realSteps, realHooks)
+	}
+	if len(realHooks) != 1 || count(real.Notes, "diverged") != 0 {
+		t.Errorf("the recorded hook is placed again: %+v %v", realHooks, real.Notes)
+	}
+	if plan.Profiles[0].Wrapper != real.Profiles[0].Wrapper {
+		t.Errorf("wrapper: plan %+v, real %+v", plan.Profiles[0].Wrapper, real.Profiles[0].Wrapper)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "conf", "settings.json")); string(b) != string(settings) {
+		t.Errorf("settings after the repair:\n%s\nwant\n%s", b, settings)
+	}
+	if _, err := os.Stat(calls); err != nil {
+		t.Error("write-config runs again after the repair")
+	}
+	if again := run(opts); again.Changed() {
+		t.Errorf("the next sync changes nothing: %v", again.Changes)
 	}
 }

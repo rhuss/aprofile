@@ -18,12 +18,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/rhuss/aprofile/internal/harness"
 	"github.com/rhuss/aprofile/internal/layer"
+	"github.com/rhuss/aprofile/internal/profile"
 )
 
 // Doc is the parsed content of the files the definition's folder_launch names,
@@ -39,9 +41,12 @@ type FileDoc struct {
 	// Linked is true when the file, or a directory on its path below the config dir,
 	// is a link (into the default setup): aprofile never writes through it.
 	Linked bool
-	JSON   map[string]json.RawMessage // settings.json-style files
-	TOML   map[string]any             // config.toml-style files
-	Err    error                      // parse error, reported with file and key
+	// LinkedAt is the directory on that path which is the link, relative to the
+	// config dir ("" when the file itself is one, or nothing is).
+	LinkedAt string
+	JSON     map[string]json.RawMessage // settings.json-style files
+	TOML     map[string]any             // config.toml-style files
+	Err      error                      // parse error, reported with file and key
 	// Mode is the file's permission bits (0 when absent).
 	Mode os.FileMode
 }
@@ -78,18 +83,33 @@ func ParseFileDoc(file string, data []byte) FileDoc {
 // entry left from an older definition can name one.
 var errUnknownFormat = errors.New("not a .json or .toml file; launch settings are placed only in JSON and TOML files")
 
+// leakingDir returns the directory above the file that is a leaking link of the
+// profile (spec 010), or "". Nothing is placed, removed or reported in such a file:
+// the link is reported as a whole.
+func (fd FileDoc) leakingDir(p *profile.Profile, def *harness.Definition) string {
+	if fd.LinkedAt == "" || !layer.HistoryOf(p).Leaks(def, fd.LinkedAt, "") {
+		return ""
+	}
+	return fd.LinkedAt
+}
+
 // Project returns the document with each file that does not exist, is not linked
 // and was read without error replaced by the content projected gives it
 // (ok=true), parsed as its format. A dry run plans the launch entries and renders
 // the wrapper from it, so both see the files its own preparation steps would
-// create (spec 004 FR-021). A nil projected returns the document as it is.
-func (d Doc) Project(projected func(file string) ([]byte, bool)) Doc {
-	if projected == nil {
+// create (spec 004 FR-021). repaired are the directories whose leaking link those
+// steps replace (layer.RepairedDirs): a file below one is missing afterwards. With a
+// nil projected and nothing repaired the document is returned as it is.
+func (d Doc) Project(projected func(file string) ([]byte, bool), repaired []string) Doc {
+	if projected == nil && len(repaired) == 0 {
 		return d
 	}
 	out := Doc{Files: make(map[string]FileDoc, len(d.Files))}
 	for f, fd := range d.Files {
-		if !fd.Exists && !fd.Linked && fd.Err == nil {
+		if slices.ContainsFunc(repaired, func(dir string) bool { return layer.Below(f, dir) }) {
+			fd = FileDoc{}
+		}
+		if projected != nil && !fd.Exists && !fd.Linked && fd.Err == nil {
 			if data, ok := projected(f); ok {
 				fd = ParseFileDoc(f, data)
 			}
@@ -167,36 +187,28 @@ func relPathSafe(file string) bool {
 
 func readFileDoc(configDir, file string) FileDoc {
 	path := filepath.Join(configDir, filepath.FromSlash(file))
-	linked := false
-	cur := configDir
-	for _, seg := range strings.Split(filepath.ToSlash(file), "/") {
-		cur = filepath.Join(cur, seg)
-		fi, err := os.Lstat(cur)
-		if err != nil {
-			break
-		}
-		if fi.Mode()&os.ModeSymlink != 0 {
-			linked = true
-			break
-		}
+	linkedAt, _, linked := layer.FirstLink(configDir, file)
+	if !linked {
+		lfi, err := os.Lstat(path)
+		linked = err == nil && lfi.Mode()&os.ModeSymlink != 0
 	}
 	fi, err := os.Stat(path)
 	if err != nil {
-		fd := FileDoc{Linked: linked}
+		fd := FileDoc{Linked: linked, LinkedAt: linkedAt}
 		if !errors.Is(err, os.ErrNotExist) {
 			fd.Err = err
 		}
 		return fd
 	}
 	if !fi.Mode().IsRegular() {
-		return FileDoc{Exists: true, Linked: linked, Err: fmt.Errorf("not a regular file")}
+		return FileDoc{Exists: true, Linked: linked, LinkedAt: linkedAt, Err: fmt.Errorf("not a regular file")}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return FileDoc{Exists: true, Linked: linked, Err: err}
+		return FileDoc{Exists: true, Linked: linked, LinkedAt: linkedAt, Err: err}
 	}
 	fd := ParseFileDoc(file, data)
-	fd.Linked = linked
+	fd.Linked, fd.LinkedAt = linked, linkedAt
 	fd.Mode = fi.Mode().Perm()
 	return fd
 }

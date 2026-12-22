@@ -61,7 +61,7 @@ func FlavorFolderOverrides(p *profile.Profile, def *harness.Definition, doc Doc,
 	file := fl.EnvFile()
 	fd := doc.Files[file]
 	raw, ok := fd.JSON[fl.EnvKey()]
-	if !ok {
+	if !ok || fd.leakingDir(p, def) != "" {
 		return nil
 	}
 	env, err := layer.DecodeJSONObject(raw)

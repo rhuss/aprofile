@@ -34,6 +34,12 @@ type HistoryMode struct {
 	Store HistoryStore
 }
 
+// HistoryOf is the mode of a stored profile when its group store is not at hand. A
+// nil profile is isolated.
+func HistoryOf(p *profile.Profile) HistoryMode {
+	return HistoryMode{Member: p != nil && p.HistoryGroup != ""}
+}
+
 // historyMode is the mode a plan with these options uses.
 func (o PlanOptions) historyMode() HistoryMode {
 	return HistoryMode{Member: o.SkipHistory || o.HistoryStore != nil, Store: o.HistoryStore}
@@ -84,6 +90,18 @@ func FirstLink(configDir, rel string) (link, target string, ok bool) {
 		}
 	}
 	return "", "", false
+}
+
+// RepairedDirs lists the directories whose leaking link the steps replace with an
+// empty directory. The entries below them are missing afterwards, not removed by hand.
+func RepairedDirs(steps []Step) []string {
+	var out []string
+	for _, s := range steps {
+		if s.Kind == StepFixLink && s.IsDir {
+			out = append(out, s.Entry)
+		}
+	}
+	return out
 }
 
 // BelowIntendedLink reports whether the entry rel of a classification rule lies

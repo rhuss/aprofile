@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -353,20 +354,46 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store, settings *
 			continue
 		}
 
+		// Linked parents (spec 010): the preparation reported them, or with FixLinks
+		// repaired all of them. Below a reported one nothing is placed, patched or
+		// reported again; below a repaired one everything counts as missing.
+		var done []layer.Step
+		for _, c := range changes {
+			if c.Mutating() {
+				done = append(done, c.Step)
+			}
+		}
+		repaired := layer.RepairedDirs(done)
+		var leaking []layer.LinkedParent
+		if !opts.FixLinks {
+			leaking = layer.LeakingParents(def, configDir, prep.HistoryMode())
+		}
+		projected := func(file string) ([]byte, bool) { return layer.ProjectedContent(changes, file) }
+
 		// Config patches (FR-019, T071): merge-only writes of the keys the definition
 		// patches; a failing patch is a problem but does not hold back the wrapper.
-		syncPatches(def, p, configDir, opts, res, pp, problem, note)
+		patchOpts := layer.PatchOptions{DryRun: opts.DryRun}
+		if opts.DryRun {
+			patchOpts.Repaired, patchOpts.Projected = repaired, projected
+		}
+		syncPatches(def, p, configDir, patchOpts, leaking, res, pp, problem, note)
 
 		// Hook sets (FR-028): place, update and remove only the managed entries.
 		if def.Hooks != nil {
-			if err := syncHooks(paths, def, p, lib, configDir, opts, res, pp, problem, note); err != nil {
+			if err := syncHooks(paths, def, p, lib, configDir, done, opts, res, pp, problem, note); err != nil {
 				problem(p.ID(), fmt.Sprintf("profile %s: hook sets: %v", p.ID(), err))
 			}
 		}
 
 		// The exec hook's write-config operation runs after the config dir is prepared
 		// (FR-011, T066).
-		syncWriteConfig(def, p, launch.HookContextFor(p, configDir), opts, res, pp, problem, noteOnce)
+		// It is an outside program aprofile cannot guard, so it does not run while a
+		// leaking link could take its writes out of the profile (spec 010 FR-001).
+		if len(leaking) == 0 {
+			syncWriteConfig(def, p, launch.HookContextFor(p, configDir), opts, res, pp, problem, noteOnce)
+		} else if def.HookDeclares("write-config") {
+			note(p.ID(), fmt.Sprintf("config-dir %s: exec hook write-config was not run, because %s is a link -> %s and the hook could write there; run: aprofile sync --fix-links", p.ID(), leaking[0].Rel, leaking[0].Target))
+		}
 		if def.HookDeclares("pre-launch") {
 			if _, lerr := exec.LookPath(harness.HookExecutable(def.Name)); lerr != nil {
 				noteOnce(def.Name+" pre-launch", p.ID(), fmt.Sprintf("harness %s: exec hook %s is not on PATH; the wrappers of its profiles refuse to start until it is installed (the definition declares pre-launch)",
@@ -401,8 +428,9 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store, settings *
 		if opts.DryRun {
 			// The real run patches a file its preparation creates (syncPatches
 			// above), so the projection carries the patches too.
+			launchOpts.Repaired = repaired
 			launchOpts.Projected = func(file string) ([]byte, bool) {
-				data, ok := layer.ProjectedContent(changes, file)
+				data, ok := projected(file)
 				if !ok {
 					return nil, false
 				}
@@ -415,7 +443,7 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store, settings *
 
 		// The wrapper takes its carrier decision from the same file state as the
 		// launch plan above: under --dry-run, the projected files (FR-021).
-		content, err := wrapper.RenderWith(p, def, configDir, wrapper.RenderOptions{HookEnv: hookEnv, Projected: launchOpts.Projected})
+		content, err := wrapper.RenderWith(p, def, configDir, wrapper.RenderOptions{HookEnv: hookEnv, Projected: launchOpts.Projected, Repaired: launchOpts.Repaired})
 		if err != nil {
 			problem(p.ID(), fmt.Sprintf("profile %s: render wrapper: %v", p.ID(), err))
 			continue
@@ -611,10 +639,13 @@ const (
 // each applied patch as a mutating "patch" step naming the keys it set. A skipped
 // patch (absent or linked file) is a note; a patch that cannot be applied (the file
 // is not valid JSON/TOML, or cannot be written) is a problem and leaves the file
-// unchanged.
-func syncPatches(def *harness.Definition, p *profile.Profile, configDir string, opts Options, res *Result, pp *ProfilePlan,
+// unchanged. A patch below a leaking link is not reported: the link is.
+func syncPatches(def *harness.Definition, p *profile.Profile, configDir string, opts layer.PatchOptions, leaking []layer.LinkedParent, res *Result, pp *ProfilePlan,
 	problem, note func(id, msg string)) {
-	for _, o := range layer.ApplyConfigPatches(def, configDir, opts.DryRun) {
+	for _, o := range layer.ApplyConfigPatchesWith(def, configDir, opts) {
+		if slices.ContainsFunc(leaking, func(lp layer.LinkedParent) bool { return layer.Below(o.File, lp.Rel) }) {
+			continue
+		}
 		switch {
 		case o.Err != nil:
 			problem(p.ID(), fmt.Sprintf("profile %s: %v", p.ID(), o.Err))
@@ -713,10 +744,27 @@ func syncWriteConfig(def *harness.Definition, p *profile.Profile, hctx harness.H
 // syncHooks places the managed hook entries of one profile and saves its record.
 // Diverged entries are reported and left alone; a referenced set missing from the
 // library, or a set whose body does not fit the harness, is a problem (sync exits
-// non-zero) and its entries stay unchanged.
-func syncHooks(paths *config.Paths, def *harness.Definition, p *profile.Profile, lib map[string]*hooksets.Set, configDir string, opts Options, res *Result,
+// non-zero) and its entries stay unchanged. done are the config-dir steps of this
+// run: hooks below a directory they repair are placed again, and a dry run previews
+// that against the repaired directory.
+func syncHooks(paths *config.Paths, def *harness.Definition, p *profile.Profile, lib map[string]*hooksets.Set, configDir string, done []layer.Step, opts Options, res *Result,
 	pp *ProfilePlan, problem, note func(id, msg string)) error {
-	hp, applied, err := hooksets.SyncProfile(def, p, lib, paths.ManagedHooksPath(p.Harness, p.Name), configDir, opts.DryRun)
+	recPath := paths.ManagedHooksPath(p.Harness, p.Name)
+	repaired := layer.RepairedDirs(done)
+	var hp *hooksets.HookPlan
+	var applied []layer.Step
+	var err error
+	if opts.DryRun && len(repaired) > 0 {
+		var rec *hooksets.Record
+		if rec, err = hooksets.LoadRecord(recPath); err == nil {
+			hp, err = hooksets.PreviewAfter(def, p, lib, rec, configDir, done)
+		}
+		if err == nil {
+			applied = hp.Steps
+		}
+	} else {
+		hp, applied, err = hooksets.SyncProfile(def, p, lib, recPath, configDir, repaired, opts.DryRun)
+	}
 	for _, s := range applied {
 		res.Changes = append(res.Changes, "hooks "+p.ID()+": "+s.String())
 		res.HookChanges++

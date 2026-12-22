@@ -554,3 +554,176 @@ func TestMissingScriptsBehindLauncher(t *testing.T) {
 		t.Errorf("MissingScripts = %v, want only gone.sh", got)
 	}
 }
+
+// nestedHooks is a definition per hook form whose hook location lies in an
+// unclassified container directory (spec 010).
+func nestedHooks(t *testing.T, form string) *harness.Definition {
+	t.Helper()
+	location := "conf/hooks.json#hooks"
+	if form == harness.HookFormFiles {
+		location = "conf/ext"
+	}
+	set := harness.LoadFromBytes(map[string][]byte{"nest.yaml": []byte(`name: nest
+binary: nest
+wrapper_prefix: nest
+config_env: { NEST_HOME: "." }
+default_config_location: "~/.nest"
+classification:
+  - { entry: "conf/notes.md", layer: content }
+hooks: { location: "` + location + `", form: ` + form + ` }
+`)})
+	def, ok := set.Get("nest")
+	if !ok {
+		t.Fatal(set.Errors())
+	}
+	return def
+}
+
+// nestedLibrary has the sets keep and drop with a body for def's hook form.
+func nestedLibrary(t *testing.T, form string) map[string]*hooksets.Set {
+	t.Helper()
+	files := map[string]string{}
+	for _, name := range []string{"keep", "drop"} {
+		body := "    Stop: [{ matcher: " + name + ", hooks: [{ type: command, command: " + name + "-hook }] }]\n"
+		if form == harness.HookFormFiles {
+			body = "    files: [" + name + ".ts]\n"
+		}
+		files[name] = "name: " + name + "\nbodies:\n  nest:\n" + body
+	}
+	libDir, _ := library(t, files)
+	for name := range files {
+		testutil.WriteFile(t, filepath.Join(libDir, "files", name, name+".ts"), "x")
+	}
+	lib, _ := hooksets.LoadLibrary(libDir)
+	return lib
+}
+
+// linkConf replaces the profile's conf directory with a link to another place that
+// holds a hook file of its own, and returns that place.
+func linkConf(t *testing.T, dir string) string {
+	t.Helper()
+	target := t.TempDir()
+	testutil.WriteFile(t, filepath.Join(target, "hooks.json"), `{"hooks":{"Stop":[{"matcher":"theirs","hooks":[]}]}}`)
+	testutil.WriteFile(t, filepath.Join(target, "ext", "theirs.ts"), "theirs")
+	if err := os.RemoveAll(filepath.Join(dir, "conf")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "conf")); err != nil {
+		t.Fatal(err)
+	}
+	return target
+}
+
+func recordedSets(rec *hooksets.Record) string {
+	var out []string
+	for _, e := range rec.Entries {
+		out = append(out, e.Set)
+	}
+	return strings.Join(out, ",")
+}
+
+// Spec 010 FR-001, FR-004: below a linked parent nothing is planned and the record
+// stays; after the repair the recorded hooks of the sets that still apply are placed
+// again, and those of a detached set are forgotten.
+func TestHooksBelowLinkedParent(t *testing.T) {
+	for _, form := range []string{harness.HookFormEventGroups, harness.HookFormFiles} {
+		t.Run(form, func(t *testing.T) {
+			h := &hookEnv{t: t, def: nestedHooks(t, form), dir: t.TempDir(), lib: nestedLibrary(t, form)}
+			p := &profile.Profile{Harness: "nest", Name: "w", Share: profile.ShareContent, HookSets: []string{"drop", "keep"}}
+			if hp := h.sync(p); len(hp.Steps) == 0 || recordedSets(hp.Record) != "drop,keep" {
+				t.Fatalf("setup: %+v", hp)
+			}
+			linkConf(t, h.dir)
+			p.HookSets = []string{"keep"} // drop was detached while the directory was linked
+			for _, share := range []profile.Share{profile.ShareContent, profile.ShareAll} {
+				q := *p
+				q.Share = share
+				hp, err := hooksets.PlanHooks(h.def, &q, h.lib, h.rec, h.dir, hooksets.PlanOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(hp.Steps)+len(hp.Divergences) != 0 || recordedSets(hp.Record) != "drop,keep" {
+					t.Errorf("at %s: nothing planned, record kept: steps %v, divergences %v, record %s", share, hp.Steps, hp.Divergences, recordedSets(hp.Record))
+				}
+			}
+
+			// The repair replaced the link with an empty directory.
+			if err := os.Remove(filepath.Join(h.dir, "conf")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(filepath.Join(h.dir, "conf"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			hp, err := hooksets.PlanHooks(h.def, p, h.lib, h.rec, h.dir, hooksets.PlanOptions{Repaired: []string{"conf"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(hp.Steps) != 1 || hp.Steps[0].Kind != layer.StepPlaceHook || len(hp.Divergences) != 0 || recordedSets(hp.Record) != "keep" {
+				t.Errorf("after the repair: steps %v, divergences %v, record %s", hp.Steps, hp.Divergences, recordedSets(hp.Record))
+			}
+			// Without a repair, or with one elsewhere, the missing entries were removed
+			// by hand and stay away (spec 002 FR-028).
+			for _, repaired := range [][]string{nil, {"other"}, {"con"}} {
+				hp, err := hooksets.PlanHooks(h.def, p, h.lib, h.rec, h.dir, hooksets.PlanOptions{Repaired: repaired})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(hp.Steps) != 0 || len(hp.Divergences) != 1 {
+					t.Errorf("repaired %v: steps %v, divergences %v", repaired, hp.Steps, hp.Divergences)
+				}
+			}
+		})
+	}
+}
+
+// The preview of a plan follows it: nothing below a linked parent the plan leaves
+// alone, the hooks placed again below one it repairs, and in both cases nothing of
+// the link target shows up.
+func TestPreviewAfterLinkedParent(t *testing.T) {
+	for _, form := range []string{harness.HookFormEventGroups, harness.HookFormFiles} {
+		t.Run(form, func(t *testing.T) {
+			h := &hookEnv{t: t, def: nestedHooks(t, form), dir: t.TempDir(), lib: nestedLibrary(t, form)}
+			p := &profile.Profile{Harness: "nest", Name: "w", Share: profile.ShareContent, HookSets: []string{"keep"}}
+			h.sync(p)
+			target := linkConf(t, h.dir)
+			preview := func(fix bool) *hooksets.HookPlan {
+				t.Helper()
+				steps, err := layer.PlanWith(h.def, p.ShareLevel(), t.TempDir(), h.dir, layer.PlanOptions{FixLinks: fix})
+				if err != nil {
+					t.Fatal(err)
+				}
+				hp, err := hooksets.PreviewAfter(h.def, p, h.lib, h.rec, h.dir, steps)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return hp
+			}
+			if hp := preview(false); len(hp.Steps) != 0 || recordedSets(hp.Record) != "keep" {
+				t.Errorf("unrepaired: %+v", hp)
+			}
+			hp := preview(true)
+			if len(hp.Steps) != 1 || hp.Steps[0].Kind != layer.StepPlaceHook || len(hp.Divergences) != 0 {
+				t.Fatalf("repaired: %+v", hp)
+			}
+			if !strings.HasPrefix(hp.Steps[0].Path, h.dir) || strings.Contains(string(hp.Steps[0].Data), "theirs") {
+				t.Errorf("step: %+v %s", hp.Steps[0], hp.Steps[0].Data)
+			}
+			if entries, _ := os.ReadDir(filepath.Join(target, "ext")); len(entries) != 1 {
+				t.Errorf("the preview changed the link target: %v", entries)
+			}
+
+			// SyncProfile after the repair places the hooks and saves the record.
+			recPath := filepath.Join(t.TempDir(), "rec.json")
+			if _, err := h.rec.Save(recPath); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(h.dir, "conf")); err != nil {
+				t.Fatal(err)
+			}
+			_, applied, err := hooksets.SyncProfile(h.def, p, h.lib, recPath, h.dir, []string{"conf"}, false)
+			if err != nil || len(applied) != 1 || applied[0].String() != hp.Steps[0].String() {
+				t.Errorf("applied %v, want the previewed %v (%v)", applied, hp.Steps, err)
+			}
+		})
+	}
+}

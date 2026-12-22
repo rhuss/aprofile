@@ -30,6 +30,9 @@ type StatusReport struct {
 	Unplaced []Entry
 	// Linked names the folder_launch files that are links (into the default setup).
 	Linked map[string]bool
+	// LeakingDirs maps the folder_launch files below a leaking link to the linked
+	// directory (spec 010). Their entries are never reported one by one.
+	LeakingDirs map[string]string
 	// AuthClearing is the reason the folder cannot neutralize the auth-clearing list
 	// for an interactive-login profile ("" when it can or need not): spec 005 FR-005.
 	// It is a reporting fact, never a launch setting.
@@ -42,10 +45,10 @@ type StatusReport struct {
 	recorded Record
 }
 
-// authClearingGap returns ReasonShareAll when the folder of an interactive-login
-// profile (an auth kind that sets no variables) cannot carry the neutralizing
-// entries because its env file is linked to the default setup (spec 005 FR-005,
-// FR-006); otherwise "".
+// authClearingGap returns the reason (ReasonShareAll or ReasonLinkedDir) when the
+// folder of an interactive-login profile (an auth kind that sets no variables)
+// cannot carry the neutralizing entries because its env file is linked to the
+// default setup or lies below a leaking link (spec 005 FR-005, FR-006); otherwise "".
 func authClearingGap(p *profile.Profile, def *harness.Definition, doc Doc) Reason {
 	if def.FolderLaunch == nil || def.FolderLaunch.Env == "" || len(def.UnsetAuthVars()) == 0 {
 		return ""
@@ -54,10 +57,7 @@ func authClearingGap(p *profile.Profile, def *harness.Definition, doc Doc) Reaso
 	if !ok || len(kind.VarNames()) != 0 {
 		return ""
 	}
-	if envCarrier(p, def, doc) != ReasonShareAll {
-		return ""
-	}
-	return ReasonShareAll
+	return envCarrier(p, def, doc)
 }
 
 // HookContextFor is the exec-hook input of a profile whose config dir is
@@ -122,6 +122,9 @@ type ApplyOptions struct {
 	// exists, a linked file or a real run. sync renders the dry run's wrapper
 	// from the same projection (wrapper.RenderOptions.Projected).
 	Projected func(file string) ([]byte, bool)
+	// Repaired, under DryRun, are the directories whose leaking link the caller's own
+	// dry-run steps replace: the files below them count as missing (Doc.Project).
+	Repaired []string
 	// Current, on a real run, re-reads the profile once the lock is held and
 	// before anything is planned. A caller that loaded p before taking the lock
 	// (sync lists every profile first) passes it, so a profile another command
@@ -156,7 +159,7 @@ func ApplyWith(p *profile.Profile, def *harness.Definition, configDir, recPath s
 		if err != nil {
 			return Result{}, err
 		}
-		doc := ReadDocFor(def, configDir, rec).Project(opts.Projected)
+		doc := ReadDocFor(def, configDir, rec).Project(opts.Projected, opts.Repaired)
 		res, err := PlanWith(p, def, doc, rec, opts.HookEnv)
 		if err != nil {
 			return res, err
@@ -305,7 +308,7 @@ func StatusWith(p *profile.Profile, def *harness.Definition, configDir, recPath 
 	if def.FolderLaunch == nil {
 		hookEnv, hookErr = nil, nil
 	}
-	rep := StatusReport{Sync: SyncUnknown, Linked: map[string]bool{}}
+	rep := StatusReport{Sync: SyncUnknown, Linked: map[string]bool{}, LeakingDirs: map[string]string{}}
 	rec, err := Load(recPath)
 	if err != nil {
 		doc := ReadDoc(def, configDir)
@@ -319,6 +322,9 @@ func StatusWith(p *profile.Profile, def *harness.Definition, configDir, recPath 
 	for f, fd := range doc.Files {
 		if fd.Linked {
 			rep.Linked[f] = true
+		}
+		if dir := fd.leakingDir(p, def); dir != "" {
+			rep.LeakingDirs[f] = dir
 		}
 	}
 	if hookErr != nil {

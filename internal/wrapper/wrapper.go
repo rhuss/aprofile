@@ -44,6 +44,9 @@ type RenderOptions struct {
 	// and the folder take their carrier decision from the same file state (spec
 	// 004 FR-021). It is never used for a file that exists.
 	Projected func(file string) ([]byte, bool)
+	// Repaired, under sync --dry-run, are the directories whose leaking link the same
+	// preparation replaces (launch.ApplyOptions.Repaired).
+	Repaired []string
 }
 
 // RenderWith produces the wrapper script for one profile, weaving in the exec-hook

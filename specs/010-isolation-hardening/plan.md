@@ -79,13 +79,14 @@ aprofile placed.
    `Apply` use the guarded helpers of DD 1: `convertServers`, `carrySettings`, `carryOwnedLayer`,
    `carrySkills` (`cli/copy.go`), `copier` and `mixedWrite.write` (`importer`). Launch entries and config
    patches already re-check.
-4. **Hook sets** (`hooksets/place.go`): `PlanOptions` gets `Leaking []LinkedParent` and `Repaired []string`.
-   Below a leaking parent `PlanHooks` plans nothing and keeps the record. Recorded entries below a repaired
-   directory are dropped before planning (research R5). `SyncProfile` and `PreviewAfter` take the same
-   options. `PreviewAfter` gets the leaking parents of the real config dir, because its scratch copy has no
-   links; it does not copy the hook location through a link a step repairs, and callers pass only the steps
-   the real run would apply (`sync` leaves out needs-confirm steps). `sync --dry-run` uses it only when a
-   parent is repaired.
+4. **Hook sets** (`hooksets/place.go`): below a link above the hook location, leaking or intended, `PlanHooks`
+   plans nothing and keeps the record; it checks the config dir itself. `PlanOptions` gets
+   `Repaired []string`: recorded entries below a repaired directory are dropped before planning (research
+   R5). `SyncProfile` takes the repaired directories; `PreviewAfter` derives them from the steps it gets
+   (`layer.RepairedDirs`). `PreviewAfter` recreates a link above the hook location in its scratch copy
+   instead of copying through it, so the steps repair it there or nothing is planned below it. Callers pass
+   only the steps the real run would apply (`sync` leaves out needs-confirm steps). `sync --dry-run` uses it
+   only when a parent is repaired.
 5. **Launch** (`launch/doc.go`, `launch/plan.go`): `FileDoc.LinkedAt` holds the linked component, `""` for
    the file itself. `PlanWith` judges it with the profile: below a leaking parent the file gets no steps, no
    feature error and keeps its record entries, and `show` and `doctor` name the linked directory instead of

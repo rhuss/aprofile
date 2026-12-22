@@ -60,6 +60,22 @@ type patchDoc struct {
 // in memory and the file is written at most once; a set of patches whose net effect
 // leaves the file as it was reports no change.
 func ApplyConfigPatches(def *harness.Definition, configDir string, dryRun bool) []PatchOutcome {
+	return ApplyConfigPatchesWith(def, configDir, PatchOptions{DryRun: dryRun})
+}
+
+// PatchOptions adjusts ApplyConfigPatchesWith.
+type PatchOptions struct {
+	// DryRun writes nothing; the outcomes say what would change.
+	DryRun bool
+	// Repaired, under DryRun, are the directories whose leaking link the preparation
+	// of the same run replaces (RepairedDirs): a file below one has the content
+	// Projected gives it, or does not exist.
+	Repaired  []string
+	Projected func(file string) ([]byte, bool)
+}
+
+// ApplyConfigPatchesWith is ApplyConfigPatches with options.
+func ApplyConfigPatchesWith(def *harness.Definition, configDir string, opts PatchOptions) []PatchOutcome {
 	if len(def.ConfigPatches) == 0 {
 		return nil
 	}
@@ -70,7 +86,7 @@ func ApplyConfigPatches(def *harness.Definition, configDir string, dryRun bool) 
 		out[i].File = cp.File
 		doc, ok := docs[cp.File]
 		if !ok {
-			doc = loadPatchDoc(configDir, cp.File)
+			doc = opts.load(configDir, cp.File)
 			docs[cp.File] = doc
 			order = append(order, cp.File)
 		}
@@ -102,7 +118,7 @@ func ApplyConfigPatches(def *harness.Definition, configDir string, dryRun bool) 
 			continue
 		}
 		data, changed, err := doc.encode()
-		if err == nil && changed && !dryRun {
+		if err == nil && changed && !opts.DryRun {
 			err = WriteFileGuarded(configDir, doc.path, data, doc.mode)
 		}
 		for _, i := range doc.result {
@@ -119,6 +135,27 @@ func ApplyConfigPatches(def *harness.Definition, configDir string, dryRun bool) 
 	return out
 }
 
+// load is loadPatchDoc, following the repairs a dry run plans.
+func (o PatchOptions) load(configDir, file string) *patchDoc {
+	for _, dir := range o.Repaired {
+		if !Below(file, dir) {
+			continue
+		}
+		doc := &patchDoc{toml: strings.EqualFold(filepath.Ext(file), ".toml"), skip: patchFileMissing}
+		if o.Projected != nil {
+			if data, ok := o.Projected(file); ok {
+				doc.orig, doc.skip = data, ""
+				doc.parse(file)
+			}
+		}
+		return doc
+	}
+	return loadPatchDoc(configDir, file)
+}
+
+// patchFileMissing is why a patch of an absent file is skipped.
+const patchFileMissing = "the file does not exist (patches merge into existing files only)"
+
 // loadPatchDoc reads and parses a patch target, or records why it is skipped.
 func loadPatchDoc(configDir, file string) *patchDoc {
 	doc := &patchDoc{path: filepath.Join(configDir, filepath.FromSlash(file)),
@@ -131,7 +168,7 @@ func loadPatchDoc(configDir, file string) *patchDoc {
 		fi, err := os.Lstat(cur)
 		switch {
 		case errors.Is(err, os.ErrNotExist):
-			doc.skip = "the file does not exist (patches merge into existing files only)"
+			doc.skip = patchFileMissing
 			return doc
 		case err != nil:
 			doc.err = fmt.Errorf("config patch %s: %w", file, err)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -42,12 +43,18 @@ type PlanOptions struct {
 	// Reapply re-places diverged entries (hook-sets reapply, FR-028): a replaced
 	// file or a group edited in place is replaced after a backup (Confirm steps).
 	Reapply bool
+	// Repaired are the directories whose leaking link was replaced with an empty
+	// directory in the same run (layer.RepairedDirs). Recorded entries below them
+	// were not removed by hand: they are forgotten, so the sets that still apply
+	// place theirs again (spec 010 FR-004).
+	Repaired []string
 }
 
 // PlanHooks computes the steps that make the profile's hook location hold exactly
 // the managed entries of the sets that apply to it, next to every entry it did not
 // place (FR-028, SC-008). rec is the profile's current record. At share level all
-// it plans nothing: the hooks come from the default setup.
+// it plans nothing: the hooks come from the default setup. Below a directory that is
+// a link it plans nothing either and keeps the record as it is (spec 010 FR-001).
 func PlanHooks(def *harness.Definition, p *profile.Profile, lib map[string]*Set, rec *Record, configDir string, opts PlanOptions) (*HookPlan, error) {
 	hp := &HookPlan{Record: &Record{FormatVersion: RecordFormatVersion}}
 	if def.Hooks == nil {
@@ -56,11 +63,19 @@ func PlanHooks(def *harness.Definition, p *profile.Profile, lib map[string]*Set,
 	if rec == nil {
 		rec = &Record{FormatVersion: RecordFormatVersion}
 	}
+	if slices.ContainsFunc(opts.Repaired, func(dir string) bool { return layer.Below(def.Hooks.File(), dir) }) {
+		rec = &Record{FormatVersion: RecordFormatVersion, Entries: otherForm(rec, def.Hooks.Form)}
+	}
+	_, _, belowLink := layer.FirstLink(configDir, def.Hooks.File())
 	var applying []*Set
 	if p.ShareLevel() == profile.ShareAll {
 		// At all the hooks come from the default setup. Once the hook location is
 		// the shared link again the record is simply dropped; while the profile
 		// still has its own hook file, aprofile removes the entries it placed.
+		if belowLink {
+			hp.Record = rec
+			return hp, nil
+		}
 		if hookLocationLinked(def, configDir) || len(rec.Entries) == 0 {
 			return hp, nil
 		}
@@ -100,6 +115,10 @@ func PlanHooks(def *harness.Definition, p *profile.Profile, lib map[string]*Set,
 	}
 	for _, s := range applying {
 		hp.MissingScripts = append(hp.MissingScripts, MissingScripts(s, def)...)
+	}
+	if belowLink {
+		hp.Record = rec
+		return hp, nil
 	}
 	var err error
 	switch def.Hooks.Form {
@@ -671,7 +690,10 @@ func MissingScripts(s *Set, def *harness.Definition) []string {
 // steps that touch it there, and runs PlanHooks against the copy. edit --share
 // --dry-run prints these steps, and the applied change runs SyncProfile on the
 // real dir afterwards, so both come from the same planner (FR-016, SC-006).
-// Paths of the returned steps point into configDir.
+// Paths of the returned steps point into configDir. A link above the hook location is
+// recreated in the scratch dir, never read through, so the plan either removes it
+// there too or nothing is planned below it; levelSteps are only the steps the real
+// run applies.
 func PreviewAfter(def *harness.Definition, p *profile.Profile, lib map[string]*Set, rec *Record, configDir string, levelSteps []layer.Step) (*HookPlan, error) {
 	if def.Hooks == nil {
 		return &HookPlan{Record: &Record{FormatVersion: RecordFormatVersion}}, nil
@@ -684,7 +706,15 @@ func PreviewAfter(def *harness.Definition, p *profile.Profile, lib map[string]*S
 
 	rel := filepath.FromSlash(def.Hooks.File())
 	real := filepath.Join(configDir, rel)
-	if _, err := os.Lstat(real); err == nil {
+	if link, target, ok := layer.FirstLink(configDir, def.Hooks.File()); ok {
+		link = filepath.Join(scratch, filepath.FromSlash(link))
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			return nil, err
+		}
+		if err := os.Symlink(target, link); err != nil {
+			return nil, fmt.Errorf("preview hook location: %w", err)
+		}
+	} else if _, err := os.Lstat(real); err == nil {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(scratch, rel)), 0o755); err != nil {
 			return nil, err
 		}
@@ -707,7 +737,7 @@ func PreviewAfter(def *harness.Definition, p *profile.Profile, lib map[string]*S
 	if _, _, err := layer.Apply(sim, layer.ApplyOptions{Root: scratch, Yes: true, Backup: func([]string) (string, error) { return "(preview)", nil }}); err != nil {
 		return nil, fmt.Errorf("preview hook location: %w", err)
 	}
-	hp, err := PlanHooks(def, p, lib, rec, scratch, PlanOptions{})
+	hp, err := PlanHooks(def, p, lib, rec, scratch, PlanOptions{Repaired: layer.RepairedDirs(levelSteps)})
 	if err != nil {
 		return nil, err
 	}
@@ -729,13 +759,14 @@ func touches(path, target string) bool {
 // SyncProfile places the managed hook entries of one profile and saves its record
 // (FR-028): it loads the record, plans, applies the plan in safe mode and writes
 // the record, unless dryRun. sync and edit --share both use it, so the rules for
-// the record (including at share level all) live in PlanHooks only.
-func SyncProfile(def *harness.Definition, p *profile.Profile, lib map[string]*Set, recPath, configDir string, dryRun bool) (*HookPlan, []layer.Step, error) {
+// the record (including at share level all) live in PlanHooks only. repaired are the
+// directories the same run repaired (PlanOptions.Repaired).
+func SyncProfile(def *harness.Definition, p *profile.Profile, lib map[string]*Set, recPath, configDir string, repaired []string, dryRun bool) (*HookPlan, []layer.Step, error) {
 	rec, err := LoadRecord(recPath)
 	if err != nil {
 		return nil, nil, err
 	}
-	hp, err := PlanHooks(def, p, lib, rec, configDir, PlanOptions{})
+	hp, err := PlanHooks(def, p, lib, rec, configDir, PlanOptions{Repaired: repaired})
 	if err != nil {
 		return nil, nil, err
 	}

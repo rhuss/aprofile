@@ -510,7 +510,7 @@ func (a *app) changeShare(cmd *cobra.Command, p *profile.Profile, def *harness.D
 	// The hook-set part of the level change (FR-017a): place the sets that now
 	// apply and remove the managed entries of those that no longer do.
 	if def.Hooks != nil {
-		hp, hookApplied, err := hooksets.SyncProfile(def, p, lib, recPath, configDir, false)
+		hp, hookApplied, err := hooksets.SyncProfile(def, p, lib, recPath, configDir, layer.RepairedDirs(applied), false)
 		if err != nil {
 			return false, err
 		}
