@@ -188,3 +188,23 @@ func TestPrivateDirsLinked(t *testing.T) {
 		t.Errorf("the target's mode changed to %v", m)
 	}
 }
+
+// FR-016 for the commands that rarely come first: joining a group before any sync,
+// and a sync that recreates a deleted store.
+func TestPrivateDirsCreatedByJoinAndStoreRecreation(t *testing.T) {
+	e := newEnv(t)
+	testutil.SeedDefaultsAt(t, e.root, "claude")
+	e.run(nil, "add", "claude/work", "--auth-kind", "oauth-login", "--share", "content")
+	e.run(nil, "group", "create", "claude/team")
+	e.run(nil, "edit", "claude/work", "--group", "team", "--yes")
+	if m := permOf(t, e.dataDir("profiles")); m != 0o700 {
+		t.Errorf("profiles/ created by edit --group: %v", m)
+	}
+	if err := os.RemoveAll(e.dataDir("groups")); err != nil {
+		t.Fatal(err)
+	}
+	e.run(nil, "sync")
+	if m := permOf(t, e.dataDir("groups")); m != 0o700 {
+		t.Errorf("groups/ recreated by sync: %v", m)
+	}
+}

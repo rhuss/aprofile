@@ -264,3 +264,22 @@ type homeStore struct{ dir string }
 func (h homeStore) EntryPath(rel string) string { return filepath.Join(h.dir, filepath.FromSlash(rel)) }
 func (h homeStore) IsHome() bool                { return true }
 func (h homeStore) Name() string                { return "home" }
+
+// A directory that only the hook location names, without a rule beside it, is a
+// parent as well (for launch and feature locations the loader wants a rule).
+func TestLeakingParentsHookLocation(t *testing.T) {
+	def := loadToy(t, `name: nest
+binary: nest
+wrapper_prefix: nest
+config_env: { NEST_HOME: "." }
+default_config_location: "~/.nest"
+classification:
+  - { entry: "top.json", layer: settings }
+hooks: { location: "hooks/h.json#hooks", form: event-groups }
+`)
+	dir := t.TempDir()
+	symlinkAt(t, t.TempDir(), filepath.Join(dir, "hooks"))
+	if got := layer.LeakingParents(def, dir, layer.HistoryMode{}); len(got) != 1 || got[0].Rel != "hooks" {
+		t.Errorf("got %v, want hooks", got)
+	}
+}

@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rhuss/aprofile/internal/harness"
+	"github.com/rhuss/aprofile/internal/profile"
 )
 
 func mustWrite(t *testing.T, path, content string, perm os.FileMode) {
@@ -149,5 +152,47 @@ func TestImportWritersRefuseLinkedParent(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(target); len(entries) != 2 {
 		t.Errorf("target entries: %v", entries)
+	}
+}
+
+// The writers of one import get the config dir as their root: a directory that became
+// a link after the profile was checked is refused by each of them (spec 010 FR-002).
+func TestApplyConfigRefusesLinkedParent(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rule   string
+		exists bool
+		opts   Options
+	}{
+		"owned":                 {"layer: owned", false, Options{}},
+		"credentials, new":      {"layer: credentials", false, Options{}},
+		"credentials, replaced": {"layer: credentials", true, Options{OverwriteCredentials: true}},
+		"mixed":                 {"layer: mixed, keys: { a: owned }", false, Options{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			set := harness.LoadFromBytes(map[string][]byte{"nest.yaml": []byte(`name: nest
+binary: nest
+wrapper_prefix: nest
+config_env: { NEST_HOME: "." }
+default_config_location: "~/.nest"
+classification:
+  - { entry: "conf/f.json", ` + tc.rule + ` }
+`)})
+			def, ok := set.Get("nest")
+			if !ok {
+				t.Fatal(set.Errors())
+			}
+			src, dest, target := t.TempDir(), t.TempDir(), t.TempDir()
+			mustWrite(t, filepath.Join(src, "conf", "f.json"), `{"a":1}`, 0o600)
+			if err := os.Symlink(target, filepath.Join(dest, "conf")); err != nil {
+				t.Fatal(err)
+			}
+			err := applyConfig(def, src, dest, tc.exists, profile.ShareContent, tc.opts, &backup{}, &Action{})
+			if err == nil || !strings.Contains(err.Error(), "conf became a link; nothing is written through it") {
+				t.Errorf("got %v", err)
+			}
+			if entries, _ := os.ReadDir(target); len(entries) != 0 {
+				t.Errorf("written through the link: %v", entries)
+			}
+		})
 	}
 }

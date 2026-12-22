@@ -420,3 +420,26 @@ func TestSyncRepairUnreadableHookRecord(t *testing.T) {
 		}
 	}
 }
+
+// FR-017: a private directory that stays open is a problem, never a change.
+func TestTightenPrivateDirsFailureIsProblem(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	data := filepath.Join(t.TempDir(), "aprofile")
+	if err := os.MkdirAll(filepath.Join(data, "profiles"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(data, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(data, 0o755) })
+	res := &Result{}
+	tightenPrivateDirs(&config.Paths{DataDir: data}, false, res)
+	if len(res.Problems) != 3 || !strings.Contains(res.Problems[0], "access for group and others could not be removed") {
+		t.Errorf("problems: %q", res.Problems)
+	}
+	if len(res.PrivateDirs)+len(res.Changes) != 0 || res.Changed() || !res.HasProblems() {
+		t.Errorf("a failure is reported as a change: %+v", res)
+	}
+}

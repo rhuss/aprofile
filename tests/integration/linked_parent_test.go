@@ -514,34 +514,41 @@ func TestLinkedParentEveryCommand(t *testing.T) {
 	}
 	before := defaultState(t, e)
 	path := []string{"PATH=" + loginPath(t, e, "pi")}
-	for _, args := range [][]string{
-		{"sync"},
-		{"sync", "--relink", "--yes"},
-		{"sync", "--dry-run", "--fix-links", "--relink"},
-		{"copy", "pi/src", "pi/work", "--overwrite", "--yes"},
-		{"mcp", "copy", "pi/src", "pi/work", "--overwrite"},
-		{"edit", "pi/work", "--group", "team", "--yes"},
-		{"edit", "pi/work", "--group", "home", "--yes"},
-		{"edit", "pi/work", "--no-group", "--yes"},
-		{"hook-sets", "reapply", "pi/work", "--yes"},
-		{"login", "pi/work"},
-		{"settings", "pull", "pi/work", "--yes"},
-		{"settings", "pull", "pi/work", "--replace", "--yes"},
-		{"import", "cc-deck", "--source", source, "--overwrite"},
-		{"import", "cc-deck", "--source", source, "--overwrite-credentials"},
-		{"edit", "pi/work", "--hook-sets", ""},
-		{"sync"},
-		{"edit", "pi/work", "--share", "none", "--yes"},
-		{"edit", "pi/work", "--share", "all", "--yes"},
-		{"sync"},
-		{"edit", "pi/work", "--share", "content", "--yes"},
-		{"doctor"},
-		{"show", "pi/work"},
-		{"sync", "--fix-links"},
-		{"sync"},
-		{"remove", "pi/work", "--purge", "--yes"},
+	for _, tc := range []struct {
+		exit int
+		want string // in the output
+		args []string
+	}{
+		{0, "leaking-link: agent", []string{"sync"}},
+		{0, "leaking-link: agent", []string{"sync", "--relink", "--yes"}},
+		{0, "fix-link", []string{"sync", "--dry-run", "--fix-links", "--relink"}},
+		{1, "nothing changed; run: aprofile sync --fix-links", []string{"copy", "pi/src", "pi/work", "--overwrite", "--yes"}},
+		{1, "nothing changed; run: aprofile sync --fix-links", []string{"mcp", "copy", "pi/src", "pi/work", "--overwrite"}},
+		{1, "nothing changed; run: aprofile sync --fix-links", []string{"edit", "pi/work", "--group", "team", "--yes"}},
+		{1, "nothing changed; run: aprofile sync --fix-links", []string{"edit", "pi/work", "--group", "home", "--yes"}},
+		{1, "nothing changed; run: aprofile sync --fix-links", []string{"edit", "pi/work", "--no-group", "--yes"}},
+		{1, "nothing changed; run: aprofile sync --fix-links", []string{"hook-sets", "reapply", "pi/work", "--yes"}},
+		{1, "nothing changed; run: aprofile sync --fix-links", []string{"login", "pi/work"}},
+		{0, "skipped (below the link agent", []string{"settings", "pull", "pi/work", "--yes"}},
+		{0, "skipped (below the link agent", []string{"settings", "pull", "pi/work", "--replace", "--yes"}},
+		{1, "nothing changed; run: aprofile sync --fix-links", []string{"import", "cc-deck", "--source", source, "--overwrite"}},
+		{1, "nothing changed; run: aprofile sync --fix-links", []string{"import", "cc-deck", "--source", source, "--overwrite-credentials"}},
+		{0, "updated profile", []string{"edit", "pi/work", "--hook-sets", ""}},
+		{0, "leaking-link: agent", []string{"sync"}},
+		{0, "leaking-link: agent", []string{"edit", "pi/work", "--share", "none", "--yes"}},
+		{0, "leaking-link: agent", []string{"edit", "pi/work", "--share", "all", "--yes"}},
+		{0, "leaking-link: agent", []string{"sync"}},
+		{0, "leaking-link: agent", []string{"edit", "pi/work", "--share", "content", "--yes"}},
+		{1, "directory \"agent\" is a symlink", []string{"doctor"}},
+		{0, "[leaking-link]", []string{"show", "pi/work"}},
+		{0, "fix-link", []string{"sync", "--fix-links"}},
+		{0, "0 changes", []string{"sync"}},
+		{0, "purged its config dir", []string{"remove", "pi/work", "--purge", "--yes"}},
 	} {
-		_, _ = e.tryRun(path, args...) // several refuse; what counts is the default setup
-		assertTreeUnchanged(t, strings.Join(args, " "), before, defaultState(t, e))
+		out, err := e.tryRun(path, tc.args...)
+		if exitCodeOf(err) != tc.exit || !strings.Contains(out, tc.want) {
+			t.Errorf("%v: exit %d, want %d and %q:\n%s", tc.args, exitCodeOf(err), tc.exit, tc.want, out)
+		}
+		assertTreeUnchanged(t, strings.Join(tc.args, " "), before, defaultState(t, e))
 	}
 }

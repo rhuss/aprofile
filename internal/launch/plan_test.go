@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1482,5 +1483,12 @@ func TestPlanEndpointNote(t *testing.T) {
 		if len(got) != 1 || got[0] != want {
 			t.Errorf("%s:\ngot  %q\nwant %q", tc.name, got, want)
 		}
+	}
+	// A key command aprofile placed for a key the profile no longer has is removed in
+	// the same plan, so no key goes anywhere.
+	res, err := launch.PlanWith(authKindProfile(t, kind("oauth-login"), profile.ShareContent), d, settingsDoc(t, `{"env":{"ANTHROPIC_BASE_URL":"http://secret-gw"},"apiKeyHelper":"echo k"}`),
+		launch.Record{Entries: []launch.Entry{{File: "settings.json", Location: "apiKeyHelper"}}}, nil)
+	if err != nil || !slices.Contains(res.Notes, base) {
+		t.Errorf("placed key command: %q %v", res.Notes, err)
 	}
 }

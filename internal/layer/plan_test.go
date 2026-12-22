@@ -1165,3 +1165,28 @@ func TestPrepareBelowSkippedReplace(t *testing.T) {
 		t.Errorf("got %v", got)
 	}
 }
+
+// Nested links: the first one is repaired, and everything below it counts as missing,
+// also what the link target reaches through a link of its own.
+func TestPlanNestedLinksFix(t *testing.T) {
+	def := loadToy(t, nestedDef)
+	home := t.TempDir()
+	seedNestedDefault(t, home)
+	dir, first, second := t.TempDir(), t.TempDir(), t.TempDir()
+	testutil.WriteFile(t, filepath.Join(second, "keep"), "keep")
+	symlinkAt(t, second, filepath.Join(first, "app"))
+	symlinkAt(t, first, filepath.Join(dir, "conf"))
+	before := entryStates(t, second)
+	steps := planNested(t, def, home, dir, layer.PlanOptions{FixLinks: true})
+	if fix := entryFor(steps, "conf"); len(fix) != 1 || fix[0].Kind != layer.StepFixLink {
+		t.Fatalf("one repair of the first link: %v", kinds(steps))
+	}
+	if has(steps, layer.StepLink, "conf/app/skills") == nil {
+		t.Errorf("the entries below count as missing: %v", kinds(steps))
+	}
+	apply(t, steps, dir, false)
+	assertSameStates(t, before, entryStates(t, second))
+	if again := planNested(t, def, home, dir, layer.PlanOptions{FixLinks: true}); len(again) != 0 {
+		t.Errorf("a second plan is empty: %v", kinds(again))
+	}
+}
