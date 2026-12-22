@@ -37,8 +37,9 @@ func (c Change) Mutating() bool {
 // PrepareOptions controls one config-dir preparation.
 type PrepareOptions struct {
 	DryRun bool
-	// FixLinks replaces a leaking credentials/state/owned symlink with an empty real
-	// entry, never deleting the link target (FR-034).
+	// FixLinks replaces a leaking credentials/state/owned symlink, or a leaking one
+	// above entries, with an empty real entry, never deleting the link target (FR-034,
+	// spec 010 FR-004).
 	FixLinks bool
 	// Home is the directory ~ expands to in default locations ("" means $HOME).
 	Home string

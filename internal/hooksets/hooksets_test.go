@@ -730,3 +730,33 @@ func TestPreviewAfterLinkedParent(t *testing.T) {
 		})
 	}
 }
+
+// A hook location below a directory the share level links: at that level the hooks
+// come from the default setup, so the record is dropped and the way back places the
+// hooks again. Only below a leaking link the record stays.
+func TestHooksBelowIntendedLinkRoundTrip(t *testing.T) {
+	for _, form := range []string{harness.HookFormEventGroups, harness.HookFormFiles} {
+		t.Run(form, func(t *testing.T) {
+			def := *nestedHooks(t, form)
+			def.Classification = append([]harness.EntryRule(nil), def.Classification...)
+			def.Classification = append(def.Classification, harness.EntryRule{Entry: "conf/", Layer: harness.LayerSettings})
+			h := &hookEnv{t: t, def: &def, dir: t.TempDir(), lib: nestedLibrary(t, form)}
+			p := &profile.Profile{Harness: "nest", Name: "w", Share: profile.ShareContent, HookSets: []string{"keep"}}
+			if hp := h.sync(p); recordedSets(hp.Record) != "keep" {
+				t.Fatalf("setup: %+v", hp)
+			}
+			linkConf(t, h.dir)
+			p.Share = profile.ShareAll
+			if hp := h.sync(p); len(hp.Steps) != 0 || recordedSets(hp.Record) != "" {
+				t.Errorf("at all: steps %v, record %s", hp.Steps, recordedSets(hp.Record))
+			}
+			if err := os.Remove(filepath.Join(h.dir, "conf")); err != nil {
+				t.Fatal(err)
+			}
+			p.Share = profile.ShareContent
+			if hp := h.sync(p); len(hp.Steps) == 0 || len(hp.Divergences) != 0 || recordedSets(hp.Record) != "keep" {
+				t.Errorf("back at content: steps %v, divergences %v", hp.Steps, hp.Divergences)
+			}
+		})
+	}
+}

@@ -364,3 +364,43 @@ func TestApplyChecksAgainAfterBackup(t *testing.T) {
 	}
 	assertSameStates(t, before, entryStates(t, target))
 }
+
+// A harness that writes while the backup runs must not lose what it wrote: the entry
+// is only deleted in the state the backup copied. Otherwise the step fails and the
+// entry stays, complete.
+func TestApplyKeepsWhatWasWrittenDuringBackup(t *testing.T) {
+	for _, kind := range []layer.StepKind{layer.StepReplaceWithLink, layer.StepReplaceSettings} {
+		base := t.TempDir()
+		root, source := filepath.Join(base, "profile"), filepath.Join(base, "source")
+		entry := filepath.Join(root, "sessions")
+		testutil.WriteFile(t, filepath.Join(source, "s"), "theirs")
+		testutil.WriteFile(t, filepath.Join(entry, "d", "old"), "mine")
+		write := true
+		apply := func() error {
+			_, _, err := layer.Apply([]layer.Step{{Kind: kind, Path: entry, Entry: "sessions", IsDir: true, Source: source, Confirm: true}},
+				layer.ApplyOptions{Root: root, Yes: true, Backup: func([]string) (string, error) {
+					if write {
+						testutil.WriteFile(t, filepath.Join(entry, "d", "new"), "written during the backup")
+					}
+					return "b", nil
+				}})
+			return err
+		}
+		if err := apply(); err == nil || !strings.Contains(err.Error(), "changed while it was backed up") {
+			t.Errorf("%s: got %v", kind, err)
+		}
+		if got := readFile(t, filepath.Join(entry, "d", "new")); got != "written during the backup" || readFile(t, filepath.Join(entry, "d", "old")) != "mine" {
+			t.Errorf("%s: the entry is not complete: %q", kind, got)
+		}
+		write = false
+		if err := apply(); err != nil {
+			t.Errorf("%s: an entry nobody writes to is replaced: %v", kind, err)
+		}
+		if got := readFile(t, filepath.Join(entry, "s")); got != "theirs" {
+			t.Errorf("%s: not replaced: %q", kind, got)
+		}
+		if entries, _ := os.ReadDir(root); len(entries) != 1 {
+			t.Errorf("%s: leftovers: %v", kind, entries)
+		}
+	}
+}

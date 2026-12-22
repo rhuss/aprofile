@@ -346,13 +346,9 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store, settings *
 				return opts.Backup(h, n, paths)
 			}
 		}
-		if opts.FixLinks && !opts.DryRun {
-			var dirs []string
-			for _, lp := range layer.LeakingParents(def, configDir, prep.HistoryMode()) {
-				dirs = append(dirs, lp.Rel)
-			}
-			if err := hooksets.ForgetRepaired(def, paths.ManagedHooksPath(p.Harness, p.Name), dirs); err != nil {
-				problem(p.ID(), fmt.Sprintf("profile %s: hook sets: %v; nothing was repaired", p.ID(), err))
+		if opts.FixLinks {
+			if err := forgetRepaired(paths, def, p, layer.LeakingParents(def, configDir, prep.HistoryMode()), opts.DryRun); err != nil {
+				problem(p.ID(), fmt.Sprintf("profile %s: %v; nothing was repaired; remove the record file, the next sync rewrites it", p.ID(), err))
 				continue
 			}
 		}
@@ -624,6 +620,31 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store, settings *
 		res.Profiles = append(res.Profiles, *plans[id])
 	}
 	return res, nil
+}
+
+// forgetRepaired drops what the hook and launch records say about entries below the
+// links the preparation is about to replace (spec 010 FR-004). Both records are read
+// first, in a dry run only read, so one that cannot be read stops the repair before
+// anything changed, and the dry run says so too.
+func forgetRepaired(paths *config.Paths, def *harness.Definition, p *profile.Profile, parents []layer.LinkedParent, dryRun bool) error {
+	if len(parents) == 0 {
+		return nil
+	}
+	hookPath, launchPath := paths.ManagedHooksPath(p.Harness, p.Name), paths.ManagedLaunchPath(p.Harness, p.Name)
+	if _, err := hooksets.LoadRecord(hookPath); err != nil {
+		return err
+	}
+	if _, err := launch.Load(launchPath); err != nil || dryRun {
+		return err
+	}
+	var dirs []string
+	for _, lp := range parents {
+		dirs = append(dirs, lp.Rel)
+	}
+	if err := hooksets.ForgetRepaired(def, hookPath, dirs); err != nil {
+		return err
+	}
+	return launch.ForgetRepaired(launchPath, dirs)
 }
 
 // tightenPrivateDirs takes the access of group and others from the directories that

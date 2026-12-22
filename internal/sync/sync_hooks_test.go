@@ -335,3 +335,88 @@ func TestSyncRepairThenFailureKeepsHooksWanted(t *testing.T) {
 		t.Errorf("the hooks are placed again: %v %v", res.Changes, res.Notes)
 	}
 }
+
+// A repair replaces the settings file as well, so what the launch record says about
+// the old one no longer holds: disabling a feature later leaves the new copy's value,
+// and a feature disabled while the directory was linked takes nothing out of it.
+func TestSyncRepairForgetsLaunchRecord(t *testing.T) {
+	const at = "NEST_LOG"
+	def := strings.Replace(linkedDef, "exec_hook: { operations: [write-config] }\n", "", 1) +
+		"features:\n  automode-log:\n    place:\n      - { file: conf/settings.json, location: env." + at + ", value: \"1\" }\n"
+	for _, disableFirst := range []bool{false, true} {
+		paths, set, store := setup(t, map[string]string{"nest": def})
+		d, ok := set.Get("nest")
+		if !ok {
+			t.Fatal(set.Errors())
+		}
+		defaults := d.DefaultPath("conf/settings.json")
+		testutil.WriteFile(t, defaults, `{"env":{"`+at+`":"old"}}`)
+		p := &profile.Profile{Harness: "nest", Name: "work", Share: profile.ShareContent, AuthKind: "login",
+			Features: []profile.FeatureState{{Feature: "automode-log"}}}
+		run := func(opts Options) *Result {
+			t.Helper()
+			res, err := Run(paths, set, store, nil, opts)
+			if err != nil || len(res.Problems) != 0 {
+				t.Fatalf("%v %v", err, res.Problems)
+			}
+			return res
+		}
+		save := func() {
+			t.Helper()
+			if err := store.Save(p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		save()
+		run(Options{})
+		testutil.WriteFile(t, defaults, `{"env":{"`+at+`":"new"}}`)
+		link := filepath.Join(paths.ProfileConfigDir("nest", "work"), "conf")
+		if err := os.RemoveAll(link); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Dir(defaults), link); err != nil {
+			t.Fatal(err)
+		}
+		if disableFirst {
+			p.Features = nil
+			save()
+		}
+		plan, real := run(Options{FixLinks: true, DryRun: true}), run(Options{FixLinks: true})
+		if !reflect.DeepEqual(plan.Changes, real.Changes) {
+			t.Errorf("disable first %v: plan %+v, real %+v", disableFirst, plan.Changes, real.Changes)
+		}
+		p.Features = nil
+		save()
+		run(Options{})
+		got, err := os.ReadFile(filepath.Join(link, "settings.json"))
+		if err != nil || !strings.Contains(string(got), `"`+at+`": "new"`) {
+			t.Errorf("disable first %v: want the default's new value: %s %v", disableFirst, got, err)
+		}
+	}
+}
+
+// A hook record that cannot be read stops the repair of its profile: the dry run says
+// so as well, and the message names the way out.
+func TestSyncRepairUnreadableHookRecord(t *testing.T) {
+	paths, set, store := setup(t, map[string]string{"nest": strings.Replace(linkedDef, "exec_hook: { operations: [write-config] }\n", "", 1)})
+	if err := store.Save(&profile.Profile{Harness: "nest", Name: "work", Share: profile.ShareContent, AuthKind: "login"}); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(paths.ProfileConfigDir("nest", "work"), "conf")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WriteFile(t, paths.ManagedHooksPath("nest", "work"), "{bad")
+	for _, dry := range []bool{true, false} {
+		res, err := Run(paths, set, store, nil, Options{FixLinks: true, DryRun: dry})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count(res.Problems, "nothing was repaired") != 1 || count(res.Problems, "remove the record file") != 1 || len(res.Profiles[0].ConfigDir.Steps) != 0 {
+			t.Errorf("dry run %v: problems %v, steps %v", dry, res.Problems, res.Profiles[0].ConfigDir.Steps)
+		}
+	}
+}

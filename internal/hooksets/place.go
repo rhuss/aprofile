@@ -54,7 +54,9 @@ type PlanOptions struct {
 // the managed entries of the sets that apply to it, next to every entry it did not
 // place (FR-028, SC-008). rec is the profile's current record. At share level all
 // it plans nothing: the hooks come from the default setup. Below a directory that is
-// a link it plans nothing either and keeps the record as it is (spec 010 FR-001).
+// a link it plans nothing either; below a leaking one the record stays as it is (spec
+// 010 FR-001), below one the profile has on purpose the entries are gone, so it is
+// dropped.
 func PlanHooks(def *harness.Definition, p *profile.Profile, lib map[string]*Set, rec *Record, configDir string, opts PlanOptions) (*HookPlan, error) {
 	hp := &HookPlan{Record: &Record{FormatVersion: RecordFormatVersion}}
 	if def.Hooks == nil {
@@ -65,14 +67,17 @@ func PlanHooks(def *harness.Definition, p *profile.Profile, lib map[string]*Set,
 	}
 	rec = withoutRepaired(def, rec, opts.Repaired)
 	_, _, belowLink := layer.FirstLink(configDir, def.Hooks.File())
+	below := &HookPlan{Record: rec}
+	if belowLink && layer.BelowIntendedLink(def, configDir, def.Hooks.File()) {
+		below.Record = hp.Record
+	}
 	var applying []*Set
 	if p.ShareLevel() == profile.ShareAll {
 		// At all the hooks come from the default setup. Once the hook location is
 		// the shared link again the record is simply dropped; while the profile
 		// still has its own hook file, aprofile removes the entries it placed.
 		if belowLink {
-			hp.Record = rec
-			return hp, nil
+			return below, nil
 		}
 		if hookLocationLinked(def, configDir) || len(rec.Entries) == 0 {
 			return hp, nil
@@ -115,7 +120,7 @@ func PlanHooks(def *harness.Definition, p *profile.Profile, lib map[string]*Set,
 		hp.MissingScripts = append(hp.MissingScripts, MissingScripts(s, def)...)
 	}
 	if belowLink {
-		hp.Record = rec
+		hp.Record = below.Record
 		return hp, nil
 	}
 	var err error

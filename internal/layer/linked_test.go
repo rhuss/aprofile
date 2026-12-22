@@ -227,3 +227,40 @@ func TestGuardedWrites(t *testing.T) {
 		t.Error("removing the link changed its target")
 	}
 }
+
+// An empty root is a mistake of the caller, never an unguarded write.
+func TestGuardedWritesNeedRoot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f")
+	if err := layer.WriteFileGuarded("", path, []byte("x"), 0o600); err == nil {
+		t.Error("a write without a root must fail")
+	}
+	gone(t, path)
+}
+
+// The home store is the default setup: a private directory above other entries was
+// never history, so its link leaks for a member of home too and is not replaced
+// without --fix-links.
+func TestLeakingParentsHomeMember(t *testing.T) {
+	def := loadToy(t, nestedDef)
+	dir, home := t.TempDir(), t.TempDir()
+	symlinkAt(t, filepath.Join(home, "data"), filepath.Join(dir, "data"))
+	hist := layer.HistoryMode{Member: true, Store: homeStore{home}}
+	if got := layer.LeakingParents(def, dir, hist); len(got) != 1 || got[0].Rel != "data" {
+		t.Errorf("got %v, want data", got)
+	}
+	steps, err := layer.PlanWith(def, profile.ShareContent, home, dir, layer.PlanOptions{HistoryStore: hist.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range steps {
+		if strings.HasPrefix(s.Entry, "data") && s.Mutating() {
+			t.Errorf("planned without --fix-links: %s", s)
+		}
+	}
+}
+
+type homeStore struct{ dir string }
+
+func (h homeStore) EntryPath(rel string) string { return filepath.Join(h.dir, filepath.FromSlash(rel)) }
+func (h homeStore) IsHome() bool                { return true }
+func (h homeStore) Name() string                { return "home" }

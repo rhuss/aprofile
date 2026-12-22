@@ -24,6 +24,14 @@ type copier struct {
 	warn func(string)
 }
 
+// check refuses a dst below a link of the config dir it lies in.
+func (c copier) check(dst string) error {
+	if c.root == "" {
+		return nil
+	}
+	return layer.CheckPath(c.root, dst)
+}
+
 func (c copier) warnf(format string, args ...any) {
 	if c.warn != nil {
 		c.warn(fmt.Sprintf(format, args...))
@@ -41,7 +49,10 @@ func (c copier) copy(src, dst string) error {
 		return err
 	}
 	if fi.IsDir() {
-		if err := layer.RemoveAllGuarded(c.root, dst); err != nil {
+		if err := c.check(dst); err != nil {
+			return err
+		}
+		if err := os.RemoveAll(dst); err != nil {
 			return err
 		}
 		return c.tree(src, dst, map[string]bool{})
@@ -72,7 +83,10 @@ func (c copier) tree(src, dst string, seen map[string]bool) error {
 	if err != nil {
 		return err
 	}
-	if err := layer.MkdirAllGuarded(c.root, dst, c.dirMode(fi.Mode())); err != nil {
+	if err := c.check(dst); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dst, c.dirMode(fi.Mode())); err != nil {
 		return err
 	}
 	if err := os.Chmod(dst, c.dirMode(fi.Mode())); err != nil {
@@ -132,7 +146,7 @@ func (c copier) file(src, dst string, mode os.FileMode) error {
 	if c.private {
 		parentMode = 0o700
 	}
-	if err := layer.CheckPath(c.root, dst); err != nil {
+	if err := c.check(dst); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(dir, parentMode); err != nil {

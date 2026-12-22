@@ -62,6 +62,9 @@ func (h HistoryMode) Leaks(def *harness.Definition, rel, target string) bool {
 	if !private(res.Layer) || (res.Rule.History && h.Member) {
 		return false
 	}
+	if h.Store != nil && h.Store.IsHome() {
+		return true // the link holds other entries, so it was never history: the default setup's
+	}
 	return res.Rule.IsGlob() || !linksIntoStore(h.Store, res.Rule, rel, target)
 }
 
@@ -201,8 +204,11 @@ func belowRoot(root, path string) (string, bool) {
 // CheckPath refuses a write at path when a directory between the config dir root and
 // path is a link. It runs right before the write, so a parent that became a link
 // after the write was planned is caught (FR-002). A path outside root (a backup, a
-// group store) is not checked.
+// group store) is not checked; an empty root is a mistake of the caller.
 func CheckPath(root, path string) error {
+	if root == "" {
+		return fmt.Errorf("%s: no config dir given to check the path against (a bug in aprofile)", path)
+	}
 	rel, ok := belowRoot(root, path)
 	if !ok {
 		return nil

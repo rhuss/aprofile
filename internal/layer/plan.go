@@ -116,8 +116,9 @@ func (s Step) String() string {
 
 // PlanOptions adjusts a plan.
 type PlanOptions struct {
-	// FixLinks replaces a leaking credentials/state/owned link with an empty
-	// private entry (FR-034). Without it the link is reported.
+	// FixLinks replaces a leaking credentials/state/owned link, or a leaking link
+	// above entries, with an empty private entry (FR-034, spec 010 FR-004). Without it
+	// the link is reported.
 	FixLinks bool
 	// Relink turns a real entry where a link is expected into a confirmed
 	// replace-with-link step (sync --relink, FR-021). Without it, content and plugin

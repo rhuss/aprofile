@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,6 +35,10 @@ type ApplyOptions struct {
 	// SetAsideManifest records one set-aside item (spec 003). Apply calls it before
 	// the item is moved, so the manifest never misses an item that was moved.
 	SetAsideManifest func(item SetAsideItem) error
+
+	// backedUp is the state (entryState) of the entry a Confirm step replaces, taken
+	// before its backup: the entry is deleted only while it still has it.
+	backedUp string
 }
 
 // Apply executes a plan in order. It returns the steps it applied (report steps
@@ -72,6 +77,7 @@ func Apply(steps []Step, opts ApplyOptions) (applied, skipped []Step, err error)
 			if opts.Backup == nil {
 				return applied, skipped, fmt.Errorf("%s %s: refusing to replace profile data without a backup", s.Kind, s.Path)
 			}
+			opts.backedUp = entryState(s.Path)
 			dir, err := opts.Backup([]string{s.Path})
 			if err != nil {
 				return applied, skipped, fmt.Errorf("back up %s: %w", s.Path, err)
@@ -102,6 +108,9 @@ func Apply(steps []Step, opts ApplyOptions) (applied, skipped []Step, err error)
 
 // checkPaths is CheckPath for every path of the step.
 func (s Step) checkPaths(root string) error {
+	if !s.Mutating() {
+		return nil
+	}
 	for _, path := range []string{s.Path, s.Dest, s.Fallback} {
 		if err := CheckPath(root, path); err != nil {
 			return err
@@ -170,7 +179,7 @@ func applyStep(s *Step, opts ApplyOptions) error {
 			case !s.Confirm:
 				err = os.Remove(s.Path) // an empty directory only; fails otherwise
 			default:
-				err = os.RemoveAll(s.Path) // backed up by Apply before this point
+				return replaceBackedUp(s.Path, opts.backedUp, func() error { return symlink(s.Source, s.Path) })
 			}
 			if err != nil {
 				return fmt.Errorf("replace %s: %w", s.Path, err)
@@ -191,7 +200,7 @@ func applyStep(s *Step, opts ApplyOptions) error {
 		return os.WriteFile(s.Path, []byte{}, 0o600)
 	case StepMergeSettings, StepReplaceSettings:
 		if s.Data == nil && s.IsDir && s.Source != "" {
-			return replaceDirAtomic(s.Source, s.Path) // backed up by Apply
+			return replaceDirAtomic(s.Source, s.Path, opts.backedUp)
 		}
 		return writeData(s.Path, s.Data, s.Mode)
 	case StepPlaceHook:
@@ -399,10 +408,75 @@ func copyDirAtomic(src, dst string) error {
 	return nil
 }
 
-// replaceDirAtomic replaces dst with a copy of src: the copy is made next to dst
-// first and swapped in with renames, so an interrupted run leaves either the old
-// or the new directory, never a partial one.
-func replaceDirAtomic(src, dst string) error {
+// entryState describes a file or directory tree by the kind, size and modification
+// time of everything in it: cheap to take, and different once anything was written.
+func entryState(path string) string {
+	var b strings.Builder
+	_ = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+		rel, _ := filepath.Rel(path, p)
+		if err != nil {
+			fmt.Fprintf(&b, "%q unreadable\n", rel)
+			return nil
+		}
+		if fi, err := d.Info(); err == nil {
+			fmt.Fprintf(&b, "%q %v %d %d\n", rel, fi.Mode(), fi.Size(), fi.ModTime().UnixNano())
+		}
+		return nil
+	})
+	return b.String()
+}
+
+// replaceBackedUp puts something else in place of the entry at path, which was backed
+// up in the given state. A harness that still runs can write while the backup is
+// made, so the entry is renamed aside, compared, and deleted only when the backup has
+// all of it; otherwise it is put back and nothing is lost. An interruption leaves it
+// under the swap's "-old" temp name, which the next sync restores (RemoveStaleTemps).
+func replaceBackedUp(path, state string, place func() error) error {
+	tmp, err := os.MkdirTemp(filepath.Dir(path), "."+filepath.Base(path)+".aprofile-new-")
+	if err != nil {
+		return err
+	}
+	old := tmp + swapOldSuffix
+	if err := os.Remove(tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(path, old); err != nil {
+		return err
+	}
+	if entryState(old) != state {
+		err = fmt.Errorf("%s changed while it was backed up; stop the harness and run the command again", path)
+	} else {
+		err = place()
+	}
+	if err != nil {
+		return putBack(old, path, err)
+	}
+	if err := os.RemoveAll(old); err != nil {
+		return &swapCleanupError{old: old, err: err}
+	}
+	return nil
+}
+
+// putBack renames an entry that was moved aside back to path after cause. When
+// something new exists at path by now, the entry gets a name that no cleanup of temp
+// entries removes, and the error names it.
+func putBack(old, path string, cause error) error {
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		if err := os.Rename(old, path); err == nil {
+			return cause
+		}
+	}
+	kept := path + ".kept-" + strings.TrimSuffix(old[strings.LastIndex(old, "-new-")+len("-new-"):], swapOldSuffix)
+	if err := os.Rename(old, kept); err != nil {
+		kept = old
+	}
+	return fmt.Errorf("%w (the earlier content is kept in %s; move it back by hand)", cause, kept)
+}
+
+// replaceDirAtomic replaces dst, which was backed up in the given state, with a copy
+// of src: the copy is made next to dst first and swapped in with renames, so an
+// interrupted run leaves either the old or the new directory, never a partial one.
+func replaceDirAtomic(src, dst, state string) error {
 	if _, err := os.Lstat(dst); os.IsNotExist(err) {
 		return copyDirAtomic(src, dst)
 	}
@@ -417,20 +491,12 @@ func replaceDirAtomic(src, dst string) error {
 		_ = os.RemoveAll(tmp)
 		return err
 	}
-	old := tmp + "-old"
-	if err := os.Rename(dst, old); err != nil {
+	err = replaceBackedUp(dst, state, func() error { return os.Rename(tmp, dst) })
+	var cleanup *swapCleanupError
+	if err != nil && !errors.As(err, &cleanup) {
 		_ = os.RemoveAll(tmp)
-		return err
 	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Rename(old, dst)
-		_ = os.RemoveAll(tmp)
-		return err
-	}
-	if err := os.RemoveAll(old); err != nil {
-		return &swapCleanupError{old: old, err: err}
-	}
-	return nil
+	return err
 }
 
 // CopyTree copies a file, link or directory tree to dst, recreating links as links
