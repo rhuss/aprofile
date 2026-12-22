@@ -2,7 +2,9 @@ package launch
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -15,11 +17,11 @@ import (
 // other means than the planner: copy reads source settings without aprofile's
 // placements (WithoutPlacements) and writes the target under its lock
 // (UpdateRecord), settings pull merges the default setup's settings and places
-// the launch entries again under one lock (EditApply, RefreshOriginals).
+// the launch entries again under one lock (PullViews, EditApply, SetOriginals).
 
 // EditApply runs edit, which writes the profile's folder_launch files by other
 // means than the planner (settings pull merges the default setup's settings into
-// them) and may update the record loaded for it (RefreshOriginals), saves that
+// them) and may update the record loaded for it (SetOriginals), saves that
 // record, and places the launch entries again as ApplyWith does, all under one
 // hold of the per-profile lock: a concurrent sync never plans against files of
 // one state and a record of another (spec 006 FR-010). An error from edit
@@ -45,32 +47,181 @@ func EditApply(p *profile.Profile, def *harness.Definition, configDir, recPath s
 	return applyLocked(p, def, configDir, recPath, rec, hookEnv)
 }
 
-// RefreshOriginals updates the recovery data of rec's feature entries whose value
-// another writer changed between before and after (the files as read before and
-// after it wrote): the value now in the file becomes what a disable restores, and
-// a value the writer removed leaves nothing to restore (spec 006 SC-002). An
-// entry whose value the writer left unchanged keeps its snapshot, and entries
-// that are not feature entries never get one.
-func RefreshOriginals(rec *Record, def *harness.Definition, before, after Doc) error {
-	featLocs := featureLocationSet(def)
-	for i, e := range rec.Entries {
-		if !featLocs[e.File+"#"+e.Location] && !e.HasOriginal() {
-			continue
-		}
-		was, wasSet, err := originalAt(before.Files[e.File], e.File, e.Location)
-		if err != nil {
-			return err
-		}
-		now, nowSet, err := originalAt(after.Files[e.File], e.File, e.Location)
-		if err != nil {
-			return err
-		}
-		if wasSet == nowSet && was == now {
-			continue
-		}
-		rec.Entries[i].Original = now
+// Views are the two documents a settings pull compares (spec 010 FR-012): one JSON
+// settings file of the profile and of the default setup, without the entries aprofile
+// placed.
+type Views struct {
+	// Profile is the profile's file as the user has it: without the recorded entries,
+	// with the values the feature entries replaced.
+	Profile []byte
+	// Default is the default setup's file without the locations at which the profile's
+	// own launch entries win: its values there never apply.
+	Default []byte
+
+	placed map[string]json.RawMessage // the entries Restore puts back, by location
+}
+
+// PullViews returns the views of file. wanted is the record the launch planner would
+// write now (Result.NewRecord): an entry of rec it no longer lists belongs to a
+// setting the profile has dropped, so it is taken out of the profile's view as the
+// next sync would, but neither hides the default setup's value nor is put back. A
+// feature entry is never hidden: its previous value, or the absence of one, is what
+// the pull compares (FR-014). An env object that only held placed entries is dropped
+// with them, unless the default setup has an empty one on purpose.
+func PullViews(def *harness.Definition, file string, profileDoc, defaultDoc []byte, rec, wanted Record) (Views, error) {
+	prof, err := layer.DecodeJSONObject(profileDoc)
+	if err != nil {
+		return Views{}, fmt.Errorf("profile settings are not a valid JSON object: %w", err)
 	}
+	dflt, err := layer.DecodeJSONObject(defaultDoc)
+	if err != nil {
+		return Views{}, fmt.Errorf("default setup settings are not a valid JSON object: %w", err)
+	}
+	v := Views{placed: map[string]json.RawMessage{}}
+	featLocs := featureLocationSet(def)
+	var emptied []string // objects of the profile that only held placed entries
+	for _, e := range recordIn(rec.migrated(), file) {
+		if !isFeatureEntry(featLocs, e) && wanted.Has(file, e.Location) {
+			if raw, ok := jsonAt(prof, e.Location); ok {
+				v.placed[e.Location] = raw
+			}
+			if obj := deleteJSONAt(dflt, e.Location); obj != "" {
+				delete(dflt, obj)
+			}
+		}
+		if e.HasOriginal() {
+			if err := setJSONAt(prof, e.Location, json.RawMessage(e.Original)); err != nil {
+				return Views{}, err
+			}
+		} else if obj := deleteJSONAt(prof, e.Location); obj != "" {
+			emptied = append(emptied, obj)
+		}
+	}
+	for _, obj := range emptied {
+		if _, has := dflt[obj]; !has && emptyJSONObject(prof[obj]) {
+			delete(prof, obj)
+		}
+	}
+	if v.Profile, err = layer.EncodeJSON(prof); err != nil {
+		return Views{}, err
+	}
+	v.Default, err = layer.EncodeJSON(dflt)
+	return v, err
+}
+
+// Restore puts the profile's own launch entries, with the values they have in its
+// file, into the result of a merge or replace on the views, so the written file never
+// lacks them. Feature entries are left to the placement after the pull, which records
+// the value found there first (SetOriginals).
+func (v Views) Restore(result []byte) ([]byte, error) {
+	if len(v.placed) == 0 {
+		return result, nil
+	}
+	top, err := layer.DecodeJSONObject(result)
+	if err != nil {
+		return nil, err
+	}
+	for loc, raw := range v.placed {
+		if err := setJSONAt(top, loc, raw); err != nil {
+			return nil, err
+		}
+	}
+	return layer.EncodeJSON(top)
+}
+
+// SetOriginals updates rec after a pull wrote files (profile-relative files or
+// directories). The value now in a file at a feature entry's location, or its
+// absence, becomes what a disable restores (spec 006 SC-002, spec 010 FR-014); this
+// runs before the entries are placed again. An entry of a written file that wanted
+// does not list is forgotten: the pull took it out of the file, and what is at its
+// location now is the user's.
+func SetOriginals(rec *Record, def *harness.Definition, configDir string, wanted Record, files []string) error {
+	featLocs := featureLocationSet(def)
+	doc := ReadDocFor(def, configDir, *rec)
+	var kept []Entry
+	for _, e := range rec.Entries {
+		if slices.ContainsFunc(files, func(f string) bool { return e.File == f || layer.Below(e.File, f) }) {
+			if !wanted.Has(e.File, e.Location) {
+				continue
+			}
+			if isFeatureEntry(featLocs, e) {
+				now, _, err := originalAt(doc.Files[e.File], e.File, e.Location)
+				if err != nil {
+					return err
+				}
+				e.Original = now
+			}
+		}
+		kept = append(kept, e)
+	}
+	rec.Entries = kept
 	return nil
+}
+
+// isFeatureEntry reports whether a recorded entry was placed for a feature.
+func isFeatureEntry(featLocs map[string]bool, e Entry) bool {
+	return featLocs[e.File+"#"+e.Location] || e.HasOriginal()
+}
+
+// jsonAt returns the value at a location ("<object>.<name>" or a top-level key).
+func jsonAt(top map[string]json.RawMessage, loc string) (json.RawMessage, bool) {
+	if obj, name, nested := strings.Cut(loc, "."); nested {
+		sub, err := layer.DecodeJSONObject(top[obj])
+		if err != nil {
+			return nil, false
+		}
+		top, loc = sub, name
+	}
+	raw, ok := top[loc]
+	return raw, ok
+}
+
+// setJSONAt sets the value at a location, creating its object.
+func setJSONAt(top map[string]json.RawMessage, loc string, raw json.RawMessage) error {
+	obj, name, nested := strings.Cut(loc, ".")
+	if !nested {
+		top[loc] = raw
+		return nil
+	}
+	sub, err := layer.DecodeJSONObject(top[obj])
+	if err != nil {
+		return fmt.Errorf("%s is not an object, so %s cannot be set in it", obj, loc)
+	}
+	sub[name] = raw
+	top[obj], err = layer.EncodeJSONCompact(sub)
+	return err
+}
+
+// deleteJSONAt removes the value at a location. It returns the name of the object
+// that held it when the object is empty afterwards, otherwise "".
+func deleteJSONAt(top map[string]json.RawMessage, loc string) (emptied string) {
+	obj, name, nested := strings.Cut(loc, ".")
+	if !nested {
+		delete(top, loc)
+		return ""
+	}
+	sub, err := layer.DecodeJSONObject(top[obj])
+	if err != nil {
+		return ""
+	}
+	if _, has := sub[name]; !has {
+		return ""
+	}
+	delete(sub, name)
+	enc, err := layer.EncodeJSONCompact(sub)
+	if err != nil {
+		return ""
+	}
+	top[obj] = enc
+	if len(sub) == 0 {
+		return obj
+	}
+	return ""
+}
+
+func emptyJSONObject(raw json.RawMessage) bool {
+	m, err := layer.DecodeJSONObject(raw)
+	return err == nil && len(m) == 0
 }
 
 // originalAt returns the value at a location of a parsed file in the encoding an

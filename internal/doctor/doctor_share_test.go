@@ -245,6 +245,13 @@ hooks: { location: "conf/hooks.json#hooks", form: event-groups }
 	if got := problems(); len(got) != 1 || got[0] != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
+	findings, err := Run(paths, set, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := findingWith(findings, "wrapper-only"); f != nil {
+		t.Errorf("a launch setting below the link is reported: %+v", f)
+	}
 	if _, err := syncpkg.Run(paths, set, store, nil, syncpkg.Options{FixLinks: true}); err != nil {
 		t.Fatal(err)
 	}

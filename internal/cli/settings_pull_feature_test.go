@@ -273,3 +273,58 @@ func TestSettingsPullReplacedDirCleanupFailureStillPlaces(t *testing.T) {
 		t.Errorf("disable restored AUTOMODE_DECISION_LOG = %v, want the pulled 2", env["AUTOMODE_DECISION_LOG"])
 	}
 }
+
+// Spec 010 DD 10: the launch record or the settings file changed between planning
+// and the lock (another aprofile command, or the harness): the pull stops and writes
+// nothing.
+func TestSettingsPullStopsWhenChangedMeanwhile(t *testing.T) {
+	for name, change := range map[string]func(settings, record string){
+		"record": func(_, record string) {
+			testutil.WriteFile(t, record, `{"format_version":1,"entries":[{"file":"settings.json","location":"env.ANTHROPIC_MODEL"}]}`)
+		},
+		"file": func(settings, _ string) { testutil.WriteFile(t, settings, `{"written":"by the harness"}`) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := testutil.HermeticHome(t)
+			settings, record := pullFixture(t, h)
+			beforePull = func() { change(settings, record) }
+			t.Cleanup(func() { beforePull = nil })
+			out, err := runCLI(t, "settings", "pull", "claude/work", "--yes")
+			if err == nil || !strings.Contains(err.Error(), "changed while") || !strings.Contains(err.Error(), "nothing changed") {
+				t.Fatalf("got %v\n%s", err, out)
+			}
+			got, rec := readOrEmpty(t, settings), readOrEmpty(t, record)
+			change(settings, record)
+			if readOrEmpty(t, settings) != got || readOrEmpty(t, record) != rec || strings.Contains(got, "PULLED") {
+				t.Errorf("the pull wrote:\n%s\n%s", got, rec)
+			}
+			if _, err := os.Stat(filepath.Join(h.DataHome, "aprofile", "backups")); !os.IsNotExist(err) {
+				t.Errorf("a pull that stops makes no backup: %v", err)
+			}
+		})
+	}
+}
+
+// FR-012 for a settings directory: a JSON file in it that differs only by placed
+// entries is no difference, so a second --replace has nothing to do.
+func TestSettingsPullDirectoryIgnoresPlacedEntries(t *testing.T) {
+	h := testutil.HermeticHome(t)
+	testutil.WriteFile(t, filepath.Join(h.ConfigHome, "aprofile", "harnesses.d", "tx.yaml"),
+		"name: tx\nbinary: tx\nwrapper_prefix: tx\nconfig_env:\n  TX_DIR: \".\"\ndefault_config_location: \"~/.tx\"\nmodel_var: TX_MODEL\n"+
+			"classification:\n  - { entry: cfg/, layer: settings }\n  - { entry: cfg/launch.json, layer: settings }\nfolder_launch:\n  env: cfg/launch.json#env\n")
+	defaults := filepath.Join(h.Root, ".tx", "cfg")
+	testutil.WriteFile(t, filepath.Join(defaults, "launch.json"), `{"a":1}`)
+	testutil.WriteFile(t, filepath.Join(defaults, "other.txt"), "x")
+	mustCLI(t, "add", "tx/work", "--share", "content", "--model", "m1")
+	mustCLI(t, "sync")
+	if out := mustCLI(t, "settings", "pull", "tx/work", "--replace", "--yes"); !strings.Contains(out, "nothing to change") {
+		t.Errorf("only placed entries differ:\n%s", out)
+	}
+	testutil.WriteFile(t, filepath.Join(defaults, "other.txt"), "y")
+	if out := mustCLI(t, "settings", "pull", "tx/work", "--replace", "--yes"); !strings.Contains(out, "changed: (whole entry)") {
+		t.Errorf("a real difference is listed:\n%s", out)
+	}
+	if out := mustCLI(t, "settings", "pull", "tx/work", "--replace", "--yes"); !strings.Contains(out, "nothing to change") {
+		t.Errorf("a second pull has nothing to do:\n%s", out)
+	}
+}

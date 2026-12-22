@@ -269,12 +269,12 @@ features:
 		t.Fatal(err)
 	}
 	out := mustCLI(t, "show", "nest/work")
-	for _, want := range []string{"a link -> " + target, "[leaking-link]", "wrapper-only: model (directory conf is a link"} {
+	for _, want := range []string{"a link -> " + target, "[leaking-link]", "wrapper-only: launch settings (directory conf is a link"} {
 		if strings.Count(out, want) != 1 {
 			t.Errorf("want %q once:\n%s", want, out)
 		}
 	}
-	for _, not := range []string{"conf/notes.md", "harness classify", "share level all", "warning", "unplaced"} {
+	for _, not := range []string{"conf/notes.md", "wrapper-only: model", "harness classify", "share level all", "warning", "unplaced"} {
 		if strings.Contains(out, not) {
 			t.Errorf("show names %q:\n%s", not, out)
 		}

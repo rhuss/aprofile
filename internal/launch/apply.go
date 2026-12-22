@@ -285,6 +285,9 @@ func writeAhead(next, prev Record, featPlaced map[string]bool) Record {
 	return out.sorted()
 }
 
+// Equal reports whether two records list the same entries.
+func (r Record) Equal(other Record) bool { return recordEqual(r, other) }
+
 // recordEqual compares two records by their entries.
 func recordEqual(a, b Record) bool {
 	ea, eb := a.sorted().Entries, b.sorted().Entries

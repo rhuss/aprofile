@@ -92,8 +92,8 @@ aprofile placed.
    only when a parent is repaired.
 5. **Launch** (`launch/doc.go`, `launch/plan.go`): `FileDoc.LinkedAt` holds the linked component, `""` for
    the file itself. `PlanWith` judges it with the profile: below a leaking parent the file gets no steps, no
-   feature error and keeps its record entries, and `show` and `doctor` name the linked directory instead of
-   share level `all`. `Doc.Project` takes the repaired directories and treats files below them as missing, so
+   feature error and keeps its record entries. `show` names the linked directory once instead of share level
+   `all`, and `doctor` leaves the settings out, because it reports the link (FR-003). `Doc.Project` takes the repaired directories and treats files below them as missing, so
    the dry run shows the entries and the wrapper of the real run (`internal/wrapper/env.go` passes them
    on). Config patches below a leaking parent are not reported separately, and their dry run follows a
    planned repair.
@@ -117,12 +117,14 @@ aprofile placed.
 10. **Pull** (`launch/edit.go`, `cli/settings.go`):
     `PullViews(def, file string, profileDoc, defaultDoc []byte, rec, wanted Record) (Views, error)` returns the
     two views. `wanted` is the record the launch plan would write (`Result.NewRecord`); only recorded
-    entries it still contains count as placed, so a setting the profile dropped without a sync is neither
-    hidden nor put back. The exec hook's env output is therefore read before planning.
-    `Views.Restore(result) ([]byte, error)` puts the non-feature placed entries back (research R4). `planSettingsPull` runs the existing merge and replace functions on the views and takes
-    secret warnings from the default view. After the write, `SetOriginals(rec, def, configDir, files)`
-    sets the original of every feature entry in the files the pull wrote to the value in the written file, or
-    to none. It replaces `RefreshOriginals`, which skips an entry whose value did not change and so misses a
+    entries it still contains count as placed, so a setting the profile dropped without a sync is taken out
+    of the profile view, and neither hides the default's value nor is put back. The exec hook's env output is therefore read before planning.
+    `Views.Restore(result) ([]byte, error)` puts the non-feature placed entries back (research R4). The pull
+    runs the existing merge and replace functions on the views and takes secret warnings from the default
+    view; a settings directory compares its JSON files with the views too. After the write,
+    `SetOriginals(rec, def, configDir, wanted, files)` sets the original of every feature entry in the files
+    the pull wrote to the value in the written file, or to none, and forgets the entries `wanted` does not
+    list, so the next sync does not remove what the pull brought to their place. It replaces `RefreshOriginals`, which skips an entry whose value did not change and so misses a
     default that equals the feature's value. The command loads the record before planning and fails when it is
     unreadable. If the record or the file changed between planning and the lock, it stops and writes nothing.
 11. **Private directories** (`config/private.go`, new): `Paths.PrivateDirs()`, `EnsurePrivateDir(path)` for
