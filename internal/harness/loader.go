@@ -285,6 +285,9 @@ func validate(d *Definition) (field, msg string) {
 		return "endpoint_var", fmt.Sprintf("%q must match [A-Za-z_][A-Za-z0-9_]*", d.EndpointVar)
 	}
 	for _, ak := range d.AuthKinds {
+		if ak.Name == "" {
+			return "auth_kinds", "every auth kind needs a name"
+		}
 		for _, v := range ak.VarNames() {
 			if !secret.ValidEnvVarName(v) {
 				return "auth_kinds", fmt.Sprintf("auth kind %q variable %q must match [A-Za-z_][A-Za-z0-9_]*", ak.Name, v)

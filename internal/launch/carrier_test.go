@@ -1,6 +1,8 @@
 package launch_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/rhuss/aprofile/internal/harness"
@@ -269,4 +271,21 @@ func TestDecideKeyFromOwnLaunchVariable(t *testing.T) {
 	p := claudeProfile(t)
 	p.AuthRefs = map[string]secret.Reference{"ANTHROPIC_API_KEY": ref(t, "env:OTEL_TOKEN")}
 	expect(t, launch.Decide(p, builtin(t, "claude"), settingsDoc(t, `{}`)), "key", launch.CarrierWrapper, launch.ReasonClearedSource)
+}
+
+// A harnesses.d override that turns off folder_key for api-key by name moves the
+// key to the wrapper with reason auth-kind (OpenShell: the key must reach Claude as
+// ANTHROPIC_API_KEY, not through apiKeyHelper).
+func TestDecideAuthKindsOverride(t *testing.T) {
+	dir := t.TempDir()
+	body := "name: claude\nauth_kinds:\n  - {name: api-key, folder_key: false}\n  - {name: auth-token, folder_key: false}\n"
+	if err := os.WriteFile(filepath.Join(dir, "claude.yaml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set, _ := harness.Load(dir)
+	def, ok := set.Get("claude")
+	if !ok {
+		t.Fatalf("claude: %v", set.Errors())
+	}
+	expect(t, launch.Decide(claudeProfile(t), def, settingsDoc(t, `{}`)), "key", launch.CarrierWrapper, launch.ReasonAuthKind)
 }
