@@ -118,9 +118,10 @@ func TestLaunchReportShow(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The one-time settings copy brought the default setup's env.ANTHROPIC_BASE_URL
-	// in, and the hand edit added env.ANTHROPIC_DEFAULT_OPUS_MODEL: both unplaced.
-	if f := e.folder("claude/self"); f.Sync != "stale" || len(f.Unplaced) != 2 ||
-		f.Unplaced[0].Location != "env.ANTHROPIC_BASE_URL" || f.Unplaced[1].Location != "env.ANTHROPIC_DEFAULT_OPUS_MODEL" {
+	// in, which sync emptied (spec 010 FR-007); the hand edit added
+	// env.ANTHROPIC_DEFAULT_OPUS_MODEL, which stays unplaced.
+	if f := e.folder("claude/self"); f.Sync != "stale" || len(f.Unplaced) != 1 ||
+		f.Unplaced[0].Location != "env.ANTHROPIC_DEFAULT_OPUS_MODEL" {
 		t.Errorf("after edits: %+v", f)
 	}
 	list := e.run(nil, "list")

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -75,6 +76,9 @@ func (r Result) Stale() bool { return len(r.Steps) > 0 }
 func Plan(p *profile.Profile, def *harness.Definition, doc Doc, rec Record) (Result, error) {
 	return PlanWith(p, def, doc, rec, nil)
 }
+
+// setVarsName is the variable that lists what a profile's sessions set (SetVars).
+const setVarsName = "APROFILE_SET_VARS"
 
 // envEntry is one desired env entry.
 type envEntry struct{ name, value string }
@@ -204,7 +208,7 @@ func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 			if keyHere && kc.Form == harness.KeyFormProviderAuth {
 				return res, fmt.Errorf("%s: cannot place launch settings: the provider-auth form needs a TOML file", f)
 			}
-			if err := planJSON(&res, p.ID(), fl, f, fd, rec, want, envHere, keyHere, featEnvNames, featHere); err != nil {
+			if err := planJSON(&res, keepHint(p, def, doc, rec, res.Settings), fl, f, fd, rec, want, envHere, keyHere, featEnvNames, featHere); err != nil {
 				return res, err
 			}
 		default:
@@ -255,10 +259,11 @@ func desiredState(def *harness.Definition, settings []Setting, envOK bool, featE
 		}
 	}
 	if names, folder := setVars(settings, featEnv, envOK); folder {
-		d.env = append(d.env, envEntry{"APROFILE_SET_VARS", strings.Join(names, " ")})
+		d.env = append(d.env, envEntry{setVarsName, strings.Join(names, " ")})
 	}
-	// Spec 004 FR-006a, widened by spec 005 FR-001: whenever the folder can carry
-	// env entries, it neutralizes the auth-clearing list, whatever the auth kind and
+	// Spec 004 FR-006a, widened by spec 005 FR-001 and spec 010 FR-007: whenever the
+	// folder can carry env entries, it neutralizes the auth-clearing list and the
+	// endpoint variable (Definition.NeutralizedVars), whatever the auth kind and
 	// whether or not it carries the key, except names the profile supplies itself
 	// (spec 005 FR-002): an empty folder entry would beat the value the wrapper sets.
 	if envOK {
@@ -272,7 +277,7 @@ func desiredState(def *harness.Definition, settings []Setting, envOK bool, featE
 				supplied[s.Variable] = true
 			}
 		}
-		for _, v := range def.UnsetAuthVars() {
+		for _, v := range def.NeutralizedVars() {
 			if !supplied[v] {
 				d.env = append(d.env, envEntry{v, ""})
 			}
@@ -297,6 +302,32 @@ func desiredState(def *harness.Definition, settings []Setting, envOK bool, featE
 		d.auth = auth
 	}
 	return d, nil
+}
+
+// keepHint returns how to keep a value that a neutralizing entry replaces: the
+// command that sets the variable on the profile. For the endpoint it also says, while
+// a key or token stays configured (by the profile, whichever carrier, or by a key
+// command in the file that aprofile did not place), that the key now goes to the
+// default endpoint (spec 010 FR-009).
+func keepHint(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, settings []Setting) func(name string) string {
+	return func(name string) string {
+		if name != def.EndpointVar {
+			return fmt.Sprintf("aprofile edit %s --env %s=<value>", p.ID(), name)
+		}
+		keyed := false
+		for _, s := range settings {
+			keyed = keyed || s.Kind == KindKey || (s.IsVariable() && slices.Contains(def.AllAuthVars(), s.Variable))
+		}
+		if kc := def.FolderLaunch.KeyCommand; kc != nil && kc.Form == harness.KeyFormShell && !rec.Has(kc.File(), kc.Key()) {
+			_, has := doc.Files[kc.File()].JSON[kc.Key()]
+			keyed = keyed || has
+		}
+		hint := fmt.Sprintf("aprofile edit %s --endpoint <url>", p.ID())
+		if keyed {
+			hint += "; until then the configured key goes to the harness's default endpoint"
+		}
+		return hint
+	}
 }
 
 func recordIn(rec Record, file string) []Entry {
@@ -343,7 +374,7 @@ func jsonStringEqual(raw json.RawMessage, s string) bool {
 	return ok && str == s
 }
 
-func planJSON(res *Result, id string, fl *harness.FolderLaunch, f string, fd FileDoc, rec Record, want desired, envHere, keyHere bool, featEnvNames map[string]bool, featHere []DesiredEntry) error {
+func planJSON(res *Result, keep func(name string) string, fl *harness.FolderLaunch, f string, fd FileDoc, rec Record, want desired, envHere, keyHere bool, featEnvNames map[string]bool, featHere []DesiredEntry) error {
 	handled := map[string]bool{} // record locations the env and key steps decided
 	top := map[string]json.RawMessage{}
 	for k, v := range fd.JSON {
@@ -366,6 +397,16 @@ func planJSON(res *Result, id string, fl *harness.FolderLaunch, f string, fd Fil
 					return fmt.Errorf("%s: cannot place launch settings: the value is not an object (key %s)", f, ek)
 				}
 				envObj = m
+			}
+		}
+		// The variables the last sync placed for the profile's own settings: a value
+		// that one of them still has is aprofile's, not a hand edit.
+		placedVars := map[string]bool{}
+		if raw, ok := envObj[setVarsName]; ok && rec.Has(f, ek+"."+setVarsName) {
+			var list string
+			_ = json.Unmarshal(raw, &list)
+			for _, v := range strings.Fields(list) {
+				placedVars[v] = true
 			}
 		}
 		envChanged := false
@@ -399,12 +440,13 @@ func planJSON(res *Result, id string, fl *harness.FolderLaunch, f string, fd Fil
 			if !ok {
 				continue
 			}
-			if exists && e.value == "" && !jsonEmptyValue(cur) {
+			if exists && e.value == "" && !jsonEmptyValue(cur) && !(recorded && placedVars[e.name]) {
 				// A neutralizing entry drops a non-empty value in the profile's own
 				// file (a user entry it replaces, or a hand edit of a placed entry it
 				// restores): say so on its own line, naming the variable but never its
-				// value, with the way to keep it (spec 005 review finding).
-				res.Notes = append(res.Notes, fmt.Sprintf("%s: the profile's own env %s is replaced by an empty entry, so a launch from the folder no longer uses it; to keep it, set it on the profile: aprofile edit %s --env %s=<value>", f, e.name, id, e.name))
+				// value, with the way to keep it (spec 005 review finding). A value aprofile
+				// placed for a setting the profile no longer has is no loss (spec 010).
+				res.Notes = append(res.Notes, fmt.Sprintf("%s: the profile's own env %s is replaced by an empty entry, so a launch from the folder no longer uses it; to keep it, set it on the profile: %s", f, e.name, keep(e.name)))
 			}
 			raw, _ := json.Marshal(e.value)
 			envObj[e.name] = raw
@@ -807,7 +849,7 @@ func planTOML(res *Result, fl *harness.FolderLaunch, f string, fd FileDoc, rec R
 
 // unplaced returns the launch entries in a file that aprofile did not place and the
 // profile does not want placed (FR-020b): env entries named in launch_clear, the
-// auth-clearing list, the model or endpoint variable or the profile's extra
+// neutralized variables (Definition.NeutralizedVars), the model variable or the profile's extra
 // variables; a key command; an auth block in the selected provider.
 func unplaced(p *profile.Profile, def *harness.Definition, fl *harness.FolderLaunch, f string, fd FileDoc, rec Record, want desired) []Entry {
 	if fd.Err != nil || !fd.Exists {
@@ -819,13 +861,11 @@ func unplaced(p *profile.Profile, def *harness.Definition, fl *harness.FolderLau
 		for _, v := range def.LaunchClear {
 			cand[v] = true
 		}
-		for _, v := range def.UnsetAuthVars() {
+		for _, v := range def.NeutralizedVars() {
 			cand[v] = true
 		}
-		for _, v := range []string{def.ModelVar, def.EndpointVar} {
-			if v != "" {
-				cand[v] = true
-			}
+		if def.ModelVar != "" {
+			cand[def.ModelVar] = true
 		}
 		for _, e := range p.ExtraEnv {
 			cand[e.Name] = true

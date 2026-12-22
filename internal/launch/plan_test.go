@@ -565,8 +565,8 @@ func envOf(t *testing.T, res launch.Result) map[string]any {
 	return env
 }
 
-// Spec 005 FR-001, FR-003: a login profile with its own settings file neutralizes
-// the whole auth-clearing list, recorded as placed entries; a second plan is empty.
+// Spec 005 FR-001, FR-003, spec 010 FR-007: a login profile with its own settings
+// file neutralizes the whole auth-clearing list and the endpoint variable, recorded as placed entries; a second plan is empty.
 func TestPlanLoginNeutralizesAuthClearing(t *testing.T) {
 	d := builtin(t, "claude")
 	for _, share := range []profile.Share{profile.ShareContent, profile.ShareNone} {
@@ -577,7 +577,7 @@ func TestPlanLoginNeutralizesAuthClearing(t *testing.T) {
 			p := loginProfile(share)
 			res := plan(t, p, d, doc, launch.Record{})
 			env := envOf(t, res)
-			names := d.UnsetAuthVars()
+			names := d.NeutralizedVars()
 			if len(names) == 0 {
 				t.Fatal("claude has no auth-clearing list")
 			}
@@ -1311,5 +1311,176 @@ func TestPlanCodexDisablePrunesEmptyParents(t *testing.T) {
 	data2 := res2.Writes()["config.toml"]
 	if strings.Contains(string(data2), "otel") {
 		t.Errorf("empty [otel] header left behind:\n%s", data2)
+	}
+}
+
+// Spec 010 US2: the definition's endpoint variable is neutralized like the
+// auth-clearing list.
+
+const endpointLoc = "settings.json#env.ANTHROPIC_BASE_URL"
+
+// authKindProfile is a profile of one auth kind without an endpoint of its own.
+func authKindProfile(t *testing.T, kind harness.AuthKind, share profile.Share) *profile.Profile {
+	t.Helper()
+	p := &profile.Profile{Harness: "claude", Name: "ep", AuthKind: kind.Name, Share: share}
+	for _, v := range kind.VarNames() {
+		p.AuthRefs = map[string]secret.Reference{v: ref(t, "file:/keys/ep")}
+	}
+	return p
+}
+
+// FR-007, FR-008: every auth kind at content and none gets the empty entry,
+// recorded, and the second plan is empty; at all nothing is written.
+func TestPlanEndpointNeutralized(t *testing.T) {
+	d := builtin(t, "claude")
+	for _, kind := range d.AuthKinds {
+		for _, share := range []profile.Share{profile.ShareContent, profile.ShareNone} {
+			p := authKindProfile(t, kind, share)
+			res := plan(t, p, d, settingsDoc(t, `{}`), launch.Record{})
+			if got, ok := envOf(t, res)["ANTHROPIC_BASE_URL"]; !ok || got != "" {
+				t.Errorf("%s/%s: endpoint = %v (present %v), want empty", kind.Name, share, got, ok)
+			}
+			if !res.NewRecord.Has("settings.json", "env.ANTHROPIC_BASE_URL") || len(res.Notes) != 0 {
+				t.Errorf("%s/%s: recorded without a note: %+v %v", kind.Name, share, res.NewRecord, res.Notes)
+			}
+			again := plan(t, p, d, settingsDoc(t, string(res.Writes()["settings.json"])), res.NewRecord)
+			if len(again.Steps) != 0 {
+				t.Errorf("%s/%s: second plan: %+v", kind.Name, share, again.Steps)
+			}
+		}
+		fd := launch.ParseFileDoc("settings.json", []byte(`{"env":{"ANTHROPIC_BASE_URL":"http://default"}}`))
+		fd.Linked = true
+		res := plan(t, authKindProfile(t, kind, profile.ShareAll), d, launch.Doc{Files: map[string]launch.FileDoc{"settings.json": fd}}, launch.Record{})
+		if len(res.Writes())+len(res.Steps) != 0 {
+			t.Errorf("%s/all: %+v", kind.Name, res.Steps)
+		}
+	}
+}
+
+// FR-007: no empty entry when the profile supplies the variable itself, whichever
+// carrier it has.
+func TestPlanEndpointSupplied(t *testing.T) {
+	d := builtin(t, "claude")
+	for _, tc := range []struct {
+		name   string
+		set    func(p *profile.Profile)
+		hook   []harness.EnvVar
+		folder any // the folder's value; nil: absent (the wrapper carries it)
+	}{
+		{"endpoint", func(p *profile.Profile) { p.Endpoint = "http://gw" }, nil, "http://gw"},
+		{"literal extra variable", func(p *profile.Profile) {
+			p.ExtraEnv = []profile.ExtraEnvVar{{Name: "ANTHROPIC_BASE_URL", Value: "http://gw"}}
+		}, nil, "http://gw"},
+		{"reference extra variable", func(p *profile.Profile) {
+			p.ExtraEnv = []profile.ExtraEnvVar{{Name: "ANTHROPIC_BASE_URL", Value: "env:GW"}}
+		}, nil, nil},
+		{"hook variable", func(*profile.Profile) {}, []harness.EnvVar{{Name: "ANTHROPIC_BASE_URL", Value: "http://gw"}}, nil},
+	} {
+		p := loginProfile(profile.ShareContent)
+		tc.set(p)
+		res, err := launch.PlanWith(p, d, settingsDoc(t, `{}`), launch.Record{}, tc.hook)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := envOf(t, res)["ANTHROPIC_BASE_URL"]; got != tc.folder {
+			t.Errorf("%s: folder endpoint = %v, want %v", tc.name, got, tc.folder)
+		}
+	}
+}
+
+// Scenario 6: the empty entry gives way to the profile's endpoint and returns when
+// it is removed, without a note: aprofile placed that value itself. A hand edit of
+// the empty entry gets the note.
+func TestPlanEndpointTransitions(t *testing.T) {
+	d := builtin(t, "claude")
+	for name, model := range map[string]string{"only setting": "", "next to a model": "m"} {
+		p := loginProfile(profile.ShareContent)
+		p.Model = model
+		m, rec := placedSettings(t, p, d, `{}`)
+		step := func(what, want string) map[string]any {
+			t.Helper()
+			res := plan(t, p, d, settingsDoc(t, encodeSettings(t, m)), rec)
+			if stepKinds(res)[endpointLoc] == "" || envOf(t, res)["ANTHROPIC_BASE_URL"] != want || len(res.Notes) != 0 {
+				t.Errorf("%s, %s: steps %v, env %v, notes %q", name, what, stepKinds(res), envOf(t, res)["ANTHROPIC_BASE_URL"], res.Notes)
+			}
+			rec = res.NewRecord
+			return writtenJSON(t, res, "settings.json")
+		}
+		p.Endpoint = "http://gw"
+		m = step("endpoint added", "http://gw")
+		p.Endpoint = ""
+		m = step("endpoint removed", "")
+		m["env"].(map[string]any)["ANTHROPIC_BASE_URL"] = "http://hand"
+		res := plan(t, p, d, settingsDoc(t, encodeSettings(t, m)), rec)
+		if k := stepKinds(res)[endpointLoc]; k != string(launch.StepRestore) || len(res.Notes) != 1 {
+			t.Errorf("%s, hand edit: step %q, notes %q", name, k, res.Notes)
+		}
+	}
+}
+
+// A definition without endpoint_var places nothing for it; one with an endpoint
+// variable and no auth variables places the entry all the same.
+func TestPlanEndpointFromDefinition(t *testing.T) {
+	d := *builtin(t, "claude")
+	d.EndpointVar = ""
+	res := plan(t, loginProfile(profile.ShareContent), &d, settingsDoc(t, `{}`), launch.Record{})
+	if _, ok := envOf(t, res)["ANTHROPIC_BASE_URL"]; ok {
+		t.Error("an entry without endpoint_var")
+	}
+	d = *builtin(t, "claude")
+	d.EndpointVar, d.AuthClears = "OTHER_URL", nil
+	d.AuthKinds = []harness.AuthKind{{Name: "oauth-login"}}
+	res = plan(t, loginProfile(profile.ShareContent), &d, settingsDoc(t, `{}`), launch.Record{})
+	if env := envOf(t, res); len(env) != 1 || env["OTHER_URL"] != "" {
+		t.Errorf("env = %v, want only the empty OTHER_URL", env)
+	}
+}
+
+// FR-009: the note names the variable and the fix, never the value, and says where a
+// configured key goes from now on.
+func TestPlanEndpointNote(t *testing.T) {
+	d := builtin(t, "claude")
+	const base = "settings.json: the profile's own env ANTHROPIC_BASE_URL is replaced by an empty entry, so a launch from the folder no longer uses it; to keep it, set it on the profile: aprofile edit claude/ep --endpoint <url>"
+	const keyed = "; until then the configured key goes to the harness's default endpoint"
+	kind := func(name string) harness.AuthKind { k, _ := d.AuthKind(name); return k }
+	withExtra := func(value string) *profile.Profile {
+		p := authKindProfile(t, kind("oauth-login"), profile.ShareContent)
+		p.ExtraEnv = []profile.ExtraEnvVar{{Name: "ANTHROPIC_AUTH_TOKEN", Value: value}}
+		return p
+	}
+	for _, tc := range []struct {
+		name string
+		p    *profile.Profile
+		hook []harness.EnvVar
+		more string // more top-level settings
+		key  bool
+	}{
+		{"login", authKindProfile(t, kind("oauth-login"), profile.ShareContent), nil, "", false},
+		{"folder key", authKindProfile(t, kind("api-key"), profile.ShareContent), nil, "", true},
+		{"wrapper key", authKindProfile(t, kind("oauth-token"), profile.ShareContent), nil, "", true},
+		{"token as an extra variable", withExtra("env:TOKEN"), nil, "", true},
+		{"token from the hook", authKindProfile(t, kind("oauth-login"), profile.ShareContent), []harness.EnvVar{{Name: "ANTHROPIC_AUTH_TOKEN", Value: "env:TOKEN"}}, "", true},
+		{"copied key command", authKindProfile(t, kind("oauth-login"), profile.ShareContent), nil, `,"apiKeyHelper":"echo k"`, true},
+	} {
+		res, err := launch.PlanWith(tc.p, d, settingsDoc(t, `{"env":{"ANTHROPIC_BASE_URL":"http://secret-gw"}`+tc.more+`}`), launch.Record{}, tc.hook)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := base
+		if tc.key {
+			want += keyed
+		}
+		var got []string
+		for _, n := range res.Notes {
+			if strings.Contains(n, "ANTHROPIC_BASE_URL") {
+				got = append(got, n)
+			}
+			if strings.Contains(n, "secret-gw") {
+				t.Errorf("%s: the note holds the value: %s", tc.name, n)
+			}
+		}
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("%s:\ngot  %q\nwant %q", tc.name, got, want)
+		}
 	}
 }

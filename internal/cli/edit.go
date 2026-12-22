@@ -571,7 +571,7 @@ func hasFolderLaunchSetting(settings []launch.Setting) bool {
 // the features the change clears (cleared, spec 006 FR-014: moving to share level
 // all clears the feature state, so no state is left stranded as unrepairable
 // drift). A profile without launch settings gets no launch lines, unless the
-// folder neutralizes the auth-clearing list for it (spec 005 FR-001: every
+// folder neutralizes variables for it (spec 005 FR-001, spec 010 FR-007: every
 // profile with a folder env location and its own settings file carries those
 // entries, launch settings or not). A file below a link is left out: nothing about it
 // changes, and its record stays (spec 010).
@@ -582,7 +582,7 @@ func launchLevelEffects(def *harness.Definition, p *profile.Profile, configDir s
 	if def.FolderLaunch == nil {
 		return lines, nil
 	}
-	neutralizes := def.FolderLaunch.Env != "" && len(def.UnsetAuthVars()) > 0
+	neutralizes := def.FolderLaunch.Env != "" && len(def.NeutralizedVars()) > 0
 	if !neutralizes && !hasFolderLaunchSetting(launch.Decide(p, def, launch.Doc{Files: map[string]launch.FileDoc{}})) {
 		return lines, nil
 	}

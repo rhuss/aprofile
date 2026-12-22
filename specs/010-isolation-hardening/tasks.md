@@ -53,11 +53,11 @@
 
 **Independent test**: `go test ./internal/launch ./tests/integration -run Endpoint`
 
-- [ ] T016 [US2] Write failing tests in `internal/launch/plan_test.go`: empty entry at `content` and `none` for every auth kind, none when the endpoint is set by `--endpoint`, an extra variable (literal or reference) or a hook variable, nothing at `all`, transition when an endpoint is added and removed (no note), a hand edit of the empty entry (note), second plan empty, a definition without `endpoint_var`, a definition with an endpoint but no auth variables (FR-007, FR-008)
-- [ ] T017 [US2] Write failing tests in `internal/launch/plan_test.go` for the note: `--endpoint` fix, never the value, key sentence for a folder key, a wrapper key, a token set as an extra variable and a key command aprofile did not place, no key sentence for a login profile without one (FR-009)
-- [ ] T018 [US2] Implement DD 9: `NeutralizedVars` in `internal/harness/definition.go` with a test in `internal/harness/login_clears_test.go`, and its use in `internal/launch/plan.go`, `internal/launch/apply.go` and `internal/cli/edit.go`
-- [ ] T019 [US2] Write integration tests in `tests/integration/endpoint_neutral_test.go` with the stub harness: folder-only launch with an exported endpoint sees the empty value, wrapper launch of a profile with an endpoint is unchanged, copied gateway setup prints the note, `show` reports the folder as self-contained (scenarios 1 to 6, FR-010)
-- [ ] T020 [US2] Update the assertions plan.md names for FR-007 in `internal/launch/plan_test.go`, `tests/integration/launch_report_test.go` and the integration tests with exact entry lists
+- [X] T016 [US2] Write failing tests in `internal/launch/plan_test.go`: empty entry at `content` and `none` for every auth kind, none when the endpoint is set by `--endpoint`, an extra variable (literal or reference) or a hook variable, nothing at `all`, transition when an endpoint is added and removed (no note), a hand edit of the empty entry (note), second plan empty, a definition without `endpoint_var`, a definition with an endpoint but no auth variables (FR-007, FR-008)
+- [X] T017 [US2] Write failing tests in `internal/launch/plan_test.go` for the note: `--endpoint` fix, never the value, key sentence for a folder key, a wrapper key, a token set as an extra variable and a key command aprofile did not place, no key sentence for a login profile without one (FR-009)
+- [X] T018 [US2] Implement DD 9: `NeutralizedVars` in `internal/harness/definition.go` with a test in `internal/harness/login_clears_test.go`, and its use in `internal/launch/plan.go`, `internal/launch/apply.go` and `internal/cli/edit.go`
+- [X] T019 [US2] Write integration tests in `tests/integration/endpoint_neutral_test.go` with the stub harness: folder-only launch with an exported endpoint sees the empty value, wrapper launch of a profile with an endpoint is unchanged, copied gateway setup prints the note, `show` reports the folder as self-contained (scenarios 1 to 6, FR-010)
+- [X] T020 [US2] Update the assertions plan.md names for FR-007 in `internal/launch/plan_test.go`, `tests/integration/launch_report_test.go` and the integration tests with exact entry lists
 
 **Checkpoint**: US1 and US2 complete; full test suite green.
 

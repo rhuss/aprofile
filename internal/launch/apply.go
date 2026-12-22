@@ -50,7 +50,7 @@ type StatusReport struct {
 // cannot carry the neutralizing entries because its env file is linked to the
 // default setup or lies below a leaking link (spec 005 FR-005, FR-006); otherwise "".
 func authClearingGap(p *profile.Profile, def *harness.Definition, doc Doc) Reason {
-	if def.FolderLaunch == nil || def.FolderLaunch.Env == "" || len(def.UnsetAuthVars()) == 0 {
+	if def.FolderLaunch == nil || def.FolderLaunch.Env == "" || len(def.NeutralizedVars()) == 0 {
 		return ""
 	}
 	kind, ok := def.AuthKind(p.AuthKind)

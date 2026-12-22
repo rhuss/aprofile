@@ -155,7 +155,7 @@ func WithoutPlacements(def *harness.Definition, doc Doc, rec Record) (map[string
 		case harness.FormatTOML:
 			err = planTOML(&res, fl, f, fd, rec, desired{}, false, featLocs, nil)
 		case harness.FormatJSON:
-			err = planJSON(&res, "", fl, f, fd, rec, desired{}, false, false, nil, nil)
+			err = planJSON(&res, nil, fl, f, fd, rec, desired{}, false, false, nil, nil)
 		default:
 			err = fmt.Errorf("%s: cannot remove aprofile's launch entries: %v", f, errUnknownFormat)
 		}
