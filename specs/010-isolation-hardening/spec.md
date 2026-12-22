@@ -38,6 +38,24 @@ All four gaps were reproduced on 2026-12-22 against the main branch (77ef0db) in
 A **linked parent** is a directory between a profile's config dir and one of its entries that is a
 symbolic link.
 
+## Clarifications
+
+### Session 2026-12-22
+
+Answered in ship pipeline mode with the recommended option (open to review):
+
+- Q: Does a linked parent change the exit status of `sync`? → A: No; it is a note, like a leaking
+  link today. `doctor` reports it as a problem.
+- Q: When does `login` refuse? → A: Whenever the profile has a linked parent, because the harness
+  itself writes the login wherever its folder leads.
+- Q: Do links in the default setup's own path (a dotfiles repository, for example) count? → A: No;
+  only components below the profile's config dir are checked.
+- Q: What if a mode cannot really be tightened, for example on a file system without permissions?
+  → A: `sync` checks the mode afterwards and reports a problem instead of a change, so it never
+  claims the same change on every run.
+- Q: How does machine-readable output change? → A: Only additively: linked parents and tightened
+  directories appear as new steps or fields; existing fields keep their meaning.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - No command writes into the default setup through a linked directory (Priority: P1)
@@ -181,6 +199,8 @@ others have no access to the three directories, that nothing below them changed,
   hook record stays as it is, so the next `sync` after the repair completes it.
 - **Share level change with a linked parent**: entries below the link are skipped and reported; the
   rest of the change applies, and `sync --fix-links` completes it.
+- **Links in the default setup's own path** (`~/.config/opencode` kept in a dotfiles repository) are
+  not linked parents; only components below the profile's config dir count.
 - **Data written through the link earlier** (logins, sessions) stays in the link target. After the
   repair the profile may need a new login.
 - **A harness without a folder `env` location or without an endpoint variable** gets no endpoint
@@ -193,7 +213,7 @@ others have no access to the three directories, that nothing below them changed,
 - **An unreadable launch record** during a pull: the command fails and changes nothing, instead of
   treating placed entries as the user's.
 - **aprofile cannot change the mode** of one of the three directories (owned by another user): `sync`
-  reports it as a problem and continues.
+  reports it as a problem and continues. The same holds for a file system that ignores the change.
 
 ## Requirements *(mandatory)*
 
@@ -209,7 +229,7 @@ others have no access to the three directories, that nothing below them changed,
   link MUST be refused, not carried out through the link.
 - **FR-003**: `sync` MUST report each linked parent once per profile, as a leaking link, with its
   path, its target and the fix `aprofile sync --fix-links`, and MUST continue with the profile's
-  other entries and with other profiles. `doctor` MUST report it as a problem and `show` MUST mark
+  other entries and with other profiles, without changing its exit status. `doctor` MUST report it as a problem and `show` MUST mark
   it, with the same fix. None of them may suggest classifying it.
 - **FR-004**: `sync --fix-links` MUST replace a linked parent with a real directory, never touching
   the link target, MUST prepare the entries below it in the same run as if they were missing, and
@@ -218,9 +238,9 @@ others have no access to the three directories, that nothing below them changed,
 - **FR-005**: A directory the profile links as intended (by its share level or its history group)
   MUST NOT be reported or repaired as a linked parent; entries with a more specific rule below it
   MUST be left alone.
-- **FR-006**: `copy` and `mcp copy` into a profile, history group joins and leaves, and `login` MUST
-  refuse before changing anything when they would have to write, or let the harness write, below a
-  linked parent. The error MUST name the link and the fix. `settings pull` MUST skip an entry below
+- **FR-006**: `copy` and `mcp copy` into a profile, and history group joins and leaves, MUST
+  refuse before changing anything when they would have to write below a linked parent; `login` MUST
+  refuse for any linked parent, because the harness writes there itself. The error MUST name the link and the fix. `settings pull` MUST skip an entry below
   a linked parent and name the fix, as it does for a linked entry.
 
 **Endpoint (amends spec 005 FR-001 and FR-002)**
@@ -262,12 +282,13 @@ others have no access to the three directories, that nothing below them changed,
   creates them.
 - **FR-017**: `sync` MUST remove the access of group and others from existing ones, MUST report that
   as a change (listed, not made, by `--dry-run`), and MUST NOT add permissions or change the mode of
-  anything below them. A failure MUST be reported as a problem and MUST NOT stop the sync.
+  anything below them. It MUST check the result; a mode that is still open, or any failure, MUST be reported as a problem and MUST NOT stop the sync.
 
 **Consistency and documentation**
 
 - **FR-018**: All of this MUST stay idempotent: an unchanged installation yields no writes
   (Constitution Principle II).
+- **FR-018a**: Machine-readable output (`--json`) MUST change only additively.
 - **FR-019**: Specs 002 (FR-018, FR-034), 004 (FR-010) and 005 (FR-001, FR-002) MUST carry amendment
   notes, and the user documentation MUST describe the endpoint entry with its effect on tools
   started inside a session, the linked-parent report and repair, the private directories, and the
