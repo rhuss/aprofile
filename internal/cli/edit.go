@@ -496,7 +496,7 @@ func (a *app) changeShare(cmd *cobra.Command, p *profile.Profile, def *harness.D
 			return false, err
 		}
 	}
-	applied, _, err := layer.Apply(steps, layer.ApplyOptions{Yes: true, Backup: func(paths []string) (string, error) {
+	applied, _, err := layer.Apply(steps, layer.ApplyOptions{Root: configDir, Yes: true, Backup: func(paths []string) (string, error) {
 		return backupPaths(a.paths, p.Harness, p.Name, paths, time.Now())
 	}})
 	if err != nil {

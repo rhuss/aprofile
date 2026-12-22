@@ -396,7 +396,7 @@ func runHookSetsReapply(cmd *cobra.Command, ref string, dryRun, yes bool) error 
 	if backup != "" {
 		fmt.Fprintf(a.out, "  backed up to %s\n", backup)
 	}
-	if _, _, err := layer.Apply(hp.Steps, layer.ApplyOptions{Yes: true, Backup: func([]string) (string, error) {
+	if _, _, err := layer.Apply(hp.Steps, layer.ApplyOptions{Root: configDir, Yes: true, Backup: func([]string) (string, error) {
 		return backup, nil // taken above, before any step ran
 	}}); err != nil {
 		return err

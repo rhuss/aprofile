@@ -2,10 +2,13 @@ package integration
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/rhuss/aprofile/internal/testutil"
@@ -85,5 +88,183 @@ func TestTreeStateSeesEveryChange(t *testing.T) {
 		}
 		tc.undo()
 		assertTreeUnchanged(t, tc.name+" undone", before, treeState(t, root))
+	}
+}
+
+// defaultSetups are the places below $HOME where the built-in harnesses keep their
+// default setups.
+var defaultSetups = []string{".claude", ".claude.json", ".codex", ".pi", ".config/opencode", ".local/share/opencode", ".local/state/opencode", ".cache/opencode"}
+
+// defaultState is the treeState of every default setup of the environment.
+func defaultState(t *testing.T, e *env) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, d := range defaultSetups {
+		root := filepath.Join(e.root, filepath.FromSlash(d))
+		if _, err := os.Lstat(root); err != nil {
+			continue
+		}
+		for rel, state := range treeState(t, root) {
+			out[d+"/"+rel] = state
+		}
+	}
+	return out
+}
+
+// linkParent replaces the directory rel of a profile with a link to its place in
+// the default setup and returns the link target.
+func linkParent(t *testing.T, e *env, harnessName, name, rel string) string {
+	t.Helper()
+	target := builtin(t, harnessName).DefaultPathUnder(e.root, rel)
+	link := filepath.Join(e.configDir(harnessName, name), filepath.FromSlash(rel))
+	if err := os.RemoveAll(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	return target
+}
+
+// linkedCases are the linked parents reproduced in the spec, with one entry below
+// each that sync prepares again after the repair.
+var linkedCases = []struct{ harness, rel, child string }{
+	{"opencode", "config/opencode", "config/opencode/skills"},
+	{"opencode", "data/opencode", ""},
+	{"pi", "agent", "agent/skills"},
+}
+
+type stepsReport struct {
+	Changed  bool     `json:"changed"`
+	Problems []string `json:"problems"`
+	Notes    []string `json:"notes"`
+	Profiles []struct {
+		Profile   string `json:"profile"`
+		Status    string `json:"status"`
+		ConfigDir struct {
+			Steps []syncLaunchStep `json:"steps"`
+		} `json:"config_dir"`
+		Hooks []syncLaunchStep `json:"hooks"`
+	} `json:"profiles"`
+}
+
+func syncStepsReport(t *testing.T, e *env, args ...string) stepsReport {
+	t.Helper()
+	out, errOut, err := e.tryRunSplit(nil, append([]string{"sync", "--json"}, args...)...)
+	if err != nil {
+		t.Fatalf("sync --json %v: %v\n%s\n%s", args, err, out, errOut)
+	}
+	var r stepsReport
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatalf("sync --json: %v\n%s", err, out)
+	}
+	return r
+}
+
+// Scenarios 1 to 4 and 7: sync leaves the default setup alone, reports the link once
+// and repairs it with --fix-links; other profiles are synced as usual.
+func TestLinkedParentSync(t *testing.T) {
+	for _, tc := range linkedCases {
+		t.Run(tc.harness+" "+tc.rel, func(t *testing.T) {
+			e := newEnv(t)
+			testutil.SeedDefaultsAt(t, e.root, tc.harness)
+			e.run(nil, "add", tc.harness+"/work", "--share", "content")
+			e.run(nil, "sync")
+			target := linkParent(t, e, tc.harness, "work", tc.rel)
+			e.run(nil, "add", tc.harness+"/other", "--share", "content")
+			before := defaultState(t, e)
+			link := filepath.Join(e.configDir(tc.harness, "work"), filepath.FromSlash(tc.rel))
+			report := "aprofile: note: config-dir " + tc.harness + "/work: report " + link + " (leaking-link: " + tc.rel + " is a link -> " + target +
+				", so everything below it belongs to another place; nothing below it was changed; run: aprofile sync --fix-links)"
+			reportedOnce := func(what, out string) {
+				t.Helper()
+				if n := strings.Count(out, report); n != 1 {
+					t.Errorf("%s: want one report, got %d:\n%s", what, n, out)
+				}
+				if strings.Contains(out, "harness classify") {
+					t.Errorf("%s suggests classifying:\n%s", what, out)
+				}
+				for _, l := range strings.Split(out, "\n") {
+					if strings.Contains(l, tc.harness+"/work") && strings.Contains(l, link+string(filepath.Separator)) {
+						t.Errorf("%s names an entry below the link: %s", what, l)
+					}
+				}
+			}
+
+			reportedOnce("sync --dry-run", e.run(nil, "sync", "--dry-run"))
+			reportedOnce("sync", e.run(nil, "sync"))
+			assertTreeUnchanged(t, "sync", before, defaultState(t, e))
+			if tc.child != "" {
+				if _, err := os.Lstat(filepath.Join(e.configDir(tc.harness, "other"), filepath.FromSlash(tc.child))); err != nil {
+					t.Errorf("the other profile is synced as usual: %v", err)
+				}
+			}
+			reportedOnce("sync --relink", e.run(nil, "sync", "--relink", "--yes"))
+			assertTreeUnchanged(t, "sync --relink", before, defaultState(t, e))
+
+			// Machine-readable output: one more non-mutating step, status ok.
+			r := syncStepsReport(t, e)
+			if r.Changed || len(r.Problems) != 0 {
+				t.Errorf("a linked parent is a note, not a change or problem: %+v", r)
+			}
+			for _, p := range r.Profiles {
+				if p.Profile != tc.harness+"/work" {
+					continue
+				}
+				if p.Status != "ok" || len(p.ConfigDir.Steps) != 1 || p.ConfigDir.Steps[0].Action != "report" || p.ConfigDir.Steps[0].Path != tc.rel {
+					t.Errorf("steps: %+v", p)
+				}
+			}
+
+			// The repair: the dry run lists the steps of the real run.
+			plan := syncStepsReport(t, e, "--fix-links", "--dry-run")
+			assertTreeUnchanged(t, "sync --fix-links --dry-run", before, defaultState(t, e))
+			if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+				t.Fatalf("the dry run changed the link: %v %v", fi, err)
+			}
+			done := syncStepsReport(t, e, "--fix-links")
+			if !reflect.DeepEqual(plan.Profiles, done.Profiles) {
+				t.Errorf("dry run and real run differ:\nplan %+v\ndone %+v", plan.Profiles, done.Profiles)
+			}
+			assertTreeUnchanged(t, "sync --fix-links", before, defaultState(t, e))
+			assertRealEntry(t, link)
+			fixed := false
+			for _, p := range done.Profiles {
+				for _, s := range p.ConfigDir.Steps {
+					if s.Action == "fix-link" && s.Path == tc.rel {
+						fixed = strings.Contains(s.Note, "logins included") && strings.Contains(s.Note, "the link target is unchanged")
+					}
+				}
+			}
+			if !fixed {
+				t.Errorf("the repair says that earlier data stays in the link target: %+v", done.Profiles)
+			}
+			if tc.child != "" {
+				child := filepath.Join(e.configDir(tc.harness, "work"), filepath.FromSlash(tc.child))
+				assertLinkTo(t, child, builtin(t, tc.harness).DefaultPathUnder(e.root, tc.child))
+			}
+			if out := e.run(nil, "sync"); !strings.Contains(out, "0 changes") || strings.Contains(out, "leaking-link") {
+				t.Errorf("a sync after the repair changes nothing:\n%s", out)
+			}
+		})
+	}
+}
+
+// Spec Context: an empty skills/ in the default setup was replaced with a link to
+// itself by plain sync.
+func TestLinkedParentEmptyDefaultSkills(t *testing.T) {
+	e := newEnv(t)
+	skills := filepath.Join(e.root, ".config", "opencode", "skills")
+	if err := os.MkdirAll(skills, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.run(nil, "add", "opencode/work", "--share", "content")
+	e.run(nil, "sync")
+	linkParent(t, e, "opencode", "work", "config/opencode")
+	before := defaultState(t, e)
+	for _, share := range []string{"all", "content", "none"} {
+		e.run(nil, "edit", "opencode/work", "--share", share)
+		e.run(nil, "sync")
+		assertTreeUnchanged(t, "sync at "+share, before, defaultState(t, e))
 	}
 }

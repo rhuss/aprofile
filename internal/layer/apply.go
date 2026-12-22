@@ -14,6 +14,11 @@ import (
 
 // ApplyOptions controls how a change plan is executed.
 type ApplyOptions struct {
+	// Root is the profile config dir the plan is for. Right before each step (and its
+	// backup) the step's paths below Root are checked again: a directory above them
+	// that has become a link fails the step (spec 010 FR-002). A plan that changes
+	// anything needs it.
+	Root string
 	// DryRun lists what would happen and writes nothing.
 	DryRun bool
 	// Safe skips every step that replaces profile data (Confirm steps); sync runs
@@ -43,6 +48,13 @@ type ApplyOptions struct {
 // remove the old one) counts as applied: its error is returned once the rest of
 // the plan has run, so a caller still accounts for the change.
 func Apply(steps []Step, opts ApplyOptions) (applied, skipped []Step, err error) {
+	if opts.Root == "" && !opts.DryRun {
+		for _, s := range steps {
+			if s.Mutating() {
+				return nil, nil, fmt.Errorf("%s %s: no config dir given to check the path against (a bug in aprofile)", s.Kind, s.Path)
+			}
+		}
+	}
 	var leftovers []error
 	for _, s := range steps {
 		if s.Confirm && (opts.Safe || !opts.Yes) {
@@ -52,6 +64,11 @@ func Apply(steps []Step, opts ApplyOptions) (applied, skipped []Step, err error)
 		if opts.DryRun || s.Kind == StepReport {
 			applied = append(applied, s)
 			continue
+		}
+		for _, path := range []string{s.Path, s.Dest, s.Fallback} {
+			if err := CheckPath(opts.Root, path); err != nil {
+				return applied, skipped, errors.Join(append(leftovers, err)...)
+			}
 		}
 		if s.Confirm {
 			if opts.Backup == nil {

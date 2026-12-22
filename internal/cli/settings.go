@@ -147,7 +147,7 @@ func runSettingsPull(cmd *cobra.Command, ref string, keys []string, f *settingsP
 	pulled := false
 	lr, lerr := launch.EditApply(p, def, configDir, a.paths.ManagedLaunchPath(h, n), hookEnv, func(rec *launch.Record) error {
 		before := launch.ReadDocFor(def, configDir, *rec)
-		applied, _, pullErr = layer.Apply(steps, layer.ApplyOptions{Yes: true, Backup: func(paths []string) (string, error) {
+		applied, _, pullErr = layer.Apply(steps, layer.ApplyOptions{Root: configDir, Yes: true, Backup: func(paths []string) (string, error) {
 			return backupPaths(a.paths, h, n, paths, time.Now())
 		}})
 		pulled = true

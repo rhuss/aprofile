@@ -12,7 +12,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/rhuss/aprofile/internal/config"
 	"github.com/rhuss/aprofile/internal/harness"
 	"github.com/rhuss/aprofile/internal/launch"
 	"github.com/rhuss/aprofile/internal/layer"
@@ -630,7 +629,7 @@ func carryOwnedLayer(def *harness.Definition, srcDir, dstDir string, source *cop
 			}
 			rel := filepath.FromSlash(strings.TrimSuffix(rule.Entry, "/"))
 			s := filepath.Join(srcDir, rel)
-			if !layer.PathExists(s) {
+			if !layer.PathExists(s) || layer.BelowIntendedLink(def, dstDir, rel) {
 				continue
 			}
 			if err := source.copyTree(srcDir, dstDir, rel); err != nil {
@@ -638,6 +637,9 @@ func carryOwnedLayer(def *harness.Definition, srcDir, dstDir string, source *cop
 			}
 		case harness.LayerMixed:
 			rel := filepath.FromSlash(rule.Entry)
+			if layer.BelowIntendedLink(def, dstDir, rel) {
+				continue
+			}
 			srcData, err := source.read(srcDir, rel)
 			if err != nil {
 				if os.IsNotExist(err) {
@@ -658,7 +660,7 @@ func carryOwnedLayer(def *harness.Definition, srcDir, dstDir string, source *cop
 				return nil, err
 			}
 			// A mixed owned file can carry literal secrets the harness wrote (FR-033a).
-			if err := config.WriteFileAtomic(d, merged, ownedFileMode(d)); err != nil {
+			if err := layer.WriteFileGuarded(dstDir, d, merged, ownedFileMode(d)); err != nil {
 				return nil, err
 			}
 			source.markKeys(rel, keys)
@@ -707,7 +709,7 @@ func convertServers(dstDef *harness.Definition, dstDir string, servers []mcp.Ser
 	if err != nil {
 		return mcp.ConversionReport{}, err
 	}
-	if err := config.WriteFileAtomic(dstPath, out, ownedFileMode(dstPath)); err != nil {
+	if err := layer.WriteFileGuarded(dstDir, dstPath, out, ownedFileMode(dstPath)); err != nil {
 		return mcp.ConversionReport{}, err
 	}
 	return rep, nil
@@ -806,7 +808,7 @@ func carrySkills(srcDef, dstDef *harness.Definition, level profile.Share, srcDir
 	if fi, err := os.Lstat(dst); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		return false, []string{"target skills are a link; the source's own skills were not copied"}
 	}
-	if err := copyTree(srcSkills, dst); err != nil {
+	if err := copyTree(srcSkills, dst, dstDir); err != nil {
 		return false, []string{"skills copy failed: " + err.Error()}
 	}
 	return true, nil
@@ -826,7 +828,7 @@ func carrySettings(def *harness.Definition, srcDir, dstDir string, source *copyL
 		s := filepath.Join(srcDir, rel)
 		d := filepath.Join(dstDir, rel)
 		fi, err := os.Lstat(s)
-		if err != nil || fi.Mode()&os.ModeSymlink != 0 || layer.PathExists(d) {
+		if err != nil || fi.Mode()&os.ModeSymlink != 0 || layer.PathExists(d) || layer.BelowIntendedLink(def, dstDir, rel) {
 			continue
 		}
 		if fi.IsDir() {
@@ -848,7 +850,7 @@ func carrySettings(def *harness.Definition, srcDir, dstDir string, source *copyL
 		for _, k := range layer.SecretWarnings(data) {
 			warnings = append(warnings, copySecretWarning{Source: warnSourceSettings, Entry: rule.Path(), Key: k})
 		}
-		if err := config.WriteFileAtomic(d, data, fi.Mode().Perm()); err != nil {
+		if err := layer.WriteFileGuarded(dstDir, d, data, fi.Mode().Perm()); err != nil {
 			return nil, nil, err
 		}
 		source.markFile(rel)
@@ -1106,9 +1108,9 @@ func skillsPath(def *harness.Definition, configDir string) string {
 }
 
 // copyTree copies a file or directory tree, skipping symlinks (owned entries are real
-// per-profile files; a link is never carried).
-func copyTree(src, dst string) error {
-	return copyTreeWith(src, dst, "", func(rel string) ([]byte, error) {
+// per-profile files; a link is never carried). root is the config dir dst lies in.
+func copyTree(src, dst, root string) error {
+	return copyTreeWith(root, src, dst, "", func(rel string) ([]byte, error) {
 		return os.ReadFile(filepath.Join(src, rel))
 	}, nil)
 }
@@ -1118,7 +1120,8 @@ func copyTree(src, dst string) error {
 // and writes each regular file atomically with its source mode. read supplies a
 // file's content by its rel path (the source file, or the source settings
 // without aprofile's placements); onFile, when set, is told every file written.
-func copyTreeWith(srcDir, dstDir, rel string, read func(rel string) ([]byte, error), onFile func(rel string)) error {
+// Nothing is written through a link below root, the target's config dir.
+func copyTreeWith(root, srcDir, dstDir, rel string, read func(rel string) ([]byte, error), onFile func(rel string)) error {
 	fi, err := os.Lstat(filepath.Join(srcDir, rel))
 	if err != nil {
 		return err
@@ -1127,7 +1130,7 @@ func copyTreeWith(srcDir, dstDir, rel string, read func(rel string) ([]byte, err
 		return nil
 	}
 	if fi.IsDir() {
-		if err := os.MkdirAll(filepath.Join(dstDir, rel), 0o755); err != nil {
+		if err := layer.MkdirAllGuarded(root, filepath.Join(dstDir, rel), 0o755); err != nil {
 			return err
 		}
 		entries, err := os.ReadDir(filepath.Join(srcDir, rel))
@@ -1135,7 +1138,7 @@ func copyTreeWith(srcDir, dstDir, rel string, read func(rel string) ([]byte, err
 			return err
 		}
 		for _, e := range entries {
-			if err := copyTreeWith(srcDir, dstDir, filepath.Join(rel, e.Name()), read, onFile); err != nil {
+			if err := copyTreeWith(root, srcDir, dstDir, filepath.Join(rel, e.Name()), read, onFile); err != nil {
 				return err
 			}
 		}
@@ -1145,7 +1148,7 @@ func copyTreeWith(srcDir, dstDir, rel string, read func(rel string) ([]byte, err
 	if err != nil {
 		return err
 	}
-	if err := config.WriteFileAtomic(filepath.Join(dstDir, rel), data, fi.Mode().Perm()); err != nil {
+	if err := layer.WriteFileGuarded(root, filepath.Join(dstDir, rel), data, fi.Mode().Perm()); err != nil {
 		return err
 	}
 	if onFile != nil {

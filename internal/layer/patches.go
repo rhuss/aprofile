@@ -12,7 +12,6 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/rhuss/aprofile/internal/config"
 	"github.com/rhuss/aprofile/internal/harness"
 )
 
@@ -104,7 +103,7 @@ func ApplyConfigPatches(def *harness.Definition, configDir string, dryRun bool) 
 		}
 		data, changed, err := doc.encode()
 		if err == nil && changed && !dryRun {
-			err = config.WriteFileAtomic(doc.path, data, doc.mode)
+			err = WriteFileGuarded(configDir, doc.path, data, doc.mode)
 		}
 		for _, i := range doc.result {
 			switch {

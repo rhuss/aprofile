@@ -704,7 +704,7 @@ func PreviewAfter(def *harness.Definition, p *profile.Profile, lib map[string]*S
 		s.Path = filepath.Join(scratch, r)
 		sim = append(sim, s)
 	}
-	if _, _, err := layer.Apply(sim, layer.ApplyOptions{Yes: true, Backup: func([]string) (string, error) { return "(preview)", nil }}); err != nil {
+	if _, _, err := layer.Apply(sim, layer.ApplyOptions{Root: scratch, Yes: true, Backup: func([]string) (string, error) { return "(preview)", nil }}); err != nil {
 		return nil, fmt.Errorf("preview hook location: %w", err)
 	}
 	hp, err := PlanHooks(def, p, lib, rec, scratch, PlanOptions{})
@@ -739,7 +739,7 @@ func SyncProfile(def *harness.Definition, p *profile.Profile, lib map[string]*Se
 	if err != nil {
 		return nil, nil, err
 	}
-	applied, _, err := layer.Apply(hp.Steps, layer.ApplyOptions{DryRun: dryRun, Safe: true})
+	applied, _, err := layer.Apply(hp.Steps, layer.ApplyOptions{Root: configDir, DryRun: dryRun, Safe: true})
 	if err != nil {
 		return hp, applied, err
 	}

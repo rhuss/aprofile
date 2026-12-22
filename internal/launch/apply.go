@@ -7,8 +7,8 @@ import (
 	"reflect"
 	"sort"
 
-	"github.com/rhuss/aprofile/internal/config"
 	"github.com/rhuss/aprofile/internal/harness"
+	"github.com/rhuss/aprofile/internal/layer"
 	"github.com/rhuss/aprofile/internal/profile"
 )
 
@@ -242,10 +242,7 @@ func applyLocked(p *profile.Profile, def *harness.Definition, configDir, recPath
 			mode = 0o644
 		}
 		path := filepath.Join(configDir, filepath.FromSlash(f))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return res, err
-		}
-		if err := config.WriteFileAtomic(path, res.writes[f], mode); err != nil {
+		if err := layer.WriteFileGuarded(configDir, path, res.writes[f], mode); err != nil {
 			return res, fmt.Errorf("%s: write: %w", f, err)
 		}
 	}

@@ -227,7 +227,7 @@ func (a *app) changeGroup(cmd *cobra.Command, p *profile.Profile, def *harness.D
 			return false, err
 		}
 	}
-	applied, _, err := layer.Apply(steps, layer.ApplyOptions{Yes: true,
+	applied, _, err := layer.Apply(steps, layer.ApplyOptions{Root: configDir, Yes: true,
 		SetAsideManifest: history.ManifestWriter(setAside, p.ID(), to, now)})
 	if err != nil {
 		// Report item by item what was applied before the failure (FR-014).

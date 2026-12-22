@@ -118,3 +118,36 @@ func TestCopyPrivateWritesAtomically0600(t *testing.T) {
 		}
 	}
 }
+
+// Spec 010 FR-002: a parent of the target became a link after the profile was
+// checked. The copier (file and directory) and the mixed file write refuse, and the
+// link target keeps its content.
+func TestImportWritersRefuseLinkedParent(t *testing.T) {
+	src, root, target := t.TempDir(), t.TempDir(), t.TempDir()
+	mustWrite(t, filepath.Join(src, "file"), "new", 0o644)
+	mustWrite(t, filepath.Join(src, "dir", "file"), "new", 0o644)
+	mustWrite(t, filepath.Join(target, "dir", "keep"), "keep", 0o644)
+	mustWrite(t, filepath.Join(target, "file"), "keep", 0o644)
+	if err := os.Symlink(target, filepath.Join(root, "p")); err != nil {
+		t.Fatal(err)
+	}
+	act := &Action{}
+	for name, err := range map[string]error{
+		"file":         plainCopier(root, act).copy(filepath.Join(src, "file"), filepath.Join(root, "p", "file")),
+		"directory":    plainCopier(root, act).copy(filepath.Join(src, "dir"), filepath.Join(root, "p", "dir")),
+		"private file": privateCopier(root, act).copy(filepath.Join(src, "file"), filepath.Join(root, "p", "file")),
+		"mixed file":   (&mixedWrite{root: root, dst: filepath.Join(root, "p", "file"), data: []byte("new")}).write(nil, act),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "p became a link; nothing is written through it") {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+	for _, f := range []string{filepath.Join("dir", "keep"), "file"} {
+		if b, err := os.ReadFile(filepath.Join(target, f)); err != nil || string(b) != "keep" {
+			t.Errorf("%s = %q, %v", f, b, err)
+		}
+	}
+	if entries, _ := os.ReadDir(target); len(entries) != 2 {
+		t.Errorf("target entries: %v", entries)
+	}
+}

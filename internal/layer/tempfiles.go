@@ -119,7 +119,11 @@ func RemoveStaleTemps(def *harness.Definition, configDir string, cutoff time.Tim
 			continue
 		}
 		if !dryRun {
-			if err := os.Rename(src, dst); err != nil {
+			err := CheckPath(configDir, dst)
+			if err == nil {
+				err = os.Rename(src, dst)
+			}
+			if err != nil {
 				res.Failed = append(res.Failed, fmt.Errorf("restore %s from interrupted swap temp %s (kept; it holds the only copy, rename it back by hand): %w", dst, src, err))
 				continue
 			}
@@ -133,7 +137,7 @@ func RemoveStaleTemps(def *harness.Definition, configDir string, cutoff time.Tim
 			continue
 		}
 		if !dryRun {
-			if err := os.RemoveAll(p); err != nil {
+			if err := RemoveAllGuarded(configDir, p); err != nil {
 				res.Failed = append(res.Failed, fmt.Errorf("remove stale temp entry %s: %w", p, err))
 				continue
 			}

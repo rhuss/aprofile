@@ -137,7 +137,7 @@ func (h *hookEnv) sync(p *profile.Profile) *hooksets.HookPlan {
 	if err != nil {
 		h.t.Fatalf("PlanHooks: %v", err)
 	}
-	if _, _, err := layer.Apply(hp.Steps, layer.ApplyOptions{}); err != nil {
+	if _, _, err := layer.Apply(hp.Steps, layer.ApplyOptions{Root: h.dir}); err != nil {
 		h.t.Fatalf("Apply: %v", err)
 	}
 	h.rec = hp.Record
@@ -266,7 +266,7 @@ func TestEventGroupsDiverged(t *testing.T) {
 	if len(rp.Steps) != 1 || !rp.Steps[0].Confirm {
 		t.Fatalf("reapply needs one confirmed step: %+v", rp.Steps)
 	}
-	if _, _, err := layer.Apply(rp.Steps, layer.ApplyOptions{Yes: true, Backup: func([]string) (string, error) { return "b", nil }}); err != nil {
+	if _, _, err := layer.Apply(rp.Steps, layer.ApplyOptions{Root: h.dir, Yes: true, Backup: func([]string) (string, error) { return "b", nil }}); err != nil {
 		t.Fatal(err)
 	}
 	got = h.hooks()
@@ -456,7 +456,7 @@ func TestHookPlanningSafety(t *testing.T) {
 	testutil.WriteFile(t, filepath.Join(r.dir, "settings.json"),
 		`{"hooks":{"Stop":[{"matcher":"m","hooks":[{"type":"command","command":"other.sh"}]}]}}`)
 	rp, _ = hooksets.PlanHooks(r.def, pr, r.lib, r.rec, r.dir, hooksets.PlanOptions{Reapply: true})
-	if _, _, err := layer.Apply(rp.Steps, layer.ApplyOptions{Yes: true, Backup: func([]string) (string, error) { return "b", nil }}); err != nil {
+	if _, _, err := layer.Apply(rp.Steps, layer.ApplyOptions{Root: r.dir, Yes: true, Backup: func([]string) (string, error) { return "b", nil }}); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.hooks()["Stop"]; len(got) != 2 || !strings.Contains(mustJSON(got[0]), "other.sh") {
@@ -526,7 +526,7 @@ func TestDivergedSurvivesBodyChangeAndLaunchers(t *testing.T) {
 		t.Errorf("a removed entry is not re-added after its set changed: %v %v", hp.Steps, h.hooks())
 	}
 	rp, _ := hooksets.PlanHooks(h.def, p, h.lib, h.rec, h.dir, hooksets.PlanOptions{Reapply: true})
-	if _, _, err := layer.Apply(rp.Steps, layer.ApplyOptions{Yes: true, Backup: func([]string) (string, error) { return "b", nil }}); err != nil {
+	if _, _, err := layer.Apply(rp.Steps, layer.ApplyOptions{Root: h.dir, Yes: true, Backup: func([]string) (string, error) { return "b", nil }}); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.hooks()["Stop"]; len(got) != 2 || !strings.Contains(mustJSON(got[0]), "/mine/other.sh") {

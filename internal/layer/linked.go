@@ -86,6 +86,15 @@ func FirstLink(configDir, rel string) (link, target string, ok bool) {
 	return "", "", false
 }
 
+// BelowIntendedLink reports whether the entry rel of a classification rule lies
+// below a directory the profile links on purpose: nothing is written for it (FR-005).
+// The loader allows no rule below a history entry, so the history group does not
+// matter.
+func BelowIntendedLink(def *harness.Definition, configDir, rel string) bool {
+	link, target, ok := FirstLink(configDir, rel)
+	return ok && !HistoryMode{}.Leaks(def, link, target)
+}
+
 // namedPaths lists every path the definition names below a config dir: the
 // classification rules, the hook, MCP and folder launch locations, the config
 // patches and the feature locations. A glob rule counts with its pattern, so the
@@ -171,10 +180,11 @@ func belowRoot(root, path string) (string, bool) {
 	return rel, rel != "." && rel != ".." && !strings.HasPrefix(rel, "../")
 }
 
-// checkPath refuses a write at path when a directory between root and path is a
-// link. It runs right before the write, so a parent that became a link after the
-// write was planned is caught (FR-002).
-func checkPath(root, path string) error {
+// CheckPath refuses a write at path when a directory between the config dir root and
+// path is a link. It runs right before the write, so a parent that became a link
+// after the write was planned is caught (FR-002). A path outside root (a backup, a
+// group store) is not checked.
+func CheckPath(root, path string) error {
 	rel, ok := belowRoot(root, path)
 	if !ok {
 		return nil
@@ -188,7 +198,7 @@ func checkPath(root, path string) error {
 // WriteFileGuarded is config.WriteFileAtomic for a file of the config dir root that
 // is refused below a link.
 func WriteFileGuarded(root, path string, data []byte, mode os.FileMode) error {
-	if err := checkPath(root, path); err != nil {
+	if err := CheckPath(root, path); err != nil {
 		return err
 	}
 	return config.WriteFileAtomic(path, data, mode)
@@ -197,7 +207,7 @@ func WriteFileGuarded(root, path string, data []byte, mode os.FileMode) error {
 // MkdirAllGuarded is os.MkdirAll for a directory of the config dir root that is
 // refused below a link.
 func MkdirAllGuarded(root, path string, mode os.FileMode) error {
-	if err := checkPath(root, path); err != nil {
+	if err := CheckPath(root, path); err != nil {
 		return err
 	}
 	return os.MkdirAll(path, mode)
@@ -206,7 +216,7 @@ func MkdirAllGuarded(root, path string, mode os.FileMode) error {
 // RemoveAllGuarded is os.RemoveAll for an entry of the config dir root that is
 // refused below a link. An entry that is itself a link is removed, never its target.
 func RemoveAllGuarded(root, path string) error {
-	if err := checkPath(root, path); err != nil {
+	if err := CheckPath(root, path); err != nil {
 		return err
 	}
 	return os.RemoveAll(path)
