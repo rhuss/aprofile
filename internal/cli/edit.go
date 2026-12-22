@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -513,7 +514,11 @@ func (a *app) changeShare(cmd *cobra.Command, p *profile.Profile, def *harness.D
 	applied, _, err := layer.Apply(steps, layer.ApplyOptions{Root: configDir, Yes: true, Backup: func(paths []string) (string, error) {
 		return backupPaths(a.paths, p.Harness, p.Name, paths, time.Now())
 	}})
-	if err != nil {
+	var leftover *layer.CleanupError
+	if errors.As(err, &leftover) {
+		// The change took effect: finish it, or the next sync works from the old level.
+		fmt.Fprintf(a.errOut, "aprofile: warning: profile %s: %v\n", p.ID(), leftover)
+	} else if err != nil {
 		return false, err
 	}
 	for _, s := range applied {

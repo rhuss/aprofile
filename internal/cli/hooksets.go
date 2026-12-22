@@ -317,7 +317,7 @@ func newHookSetsReapplyCmd() *cobra.Command {
 	return cmd
 }
 
-// beforeReapply is a test hook called after the confirmation.
+// beforeReapply is a test hook called after the confirmation and the backup.
 var beforeReapply func()
 
 func runHookSetsReapply(cmd *cobra.Command, ref string, dryRun, yes bool) error {
@@ -391,17 +391,6 @@ func runHookSetsReapply(cmd *cobra.Command, ref string, dryRun, yes bool) error 
 	if err != nil {
 		return err
 	}
-	if beforeReapply != nil {
-		beforeReapply()
-	}
-	// The steps carry the whole new content of the hook file, which can hold other
-	// settings: what the harness wrote there while the prompt was open would be
-	// reverted.
-	if now, err := plan(); err != nil {
-		return err
-	} else if !reflect.DeepEqual(now.Steps, hp.Steps) {
-		return fmt.Errorf("profile %s: its hooks or the file that holds them changed while the command waited; run the command again (nothing changed)", p.ID())
-	}
 	var touched []string
 	seen := map[string]bool{}
 	for _, s := range hp.Steps {
@@ -416,6 +405,17 @@ func runHookSetsReapply(cmd *cobra.Command, ref string, dryRun, yes bool) error 
 	}
 	if backup != "" {
 		fmt.Fprintf(a.out, "  backed up to %s\n", backup)
+	}
+	if beforeReapply != nil {
+		beforeReapply()
+	}
+	// The steps carry the whole new content of the hook file, which can hold other
+	// settings: what the harness wrote there while the prompt was open or
+	// the backup ran would be reverted.
+	if now, err := plan(); err != nil {
+		return err
+	} else if !reflect.DeepEqual(now.Steps, hp.Steps) {
+		return fmt.Errorf("profile %s: its hooks or the file that holds them changed while the command waited; run the command again (nothing changed)", p.ID())
 	}
 	if err := a.ensurePrivate(p); err != nil {
 		return err

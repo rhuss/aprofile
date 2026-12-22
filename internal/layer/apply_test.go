@@ -404,3 +404,56 @@ func TestApplyKeepsWhatWasWrittenDuringBackup(t *testing.T) {
 		}
 	}
 }
+
+// The same for a file whose new content the plan holds: what was written during the
+// backup is in neither the backup nor the new content.
+func TestApplyKeepsFileWrittenDuringBackup(t *testing.T) {
+	for _, kind := range []layer.StepKind{layer.StepMergeSettings, layer.StepReplaceSettings, layer.StepPlaceHook} {
+		root := t.TempDir()
+		path := filepath.Join(root, "settings.json")
+		testutil.WriteFile(t, path, `{"a":1}`)
+		const written = `{"a":1,"harness":"wrote this"}`
+		_, _, err := layer.Apply([]layer.Step{{Kind: kind, Path: path, Entry: "settings.json", Data: []byte(`{"a":2}`), Confirm: true}},
+			layer.ApplyOptions{Root: root, Yes: true, Backup: func([]string) (string, error) {
+				testutil.WriteFile(t, path, written)
+				return "b", nil
+			}})
+		if err == nil || !strings.Contains(err.Error(), "changed while it was backed up") {
+			t.Errorf("%s: got %v", kind, err)
+		}
+		if got := readFile(t, path); got != written {
+			t.Errorf("%s: the write is lost: %s", kind, got)
+		}
+	}
+}
+
+// An old copy that cannot be removed after a completed plan is a CleanupError: the
+// caller finishes its work. A plan that stops is not, even with such a leftover.
+func TestApplyCleanupError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	for _, stops := range []bool{false, true} {
+		base := t.TempDir()
+		root, source := filepath.Join(base, "profile"), filepath.Join(base, "source")
+		testutil.WriteFile(t, filepath.Join(source, "s"), "theirs")
+		locked := filepath.Join(root, "rules", "ro")
+		testutil.WriteFile(t, filepath.Join(locked, "f"), "mine")
+		if err := os.Chmod(locked, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		steps := []layer.Step{{Kind: layer.StepReplaceWithLink, Path: filepath.Join(root, "rules"), Entry: "rules", IsDir: true, Source: source, Confirm: true}}
+		if stops {
+			testutil.WriteFile(t, filepath.Join(root, "taken"), "x")
+			steps = append(steps, layer.Step{Kind: layer.StepLink, Path: filepath.Join(root, "taken"), Entry: "taken", Source: source})
+		}
+		applied, _, err := layer.Apply(steps, layer.ApplyOptions{Root: root, Yes: true, Backup: func([]string) (string, error) { return "b", nil }})
+		var ce *layer.CleanupError
+		if err == nil || errors.As(err, &ce) == stops || len(applied) != 1 || !strings.Contains(err.Error(), "could not be removed") {
+			t.Errorf("stops %v: applied %v, err %v", stops, applied, err)
+		}
+		if olds, _ := filepath.Glob(filepath.Join(root, ".rules.*", "ro")); len(olds) == 1 {
+			_ = os.Chmod(olds[0], 0o755) // for the cleanup of the temp dir
+		}
+	}
+}

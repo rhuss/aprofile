@@ -51,7 +51,7 @@ type ApplyOptions struct {
 // changed something. A step whose change took effect and whose cleanup failed
 // afterwards (a directory replace that swapped the new copy in but could not
 // remove the old one) counts as applied: its error is returned once the rest of
-// the plan has run, so a caller still accounts for the change.
+// the plan has run, as a CleanupError, so a caller still accounts for the change.
 func Apply(steps []Step, opts ApplyOptions) (applied, skipped []Step, err error) {
 	if opts.Root == "" && !opts.DryRun {
 		for _, s := range steps {
@@ -103,8 +103,18 @@ func Apply(steps []Step, opts ApplyOptions) (applied, skipped []Step, err error)
 		}
 		applied = append(applied, s)
 	}
-	return applied, skipped, errors.Join(leftovers...)
+	if len(leftovers) > 0 {
+		return applied, skipped, &CleanupError{err: errors.Join(leftovers...)}
+	}
+	return applied, skipped, nil
 }
+
+// CleanupError is Apply's error for a plan that was applied completely while an old
+// copy, renamed aside, could not be removed.
+type CleanupError struct{ err error }
+
+func (e *CleanupError) Error() string { return e.err.Error() }
+func (e *CleanupError) Unwrap() error { return e.err }
 
 // checkPaths is CheckPath for every path of the step.
 func (s Step) checkPaths(root string) error {
@@ -119,7 +129,7 @@ func (s Step) checkPaths(root string) error {
 	return nil
 }
 
-// swapCleanupError is replaceDirAtomic's error after the swap: the new copy is
+// swapCleanupError is replaceBackedUp's error after the swap: the new copy or link is
 // in place, and only the old copy, renamed aside, could not be removed.
 type swapCleanupError struct {
 	old string
@@ -127,12 +137,15 @@ type swapCleanupError struct {
 }
 
 func (e *swapCleanupError) Error() string {
-	return fmt.Sprintf("the new copy is in place, but the old copy %s could not be removed (%v); delete it by hand", e.old, e.err)
+	return fmt.Sprintf("the new entry is in place, but the old copy %s could not be removed (%v); delete it by hand", e.old, e.err)
 }
 
 func (e *swapCleanupError) Unwrap() error { return e.err }
 
 func applyStep(s *Step, opts ApplyOptions) error {
+	if s.Confirm && s.Data != nil && entryState(s.Path) != opts.backedUp {
+		return changedError(s.Path) // a write during the backup, in neither copy
+	}
 	switch s.Kind {
 	case StepMkdir:
 		if err := os.MkdirAll(s.Path, 0o755); err != nil {
@@ -430,7 +443,8 @@ func entryState(path string) string {
 // up in the given state. A harness that still runs can write while the backup is
 // made, so the entry is renamed aside, compared, and deleted only when the backup has
 // all of it; otherwise it is put back and nothing is lost. An interruption leaves it
-// under the swap's "-old" temp name, which the next sync restores (RemoveStaleTemps).
+// under the swap's "-old" temp name, which the next sync restores where it looks for
+// temp entries (RemoveStaleTemps; not inside a hook directory, whose files are links).
 func replaceBackedUp(path, state string, place func() error) error {
 	tmp, err := os.MkdirTemp(filepath.Dir(path), "."+filepath.Base(path)+".aprofile-new-")
 	if err != nil {
@@ -444,7 +458,7 @@ func replaceBackedUp(path, state string, place func() error) error {
 		return err
 	}
 	if entryState(old) != state {
-		err = fmt.Errorf("%s changed while it was backed up; stop the harness and run the command again", path)
+		err = changedError(path)
 	} else {
 		err = place()
 	}
@@ -457,10 +471,18 @@ func replaceBackedUp(path, state string, place func() error) error {
 	return nil
 }
 
+func changedError(path string) error {
+	return fmt.Errorf("%s changed while it was backed up; stop the harness and run the command again", path)
+}
+
 // putBack renames an entry that was moved aside back to path after cause. When
 // something new exists at path by now, the entry gets a name that no cleanup of temp
-// entries removes, and the error names it.
+// entries removes, and the error names it. A concurrent sync can have put it back
+// already (RemoveStaleTemps).
 func putBack(old, path string, cause error) error {
+	if _, err := os.Lstat(old); os.IsNotExist(err) {
+		return fmt.Errorf("%w (another aprofile command restored the earlier content)", cause)
+	}
 	if _, err := os.Lstat(path); os.IsNotExist(err) {
 		if err := os.Rename(old, path); err == nil {
 			return cause

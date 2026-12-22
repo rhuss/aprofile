@@ -186,7 +186,15 @@ func runSettingsPull(cmd *cobra.Command, ref string, keys []string, f *settingsP
 		} else if !cur.SameStored(p) || !rec.Equal(pull.rec) || !pull.unchanged() {
 			return fmt.Errorf("the profile, its settings or its launch record changed while the pull was prepared; run the command again")
 		}
+		var started []string
 		applied, _, pullErr = layer.Apply(steps, layer.ApplyOptions{Root: configDir, Yes: true, Backup: func(paths []string) (string, error) {
+			// The steps before this one took their time; an entry in a directory one of
+			// them replaced is the pull's own.
+			replaced := slices.ContainsFunc(started, func(dir string) bool { return layer.Below(paths[0], filepath.ToSlash(dir)) })
+			if !replaced && !pull.unchanged(paths...) {
+				return "", fmt.Errorf("it changed while the pull ran; run the command again")
+			}
+			started = append(started, paths...)
 			return backupPaths(a.paths, h, n, paths, time.Now())
 		}})
 		pulled = true
@@ -272,14 +280,21 @@ type settingsPull struct {
 	notes []string
 }
 
-// unchanged reports whether the profile's entries still are what plan read.
-func (sp *settingsPull) unchanged() bool {
+// unchanged reports whether the profile's entries, or only those at the given paths,
+// still are what plan read.
+func (sp *settingsPull) unchanged(paths ...string) bool {
 	for path, was := range sp.trees {
+		if len(paths) > 0 && !slices.Contains(paths, path) {
+			continue
+		}
 		if now, err := treeState(path); err != nil || now != was {
 			return false
 		}
 	}
 	for path, was := range sp.read {
+		if len(paths) > 0 && !slices.Contains(paths, path) {
+			continue
+		}
 		now, err := os.ReadFile(path)
 		if (err != nil && !os.IsNotExist(err)) || (err == nil) != (was != nil) || !bytes.Equal(now, was) {
 			return false

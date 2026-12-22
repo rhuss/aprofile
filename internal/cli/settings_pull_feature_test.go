@@ -396,3 +396,41 @@ func TestHookSetsReapplyStopsWhenFileChanged(t *testing.T) {
 		t.Errorf("after a second run: %s", got)
 	}
 }
+
+// A level change whose old copy cannot be removed is complete: the profile is saved
+// at the new level, so the next sync does not undo it.
+func TestShareChangeWithLeftoverIsSaved(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	h := testutil.HermeticHome(t)
+	testutil.WriteFile(t, filepath.Join(h.ConfigHome, "aprofile", "harnesses.d", "tx.yaml"),
+		"name: tx\nbinary: tx\nwrapper_prefix: tx\nconfig_env:\n  TX_DIR: \".\"\ndefault_config_location: \"~/.tx\"\n"+
+			"classification:\n  - { entry: rules/, layer: settings }\n")
+	paths, err := config.ResolvePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.WriteFile(t, filepath.Join(h.Root, ".tx", "rules", "a"), "x")
+	mustCLI(t, "add", "tx/work", "--share", "content")
+	mustCLI(t, "sync")
+	dir := paths.ProfileConfigDir("tx", "work")
+	locked := filepath.Join(dir, "rules", "ro")
+	testutil.WriteFile(t, filepath.Join(locked, "f"), "mine")
+	if err := os.Chmod(locked, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		olds, _ := filepath.Glob(filepath.Join(dir, ".rules.*", "ro"))
+		for _, o := range olds {
+			_ = os.Chmod(o, 0o755)
+		}
+	})
+	out := mustCLI(t, "edit", "tx/work", "--share", "all", "--yes")
+	if got := mustCLI(t, "show", "tx/work", "--json"); !strings.Contains(got, `"share": "all"`) {
+		t.Errorf("the new level was not saved:\n%s\n%s", out, got)
+	}
+	if fi, err := os.Lstat(filepath.Join(dir, "rules")); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+		t.Errorf("rules is not the link: %v %v", fi, err)
+	}
+}
