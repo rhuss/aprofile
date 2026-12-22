@@ -26,7 +26,8 @@ All checks ran on 2026-12-22 on macOS with temporary homes, dummy credentials an
 - **Finding**: a `SessionStart` hook sees the variable set to an empty string, whether or not it was
   exported. The Anthropic Python SDK 2.24.0 then builds a client with an empty base URL; the TypeScript
   SDK falls back to `https://api.anthropic.com`.
-- **Decision**: accept and document (Roland's decision 1). Workaround:
+- **Decision**: accept and document. Roland confirmed the empty entry on 2026-12-22, after this side
+  effect was known. Workaround:
   `aprofile edit <id> --endpoint https://api.anthropic.com`.
 
 ## R3. Which code writes below a config dir?
