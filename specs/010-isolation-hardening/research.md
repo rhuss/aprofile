@@ -69,3 +69,17 @@ All checks ran on 2026-12-22 on macOS with temporary homes, dummy credentials an
 - **Decision**: create the three parents with 0700 before the first write below them, and let `sync` clear
   the group and other bits of existing ones. Compare the mode afterwards.
 - **Alternatives considered**: 0700 for every created directory: more changes, and no more protection.
+
+## R7. Validation of the implementation
+
+On 2026-12-22, macOS, temporary homes only:
+
+- `make check` passes; `GOOS=linux go build ./...` and `GOOS=linux go vet ./...` pass.
+- Quickstart "By hand", run with a freshly built binary and `env -i HOME=<temp>`:
+  - Linked parent: `sync`, `sync --relink --yes`, `doctor`, `show` and `login` left the listing with checksums
+    of the default setup identical. `sync` and `doctor` reported the link once, `show` marked it, `login`
+    refused. `sync --fix-links` prepared the entries, the next `sync` reported 0 changes.
+  - Endpoint: the profile's `settings.json` holds an empty `ANTHROPIC_BASE_URL`.
+  - Pull: `settings pull --replace --yes` reported nothing to change in both runs and made no backup.
+  - Modes: 0755 became 0700 for all three directories with one line each; the second `sync` reported 0 changes.
+- Not done: the real-login check of FR-011 (R1). It stays a manual step before release (T033).
