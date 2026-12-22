@@ -31,4 +31,6 @@ New integration tests: `tests/integration/linked_parent_test.go`, `endpoint_neut
 
 With a throwaway `content` profile that is logged in, start a local HTTP listener, export
 `ANTHROPIC_BASE_URL` to it and start `claude` with only `CLAUDE_CONFIG_DIR` set to the profile folder. Expected:
-a normal answer and no request at the listener. Record the result in research.md R1.
+a normal answer and no request from Claude at the listener. The listener should print the sender and whether a
+login header is present, never its value: Corgi sends a plain `GET /` to new local servers. Record the result in
+research.md R1.

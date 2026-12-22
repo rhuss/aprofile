@@ -15,8 +15,12 @@ All checks ran on 2026-12-22 on macOS with temporary homes, dummy credentials an
   | dummy `ANTHROPIC_API_KEY` | empty | 0, the default API rejected the key |
   | dummy `CLAUDE_CODE_OAUTH_TOKEN` | empty | 0, the default API rejected the token |
 
-- **Open (FR-011)**: the same check with a real interactive login. It needs Roland's account, so it is a
-  manual step before release. Result: *not yet run*.
+- **Real login (FR-011), passed on 2026-12-22**: Roland ran `claude -p "say hi"` (Claude Code 2.1.355)
+  with a `claude.ai` login in a throwaway `content` profile and `ANTHROPIC_BASE_URL` exported to a local
+  listener. Claude answered normally, the login kept working, and Claude sent no request to the listener.
+  The listener saw one `GET /` without a login header, sent by Corgi, which contacts new local servers. A
+  first run showed two unidentified 200 responses; that listener named no sender, so the check was
+  repeated with one that does.
 - **Alternatives considered**: `ANTHROPIC_BASE_URL` in `auth_clears`: an exec hook could then no longer
   supply the endpoint (`reservedWrapperVar`), and an override with its own `auth_clears` would lose the
   protection. The provider's default URL as the value: needs a new definition field.

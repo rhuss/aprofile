@@ -7,7 +7,7 @@
 
 ## Compliance Summary
 
-**Overall Score: 100% of the 49 items that can be assessed here, after the fixes below.** FR-011 (check with a real login) is not in the score: it is a manual release gate and still open.
+**Overall Score: 100% of the 49 items that can be assessed here, after the fixes below.** FR-011 (check with a real login) is not in the score: it is a manual release gate. It passed after this review, on 2026-12-22 (research.md R1).
 
 - Functional Requirements: 19/19 (FR-001 to FR-019 and FR-018a, without FR-011)
 - Error Handling: 5/5
@@ -31,7 +31,7 @@ The first pass, by reading, found no deviation. The deep review then reproduced 
 | FR-007, FR-008 empty endpoint entry | harness/definition.go `NeutralizedVars`; launch/plan.go `desiredState` | Compliant |
 | FR-009 note | launch/plan.go `keepHint`; cli/settings.go notes | Compliant (extended: the note also appears after `settings pull`) |
 | FR-010 wrapper launches as before | wrapper/env.go | Compliant |
-| FR-011 check with a real login | manual | Open release gate |
+| FR-011 check with a real login | manual | Passed after this review, 2026-12-22 |
 | FR-012, FR-013 pull ignores placed entries | launch/edit.go `PullViews`, `Restore`; cli/settings.go | Compliant (fixed: extra variable at a feature location, empty list, null `env`) |
 | FR-014 feature originals | launch/edit.go `SetOriginals` | Compliant |
 | FR-015 no difference after `--replace` | layer/settings.go `diffReplace`; layer/treatment.go `dropPlaced` | Compliant (fixed: list order) |
@@ -82,7 +82,7 @@ See the open Minor findings in [review-findings.md](review-findings.md).
 
 ## Conclusion
 
-The code matches the spec in every item that can be checked without a real login. The feature is ready for the next stage. FR-011 must pass before a release.
+The code matches the spec in every item that can be checked without a real login. The feature is ready for the next stage. FR-011 passed afterwards (research.md R1).
 
 ---
 

@@ -190,7 +190,7 @@ rm -rf /tmp/ap010 && ls /tmp/ap010
 
 ## Not covered here
 
-- **A session with a real login and an exported endpoint (FR-011).** It needs a real account. The steps are in `quickstart.md`, section "Before release", and it is still open.
+- **A session with a real login and an exported endpoint (FR-011).** It needs a real account. It passed on 2026-12-22 (`research.md` R1); the steps are in `quickstart.md`, section "Before release".
 - `import cc-deck`, `copy`, history group joins and hook sets with a linked directory. The integration tests cover them.
 
 ## Coverage

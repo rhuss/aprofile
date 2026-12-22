@@ -94,7 +94,7 @@
 - [X] T031 Add one test in `tests/integration/linked_parent_test.go` that runs every command of FR-001 and FR-006 against one linked profile and compares the default setup before and after (SC-001), and one in `tests/integration/sync_idempotent_test.go` for SC-006 over all harnesses and share levels
 - [X] T032 Run `make check`, build for Linux with `GOOS=linux go build ./...`, walk through quickstart.md "By hand" in a temporary home, and record the results in `specs/010-isolation-hardening/research.md`
 
-- [ ] T033 **Release gate, not for the pipeline**: Roland runs the real-login check of quickstart.md "Before release" (FR-011) and the result goes into `specs/010-isolation-hardening/research.md` R1. Implementation leaves this task unchecked
+- [X] T033 **Release gate, not for the pipeline**: Roland runs the real-login check of quickstart.md "Before release" (FR-011) and the result goes into `specs/010-isolation-hardening/research.md` R1. Implementation leaves this task unchecked
 
 ## Dependencies
 
