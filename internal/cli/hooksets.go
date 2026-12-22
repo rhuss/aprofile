@@ -339,6 +339,9 @@ func runHookSetsReapply(cmd *cobra.Command, ref string, dryRun, yes bool) error 
 	if def.Hooks == nil {
 		return fmt.Errorf("harness %q does not support hook sets", def.Name)
 	}
+	if err := a.checkParents(def, p, "hook-sets reapply"); err != nil {
+		return err
+	}
 	lib, _ := a.loadHookLibrary()
 	recPath := a.paths.ManagedHooksPath(h, n)
 	rec, err := hooksets.LoadRecord(recPath)

@@ -201,6 +201,12 @@ func Import(paths *config.Paths, set *harness.Set, store *profile.Store, sourceD
 		} else {
 			act.Status = "import"
 		}
+		if err := checkParents(paths, store, def, pl.profile, exists); err != nil {
+			act.Status = StatusFailed
+			act.Reason = err.Error()
+			res.Actions = append(res.Actions, act)
+			continue
+		}
 		act.ExternalCredentialFiles = externalCredentialFiles(pl.creds, []string{sourceDir, dataDir}, exists, opts)
 
 		if opts.DryRun {
@@ -231,6 +237,19 @@ func Import(paths *config.Paths, set *harness.Set, store *profile.Store, sourceD
 		res.Actions = append(res.Actions, act)
 	}
 	return res, nil
+}
+
+// checkParents refuses a profile whose config dir has a leaking link above one of its
+// entries (spec 010 FR-006), before anything of it is written.
+func checkParents(paths *config.Paths, store *profile.Store, def *harness.Definition, p *profile.Profile, exists bool) error {
+	var stored *profile.Profile // nil: a leftover config dir without a profile
+	if exists {
+		stored = p
+		if old, err := store.Load(p.Harness, p.Name); err == nil {
+			stored = old
+		}
+	}
+	return layer.CheckParents(def, stored, paths.ProfileConfigDir(p.Harness, p.Name), layer.HistoryOf(stored), "import cc-deck")
 }
 
 // importOne writes one profile. applyConfig checks every mixed file of the source

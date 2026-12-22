@@ -604,3 +604,87 @@ func TestImportNoConfigFile(t *testing.T) {
 		t.Fatalf("missing config.yaml should yield no profiles: %v %+v", err, res)
 	}
 }
+
+// Spec 010 scenario 8: a profile whose directories are links to the default setup
+// fails before any write, with every overwrite option and in a dry run, and the
+// other profiles are imported.
+func TestImportLinkedParent(t *testing.T) {
+	const yaml = `profiles:
+  opencode:
+    linked: { auth: { login: true } }
+    second: { auth: { login: true } }
+`
+	for _, tc := range []struct {
+		name   string
+		exists bool
+		opts   importer.Options
+	}{
+		{"new", false, importer.Options{}},
+		{"new dry run", false, importer.Options{DryRun: true}},
+		{"overwrite", true, importer.Options{Overwrite: true}},
+		{"overwrite credentials", true, importer.Options{OverwriteCredentials: true}},
+		{"overwrite credentials dry run", true, importer.Options{OverwriteCredentials: true, DryRun: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, yaml)
+			testutil.SeedDefaults(t, f.home, "opencode")
+			for _, n := range []string{"linked", "second"} {
+				live := filepath.Join(f.sourceData, "profiles", n, "opencode")
+				writeFile(t, filepath.Join(live, "data", "opencode", "auth.json"), `{"from":"cc-deck"}`, 0o600)
+				writeFile(t, filepath.Join(live, "config", "opencode", "opencode.json"), `{"mcp":{"cc":{"type":"local","command":["cc"]}}}`, 0o644)
+			}
+			if tc.exists {
+				if err := f.store.Save(&profile.Profile{Harness: "opencode", Name: "linked", AuthKind: "login", Share: profile.ShareContent}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dir := f.paths.ProfileConfigDir("opencode", "linked")
+			def, _ := f.set.Get("opencode")
+			for _, rel := range []string{"config/opencode", "data/opencode"} {
+				link := filepath.Join(dir, filepath.FromSlash(rel))
+				if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(def.DefaultPath(rel), link); err != nil {
+					t.Fatal(err)
+				}
+			}
+			defaults := func() map[string]string {
+				out := snapshot(t, def.DefaultPath("config/opencode"))
+				for k, v := range snapshot(t, def.DefaultPath("data/opencode")) {
+					out["data/"+k] = v
+				}
+				return out
+			}
+			before, own := defaults(), snapshot(t, f.paths.DataDir)
+
+			res := f.run(t, tc.opts)
+			a := action(t, res, "opencode/linked")
+			want := "profile opencode/linked: config/opencode is a link -> " + def.DefaultPath("config/opencode") + ", so import cc-deck would write outside the profile; nothing changed; "
+			if tc.exists {
+				want += "run: aprofile sync --fix-links"
+			} else {
+				want += "remove the link " + filepath.Join(dir, "config", "opencode") + " by hand (its target is not touched)"
+			}
+			if a.Status != importer.StatusFailed || a.Reason != want {
+				t.Errorf("%s: %s\nwant %s", a.Status, a.Reason, want)
+			}
+			if got := defaults(); !reflect.DeepEqual(got, before) {
+				t.Errorf("the default setup changed: %v", got)
+			}
+			if a := action(t, res, "opencode/second"); a.Status != "import" {
+				t.Errorf("the other profile: %+v", a)
+			}
+			if tc.opts.DryRun {
+				if got := snapshot(t, f.paths.DataDir); !reflect.DeepEqual(got, own) {
+					t.Errorf("the dry run wrote: %v", got)
+				}
+			} else if !f.store.Exists("opencode", "second") {
+				t.Error("the other profile was not imported")
+			}
+			if !tc.exists && f.store.Exists("opencode", "linked") {
+				t.Error("a failed new profile leaves a store file")
+			}
+		})
+	}
+}

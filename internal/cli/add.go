@@ -126,6 +126,9 @@ func runAdd(cmd *cobra.Command, harnessName, name string, f *profileFlags) error
 	if layer.DirExists(configDir) && !f.adopt {
 		return fmt.Errorf("a config dir already exists at %s without a profile; pass --adopt to reuse it", configDir)
 	}
+	if err := a.checkAdopted(def, name, "add"); err != nil {
+		return err
+	}
 	// An adopted config dir may hold history; joining a group then needs the plan,
 	// the confirmation and the set-aside of edit --group (FR-013, FR-014).
 	if layer.DirExists(configDir) && f.group != "" {
@@ -174,6 +177,9 @@ func createProfileFromFlags(a *app, def *harness.Definition, harnessName, name s
 	// FR-002: a wrapper name another profile has is rejected (the ui add path
 	// reaches here without runAdd's early check).
 	if err := checkWrapperClash(a, harnessName, name, ""); err != nil {
+		return err
+	}
+	if err := a.checkAdopted(def, name, "add"); err != nil {
 		return err
 	}
 	p := &profile.Profile{

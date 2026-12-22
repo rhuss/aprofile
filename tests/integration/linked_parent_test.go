@@ -268,3 +268,104 @@ func TestLinkedParentEmptyDefaultSkills(t *testing.T) {
 		assertTreeUnchanged(t, "sync at "+share, before, defaultState(t, e))
 	}
 }
+
+// refusal is the error of every command that writes into one profile.
+func refusal(id, rel, target, command, fix string) string {
+	return "profile " + id + ": " + rel + " is a link -> " + target + ", so " + command + " would write outside the profile; nothing changed; " + fix
+}
+
+const fixLinks = "run: aprofile sync --fix-links"
+
+// Scenario 6, FR-006: commands that write into one profile refuse before any write
+// and any prompt, also under --dry-run, and name the link and the fix.
+func TestLinkedParentCommandsRefuse(t *testing.T) {
+	e := newEnv(t)
+	for _, h := range []string{"opencode", "pi"} {
+		testutil.SeedDefaultsAt(t, e.root, h)
+	}
+	e.run(nil, "group", "create", "pi/team")
+	for _, id := range []string{"opencode/work", "opencode/src", "pi/work", "pi/src"} {
+		e.run(nil, "add", id, "--share", "content")
+	}
+	e.run(nil, "add", "pi/member", "--share", "content", "--group", "team")
+	e.run(nil, "sync")
+	targets := map[string]string{
+		"opencode/work": linkParent(t, e, "opencode", "work", "config/opencode"),
+		"pi/work":       linkParent(t, e, "pi", "work", "agent"),
+		"pi/member":     linkParent(t, e, "pi", "member", "agent"),
+	}
+	rels := map[string]string{"opencode/work": "config/opencode", "pi/work": "agent", "pi/member": "agent"}
+	before, own := defaultState(t, e), treeState(t, filepath.Join(e.root, ".local", "share", "aprofile"))
+	store := treeState(t, filepath.Join(e.root, ".config", "aprofile"))
+	for _, tc := range []struct {
+		id, command string
+		args        []string
+	}{
+		{"opencode/work", "copy", []string{"copy", "opencode/src", "opencode/work", "--overwrite"}},
+		{"opencode/work", "copy", []string{"copy", "pi/src", "opencode/work", "--overwrite", "--yes"}},
+		{"opencode/work", "mcp copy", []string{"mcp", "copy", "opencode/src", "opencode/work", "--overwrite"}},
+		{"pi/work", "edit --group", []string{"edit", "pi/work", "--group", "team"}},
+		{"pi/work", "edit --group", []string{"edit", "pi/work", "--group", "team", "--dry-run"}},
+		{"pi/work", "edit --group", []string{"edit", "pi/work", "--group", "team", "--share", "none", "--yes"}},
+		{"pi/member", "edit --no-group", []string{"edit", "pi/member", "--no-group"}},
+		{"pi/member", "edit --no-group", []string{"edit", "pi/member", "--no-group", "--share", "none", "--yes"}},
+		{"pi/work", "hook-sets reapply", []string{"hook-sets", "reapply", "pi/work"}},
+		{"pi/work", "hook-sets reapply", []string{"hook-sets", "reapply", "pi/work", "--dry-run"}},
+		{"opencode/work", "login", []string{"login", "opencode/work"}},
+	} {
+		out, err := e.tryRun([]string{"PATH=" + loginPath(t, e, "opencode")}, tc.args...)
+		if exitCodeOf(err) != 1 || !strings.Contains(out, refusal(tc.id, rels[tc.id], targets[tc.id], tc.command, fixLinks)) {
+			t.Errorf("%v: exit %d\n%s", tc.args, exitCodeOf(err), out)
+		}
+		what := strings.Join(tc.args, " ")
+		assertTreeUnchanged(t, what, before, defaultState(t, e))
+		assertTreeUnchanged(t, what, own, treeState(t, filepath.Join(e.root, ".local", "share", "aprofile")))
+		assertTreeUnchanged(t, what, store, treeState(t, filepath.Join(e.root, ".config", "aprofile")))
+	}
+	// Other fields of the profile can still be edited.
+	e.run(nil, "edit", "pi/work", "--label", "Work")
+}
+
+// A leftover config dir with a linked parent has no profile sync could repair.
+func TestLinkedParentAdopt(t *testing.T) {
+	e := newEnv(t)
+	testutil.SeedDefaultsAt(t, e.root, "opencode")
+	e.run(nil, "add", "opencode/src", "--share", "content")
+	e.run(nil, "add", "opencode/left", "--share", "content")
+	e.run(nil, "sync")
+	e.run(nil, "remove", "opencode/left")
+	target := linkParent(t, e, "opencode", "left", "config/opencode")
+	link := filepath.Join(e.configDir("opencode", "left"), "config", "opencode")
+	before := defaultState(t, e)
+	byHand := "remove the link " + link + " by hand (its target is not touched)"
+	for _, tc := range []struct {
+		command string
+		args    []string
+	}{
+		{"add", []string{"add", "opencode/left", "--adopt", "--share", "content"}},
+		{"copy", []string{"copy", "opencode/src", "opencode/left", "--adopt"}},
+	} {
+		out, err := e.tryRun(nil, tc.args...)
+		if exitCodeOf(err) != 1 || !strings.Contains(out, refusal("opencode/left", "config/opencode", target, tc.command, byHand)) {
+			t.Errorf("%v: exit %d\n%s", tc.args, exitCodeOf(err), out)
+		}
+		if _, err := os.Stat(e.profileStorePath("opencode", "left")); err == nil {
+			t.Errorf("%v created the profile", tc.args)
+		}
+		assertTreeUnchanged(t, strings.Join(tc.args, " "), before, defaultState(t, e))
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	e.run(nil, "add", "opencode/left", "--adopt", "--share", "content")
+	e.run(nil, "sync")
+	assertTreeUnchanged(t, "adopted", before, defaultState(t, e))
+}
+
+// loginPath is a PATH with a harmless executable named like the harness binary.
+func loginPath(t *testing.T, e *env, binary string) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeExecFile(t, filepath.Join(dir, binary), "#!/bin/sh\necho login ran >&2\n")
+	return dir + ":/usr/bin:/bin"
+}

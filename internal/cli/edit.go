@@ -217,6 +217,17 @@ func applyEditFields(a *app, cmd *cobra.Command, p *profile.Profile, def *harnes
 	shareGiven := changed("share")
 	// --no-group=false is no change (it never leaves the group).
 	groupGiven := changed("group") || (changed("no-group") && f.noGroup)
+	if groupGiven {
+		// Before confirmGroupFirst and changeShare, so a combined --share changes
+		// nothing either (spec 010 FR-006).
+		command := "edit --group"
+		if !changed("group") {
+			command = "edit --no-group"
+		}
+		if err := a.checkParents(def, p, command); err != nil {
+			return err
+		}
+	}
 	if f.dryRun && !shareGiven && !groupGiven {
 		return fmt.Errorf("--dry-run previews a share level or history group change; pass --share (current: %s), --group or --no-group", oldLevel)
 	}

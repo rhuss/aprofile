@@ -192,6 +192,14 @@ func runCopy(cmd *cobra.Command, srcRef, dstRef string, f *copyFlags) (err error
 	if !targetExists && layer.DirExists(dstConfigDir) && !f.adopt {
 		return fmt.Errorf("a config dir already exists at %s without a profile; pass --adopt to reuse it", dstConfigDir)
 	}
+	if targetExists {
+		err = a.checkParents(dstDef, existingTarget, "copy")
+	} else {
+		err = a.checkAdopted(dstDef, dn, "copy")
+	}
+	if err != nil {
+		return err
+	}
 	// FR-002: the target's wrapper name must be its own.
 	if err := checkWrapperClash(a, dh, dn, ""); err != nil {
 		return err

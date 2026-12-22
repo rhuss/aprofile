@@ -61,6 +61,11 @@ func runLogin(cmd *cobra.Command, ref string) error {
 		return fmt.Errorf("profile %s: %s; fix: %s", p.ID(), fi.Message, fi.Fix)
 	}
 
+	// The harness itself writes the login wherever its folder leads.
+	if err := a.checkParents(def, p, "login"); err != nil {
+		return err
+	}
+
 	useHook := def.HookDeclares("login")
 	argv := def.LoginArgv()
 	if !useHook && argv == nil {

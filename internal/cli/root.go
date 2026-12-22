@@ -103,6 +103,18 @@ func Execute() int {
 // groups returns the history group manager (spec 003).
 func (a *app) groups() *history.Manager { return history.NewManager(a.paths, a.set, a.store) }
 
+// checkParents refuses command for a profile whose config dir has a leaking link
+// above one of its entries (spec 010 FR-006): the command would write through it.
+// Commands call it before their first write or prompt, also under --dry-run.
+func (a *app) checkParents(def *harness.Definition, p *profile.Profile, command string) error {
+	return layer.CheckParents(def, p, a.paths.ProfileConfigDir(p.Harness, p.Name), a.prepareOptions(def, p).HistoryMode(), command)
+}
+
+// checkAdopted is checkParents for a config dir without a profile.
+func (a *app) checkAdopted(def *harness.Definition, name, command string) error {
+	return layer.CheckParents(def, nil, a.paths.ProfileConfigDir(def.Name, name), layer.HistoryMode{}, command)
+}
+
 // prepareOptions returns the config-dir preparation options for a profile with
 // its history group store: nil store for an isolated profile, history entries left
 // unchanged for a profile of a group that does not exist (FR-022c).
