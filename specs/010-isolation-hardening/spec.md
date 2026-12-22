@@ -35,8 +35,9 @@ All four gaps were reproduced on 2026-12-22 against the main branch (77ef0db) in
   `removed: env`, and a plain pull lists a placed entry as changed whenever the default setup has
   another value for it. Every run asks, backs up and rewrites the file again.
 
-A **linked parent** is a directory between a profile's config dir and one of its entries that is a
-symbolic link.
+A **linked parent** is a symbolic link between a profile's config dir and at least one classified
+entry below it. It may be a classified entry itself: a linked `data/opencode` is a private entry and
+the parent of `auth.json`.
 
 ## Clarifications
 
@@ -46,8 +47,11 @@ Answered in ship pipeline mode with the recommended option (open to review):
 
 - Q: Does a linked parent change the exit status of `sync`? → A: No; it is a note, like a leaking
   link today. `doctor` reports it as a problem.
-- Q: When does `login` refuse? → A: Whenever the profile has a linked parent, because the harness
-  itself writes the login wherever its folder leads.
+- Q: When do commands that write into one profile refuse? → A: Whenever that profile has a linked
+  parent, wherever it is. One rule is easier to explain than one per entry, and `--fix-links` is one
+  command away. Exceptions: `settings pull` skips the entries below the link, and `edit --share`
+  applies the rest of the change. `login` follows it because the harness itself writes the login wherever its folder
+  leads.
 - Q: Do links in the default setup's own path (a dotfiles repository, for example) count? → A: No;
   only components below the profile's config dir are checked.
 - Q: What if a mode cannot really be tightened, for example on a file system without permissions?
@@ -86,11 +90,18 @@ command that writes into profiles, and compare the default setup byte for byte b
 4. **Given** the repaired profile, **When** `sync` runs again, **Then** it changes nothing.
 5. **Given** that profile, **When** the user runs `doctor` or `show`, **Then** the linked directory
    is reported as a leaking link and not as an unclassified entry to classify.
-6. **Given** that profile, **When** the user runs a command that would have to write below the link
-   (`copy` or `mcp copy` into the profile, joining or leaving a history group, `login`), **Then**
-   the command refuses before it changes anything and names the link and the fix.
+6. **Given** that profile, **When** the user runs `copy` or `mcp copy` into it, joins or leaves a
+   history group, or runs `hook-sets reapply` or `login`, **Then** the command refuses before it
+   changes anything and names the link and the fix.
 7. **Given** other profiles without such a link, **When** `sync` runs, **Then** they are synced as
    usual.
+8. **Given** an OpenCode profile whose `config/opencode` and `data/opencode` are links to the default
+   setup, **When** `import cc-deck` runs with any of its overwrite options, **Then** that profile
+   fails before any write, naming the link and the fix, the default setup's `opencode.json` and
+   `auth.json` are unchanged, and the other profiles are imported.
+9. **Given** a Pi profile with a placed hook-set file whose `agent` was then replaced with a link,
+   **When** `sync --fix-links` runs, **Then** the hook file is placed again in the same run and
+   `doctor` reports no problem for it.
 
 ---
 
@@ -120,7 +131,8 @@ request.
    endpoint is used from the wrapper and, where the folder carries it, from the folder.
 4. **Given** a profile without an endpoint whose own settings file holds a hand-written, non-empty
    endpoint, **When** `sync` runs, **Then** the entry becomes empty, and `sync` prints a note that
-   names the variable (never its value) and the fix `aprofile edit <id> --endpoint <url>`.
+   names the variable (never its value) and the fix `aprofile edit <id> --endpoint <url>`; when a key
+   stays configured, the note also says that it now goes to the default endpoint.
 5. **Given** any profile at share level `all`, **When** `sync` runs, **Then** nothing is written
    into its linked settings file.
 6. **Given** that a profile gains an endpoint later, **When** `sync` runs, **Then** the empty entry
@@ -152,7 +164,8 @@ creates no backup.
    real difference is listed, and after the pull the placed entries are in place.
 4. **Given** a feature entry (spec 006) that replaced a hand-written value, and a default setup with
    another value for it, **When** the user pulls and later disables the feature, **Then** the value
-   the pull brought is restored, as today, and a second pull reports nothing to change.
+   the pull brought is restored, as today, and a second pull reports nothing to change. The same
+   holds for a feature entry that replaced nothing.
 
 ---
 
@@ -195,8 +208,16 @@ others have no access to the three directories, that nothing below them changed,
 - **The config dir itself is a link**: unchanged. Launch settings already refuse it; see
   Assumptions.
 - **The link appears between planning and writing**: the write is refused and reported.
-- **Hook sets** whose location lies below a linked parent are not placed or removed; the profile's
-  hook record stays as it is, so the next `sync` after the repair completes it.
+- **Hook sets** whose location lies below a linked parent are not placed or removed, and the
+  profile's hook record stays as it is. The repair does not count recorded hooks below the link as
+  removed by hand (spec 002 FR-028): it places those of sets that still apply again.
+- **Exec hooks** (`write-config`) are outside programs aprofile cannot guard, so `sync` does not run
+  that operation for a profile with a linked parent, and says so.
+- **A copied gateway setup**: the one-time settings copy can bring a gateway endpoint into a new
+  `content` profile, with or without its key command, while the profile may supply the gateway key
+  itself. `sync` then empties the endpoint and the key stays, so it would go to the default provider. The note says so (FR-009).
+- **One of the three data directories is itself a link**: `sync` leaves its target's mode alone and
+  prints a note.
 - **Share level change with a linked parent**: entries below the link are skipped and reported; the
   rest of the change applies, and `sync --fix-links` completes it.
 - **Links in the default setup's own path** (`~/.config/opencode` kept in a dotfiles repository) are
@@ -221,27 +242,33 @@ others have no access to the three directories, that nothing below them changed,
 
 **Linked parents (amends spec 002 FR-034)**
 
-- **FR-001**: No aprofile command MUST create, change, replace, link, move or remove anything below
+- **FR-001**: aprofile commands MUST NOT create, change, replace, link, move or remove anything below
   a linked parent of a profile. This covers config dir preparation at every share level, share level
   changes, `--relink`, history group joins and leaves, hook sets, launch and feature entries, config
-  patches, MCP and settings writes, copying into a profile, and temporary-file cleanup.
-- **FR-002**: The rule MUST hold at the moment of writing: a step planned before a parent became a
-  link MUST be refused, not carried out through the link.
+  patches, MCP and settings writes, copying into a profile, `import cc-deck`, and temporary-file
+  cleanup. `sync` MUST skip an exec hook's `write-config` operation for such a profile and say so.
+- **FR-002**: The path MUST be checked again immediately before each write. A write planned before a
+  parent became a link MUST be refused and reported as a problem.
 - **FR-003**: `sync` MUST report each linked parent once per profile, as a leaking link, with its
   path, its target and the fix `aprofile sync --fix-links`, and MUST continue with the profile's
   other entries and with other profiles, without changing its exit status. `doctor` MUST report it as a problem and `show` MUST mark
-  it, with the same fix. None of them may suggest classifying it.
+  it, with the same fix. None of them may suggest classifying it, and none may report the entries
+  below it separately, including launch or feature entries that cannot be placed there. A linked
+  parent that is also a private entry gets one report and one repair.
 - **FR-004**: `sync --fix-links` MUST replace a linked parent with a real directory, never touching
-  the link target, MUST prepare the entries below it in the same run as if they were missing, and
-  MUST tell the user that earlier data stays in the link target. `--dry-run` MUST list exactly these
+  the link target, MUST prepare the entries below it in the same run as if they were missing, including the
+  recorded hooks of sets that still apply to the profile, and MUST tell the user that earlier data stays in the link target. `--dry-run` MUST list exactly these
   steps.
 - **FR-005**: A directory the profile links as intended (by its share level or its history group)
   MUST NOT be reported or repaired as a linked parent; entries with a more specific rule below it
   MUST be left alone.
-- **FR-006**: `copy` and `mcp copy` into a profile, and history group joins and leaves, MUST
-  refuse before changing anything when they would have to write below a linked parent; `login` MUST
-  refuse for any linked parent, because the harness writes there itself. The error MUST name the link and the fix. `settings pull` MUST skip an entry below
-  a linked parent and name the fix, as it does for a linked entry.
+- **FR-006**: `copy` and `mcp copy` into a profile, history group joins and leaves, `hook-sets
+  reapply` and `login` MUST refuse before changing anything when the profile has a linked parent.
+  `import cc-deck` MUST fail such a profile before any write to it and continue with the others. The
+  error MUST name the link and the fix. `settings pull` MUST skip an entry below a linked parent and
+  name the fix, as it does for a linked entry. `edit --share` MUST skip and report the entries below
+  it and apply the rest. For a config dir that has no profile yet (`add --adopt`, `copy --adopt`,
+  `import`), the error MUST say to remove the link by hand, because `sync` does not visit it.
 
 **Endpoint (amends spec 005 FR-001 and FR-002)**
 
@@ -254,26 +281,34 @@ others have no access to the three directories, that nothing below them changed,
   never written at share level `all`. They MUST NOT make a folder not self-contained.
 - **FR-009**: When such an entry replaces a non-empty value in the profile's own file, `sync` MUST
   print the spec 005 note, naming the variable but never the value, with the fix
-  `aprofile edit <id> --endpoint <url>`.
-- **FR-010**: Wrapper launches MUST behave as before, except that a hand-written endpoint in the
-  profile's own settings file no longer applies (FR-009).
+  `aprofile edit <id> --endpoint <url>`. When the profile supplies a key or token (from
+  the folder or the wrapper), or the file holds a key command aprofile did not place, the note MUST
+  add that this key now goes to the harness's default endpoint.
+- **FR-010**: Wrapper launches MUST behave as before, with two exceptions: a hand-written endpoint in
+  the profile's own settings file no longer applies (FR-009), and tools started inside a session see
+  the endpoint variable set to empty (Edge Cases).
 - **FR-011**: Before release, the team MUST repeat the listener check with a real interactive login
-  and record the result in the feature's research notes. Automated tests MUST NOT use real
+  and record the result in the feature's research notes. If the token still reaches the exported
+  endpoint or the login stops working, the feature is not released until the spec is revised.
+  Automated tests MUST NOT use real
   credentials.
 
 **Settings pull (amends spec 002 FR-018 and spec 004 FR-010)**
 
 - **FR-012**: `settings pull`, with and without `--replace`, `--dry-run`, `--json` or named keys,
-  MUST decide what differs without the entries recorded as placed by aprofile, on both sides. When
+  MUST decide what differs in a JSON settings file without the entries recorded as placed by
+  aprofile, on both sides. When
   nothing else differs it MUST report nothing to change and MUST NOT prompt, back up or write.
 - **FR-013**: When something else differs, the listed changes MUST NOT include placed entries, and
   after the pull the placed entries MUST hold the profile's values.
-- **FR-014**: For a feature entry with a recorded previous value, the pull MUST compare that
-  previous value with the default setup, so disabling the feature later restores what the pull
-  brought (spec 006 SC-002). Such a difference MUST be listed.
-- **FR-015**: `settings pull`, `show` and `doctor` MUST agree on whether a content profile's settings
-  differ from the default setup, for JSON settings files. An FR-014 difference, which only the pull
-  looks at, is the one exception.
+- **FR-014**: For every feature entry, the pull MUST compare its recorded previous value, or the
+  absence of one, with the default setup, so disabling the feature later leaves what the pull brought
+  (spec 006 SC-002). The rules of the chosen mode apply: a merge keeps a previous value the default
+  setup does not have. Such a difference MUST be listed.
+- **FR-015**: Placed entries MUST NOT make `settings pull`, `show` or `doctor` report a difference,
+  apart from FR-014, which only the pull looks at. After a whole-file `settings pull --replace`,
+  `show` and `doctor` MUST NOT report differing settings. (A plain pull keeps keys only the profile
+  has, which `show` and `doctor` still report, as today.)
 
 **Permissions**
 
@@ -282,17 +317,18 @@ others have no access to the three directories, that nothing below them changed,
   creates them.
 - **FR-017**: `sync` MUST remove the access of group and others from existing ones, MUST report that
   as a change (listed, not made, by `--dry-run`), and MUST NOT add permissions or change the mode of
-  anything below them. It MUST check the result; a mode that is still open, or any failure, MUST be reported as a problem and MUST NOT stop the sync.
+  anything below them. It MUST check the result; a mode that is still open, or any failure, MUST be reported as a problem and MUST NOT stop the sync. A directory that is itself a link is left alone
+  with a note.
 
 **Consistency and documentation**
 
 - **FR-018**: All of this MUST stay idempotent: an unchanged installation yields no writes
   (Constitution Principle II).
 - **FR-018a**: Machine-readable output (`--json`) MUST change only additively.
-- **FR-019**: Specs 002 (FR-018, FR-034), 004 (FR-010) and 005 (FR-001, FR-002) MUST carry amendment
-  notes, and the user documentation MUST describe the endpoint entry with its effect on tools
+- **FR-019**: Specs 002 (FR-018, FR-028, FR-034), 004 (FR-010, FR-020b), 005 (FR-001, FR-002) and
+  006 (the edge case for feature entries that cannot be placed) MUST carry amendment notes, and the user documentation MUST describe the endpoint entry with its effect on tools
   started inside a session, the linked-parent report and repair, the private directories, and the
-  changed pull result.
+  changed pull result. The upgrade note MUST name the copied gateway setup.
 
 ### Key Entities
 
@@ -314,14 +350,16 @@ others have no access to the three directories, that nothing below them changed,
   changes and `doctor` no longer mentions it.
 - **SC-003**: A folder-only session of a login profile with an exported endpoint sends 0 requests to
   that endpoint.
-- **SC-004**: A second `settings pull` in a row, in every mode, reports nothing to change and creates
+- **SC-004**: For JSON settings, a second `settings pull` in a row, in every mode, reports nothing to change and creates
   0 backups.
-- **SC-005**: After `sync`, group and others have no access to the three directories, and no mode
-  below them changed.
+- **SC-005**: After `sync`, group and others have no access to the three directories (except one that
+  is itself a link), and no mode below them changed.
 - **SC-006**: `sync` run twice in a row reports 0 changes the second time for every profile and share
   level.
-- **SC-007**: Every existing test passes, except assertions that encode the behavior changed here
-  (the second pull listing `removed: env`, and lists of the exact neutralizing entries).
+- **SC-007**: Every existing test passes, except assertions that contradict a requirement of this
+  spec; the plan names each one with its requirement. Examples: the second pull listing `removed: env`, lists of the exact neutralizing entries, and reports of a
+  copied or hand-written endpoint as an entry aprofile did not place, and a pull that re-places
+  launch entries although only placed entries differ.
 
 ## Assumptions
 
