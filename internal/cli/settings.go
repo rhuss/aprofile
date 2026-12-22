@@ -188,10 +188,13 @@ func runSettingsPull(cmd *cobra.Command, ref string, keys []string, f *settingsP
 		}
 		var started []string
 		applied, _, pullErr = layer.Apply(steps, layer.ApplyOptions{Root: configDir, Yes: true, Backup: func(paths []string) (string, error) {
-			// The steps before this one took their time; an entry in a directory one of
-			// them replaced is the pull's own.
-			replaced := slices.ContainsFunc(started, func(dir string) bool { return layer.Below(paths[0], filepath.ToSlash(dir)) })
-			if !replaced && !pull.unchanged(paths...) {
+			// The steps before this one took their time. An entry in a directory one of
+			// them replaced, or a directory that holds an entry one of them wrote, was
+			// changed by the pull itself.
+			own := slices.ContainsFunc(started, func(other string) bool {
+				return layer.Below(paths[0], filepath.ToSlash(other)) || layer.Below(other, filepath.ToSlash(paths[0]))
+			})
+			if !own && !pull.unchanged(paths...) {
 				return "", fmt.Errorf("it changed while the pull ran; run the command again")
 			}
 			started = append(started, paths...)

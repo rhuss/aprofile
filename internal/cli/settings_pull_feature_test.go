@@ -381,19 +381,75 @@ func TestHookSetsReapplyStopsWhenFileChanged(t *testing.T) {
 	mustCLI(t, "sync")
 	settings := filepath.Join(paths.ProfileConfigDir("claude", "work"), "settings.json")
 	testutil.WriteFile(t, settings, `{"hooks":{}}`) // the hook was removed by hand
-	const saved = `{"hooks":{},"permissions":{"allow":["granted"]}}`
-	beforeReapply = func() { testutil.WriteFile(t, settings, saved) }
 	t.Cleanup(func() { beforeReapply = nil })
-	if out, err := runCLI(t, "hook-sets", "reapply", "claude/work", "--yes"); err == nil || !strings.Contains(err.Error(), "changed while the command waited") {
-		t.Errorf("got %v\n%s", err, out)
-	}
-	if got := readOrEmpty(t, settings); got != saved {
-		t.Errorf("the file changed: %s", got)
+	for _, stage := range []string{"confirmed", "backed up"} {
+		saved := `{"hooks":{},"permissions":{"allow":["granted","` + stage + `"]}}`
+		beforeReapply = func(at string) {
+			if at == stage {
+				testutil.WriteFile(t, settings, saved)
+			}
+		}
+		if out, err := runCLI(t, "hook-sets", "reapply", "claude/work", "--yes"); err == nil || !strings.Contains(err.Error(), "changed while the command waited") {
+			t.Errorf("%s: got %v\n%s", stage, err, out)
+		}
+		if got := readOrEmpty(t, settings); got != saved {
+			t.Errorf("%s: the file changed: %s", stage, got)
+		}
 	}
 	beforeReapply = nil
 	mustCLI(t, "hook-sets", "reapply", "claude/work", "--yes")
 	if got := readOrEmpty(t, settings); !strings.Contains(got, "granted") || !strings.Contains(got, "base-hook") {
 		t.Errorf("after a second run: %s", got)
+	}
+}
+
+// The files form replaces a diverged file by its link: the plan does not show the
+// file's content, so an edit after the backup must stop the command as well.
+func TestHookSetsReapplyKeepsFileEditedAfterBackup(t *testing.T) {
+	h := testutil.HermeticHome(t)
+	paths, err := config.ResolvePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.WriteFile(t, filepath.Join(paths.HooksDir(), "ext.yaml"), "name: ext\nbodies:\n  pi:\n    files: [mine.ts]\n")
+	testutil.WriteFile(t, filepath.Join(paths.HooksDir(), "files", "ext", "mine.ts"), "library")
+	testutil.SeedDefaults(t, h, "pi")
+	mustCLI(t, "add", "pi/work", "--share", "content", "--hook-sets", "ext")
+	mustCLI(t, "sync")
+	hook := filepath.Join(paths.ProfileConfigDir("pi", "work"), "agent", "extensions", "mine.ts")
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WriteFile(t, hook, "edited by hand")
+	beforeReapply = func(at string) {
+		if at == "backed up" {
+			testutil.WriteFile(t, hook, "edited after the backup")
+		}
+	}
+	t.Cleanup(func() { beforeReapply = nil })
+	if out, err := runCLI(t, "hook-sets", "reapply", "pi/work", "--yes"); err == nil || !strings.Contains(err.Error(), "changed while the command waited") {
+		t.Errorf("got %v\n%s", err, out)
+	}
+	if got := readOrEmpty(t, hook); got != "edited after the backup" {
+		t.Errorf("the edit is lost: %q", got)
+	}
+}
+
+// A nested settings entry listed before its directory: the pull's own write to it is
+// no foreign change of the directory.
+func TestSettingsPullNestedEntryBeforeDirectory(t *testing.T) {
+	h := testutil.HermeticHome(t)
+	testutil.WriteFile(t, filepath.Join(h.ConfigHome, "aprofile", "harnesses.d", "tx.yaml"),
+		"name: tx\nbinary: tx\nwrapper_prefix: tx\nconfig_env:\n  TX_DIR: \".\"\ndefault_config_location: \"~/.tx\"\n"+
+			"classification:\n  - { entry: cfg/launch.json, layer: settings }\n  - { entry: cfg/, layer: settings }\n")
+	theirs := filepath.Join(h.Root, ".tx", "cfg", "launch.json")
+	testutil.WriteFile(t, theirs, `{"a":1}`)
+	mustCLI(t, "add", "tx/work", "--share", "content")
+	mustCLI(t, "sync")
+	testutil.WriteFile(t, theirs, `{"a":2}`)
+	mustCLI(t, "settings", "pull", "tx/work", "--replace", "--yes")
+	if out := mustCLI(t, "settings", "pull", "tx/work", "--replace", "--yes"); !strings.Contains(out, "nothing to change") {
+		t.Errorf("a second pull has nothing to do:\n%s", out)
 	}
 }
 

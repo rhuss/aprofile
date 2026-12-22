@@ -3,6 +3,7 @@ package hooksets
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -761,7 +762,8 @@ func PreviewAfter(def *harness.Definition, p *profile.Profile, lib map[string]*S
 		s.Path = filepath.Join(scratch, r)
 		sim = append(sim, s)
 	}
-	if _, _, err := layer.Apply(sim, layer.ApplyOptions{Root: scratch, Yes: true, Backup: func([]string) (string, error) { return "(preview)", nil }}); err != nil {
+	var leftover *layer.CleanupError // an old copy that stays in the scratch dir is no matter
+	if _, _, err := layer.Apply(sim, layer.ApplyOptions{Root: scratch, Yes: true, Backup: func([]string) (string, error) { return "(preview)", nil }}); err != nil && !errors.As(err, &leftover) {
 		return nil, fmt.Errorf("preview hook location: %w", err)
 	}
 	hp, err := PlanHooks(def, p, lib, rec, scratch, PlanOptions{Repaired: layer.RepairedDirs(levelSteps)})

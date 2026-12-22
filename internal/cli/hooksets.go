@@ -317,8 +317,9 @@ func newHookSetsReapplyCmd() *cobra.Command {
 	return cmd
 }
 
-// beforeReapply is a test hook called after the confirmation and the backup.
-var beforeReapply func()
+// beforeReapply is a test hook called after the confirmation ("confirmed") and after
+// the backup ("backed up").
+var beforeReapply func(stage string)
 
 func runHookSetsReapply(cmd *cobra.Command, ref string, dryRun, yes bool) error {
 	a, err := newApp(cmd)
@@ -392,12 +393,26 @@ func runHookSetsReapply(cmd *cobra.Command, ref string, dryRun, yes bool) error 
 		return err
 	}
 	var touched []string
-	seen := map[string]bool{}
+	states := map[string]string{} // by path, before the backup
 	for _, s := range hp.Steps {
-		if !seen[s.Path] {
-			seen[s.Path] = true
+		if _, seen := states[s.Path]; !seen {
 			touched = append(touched, s.Path)
 		}
+		if states[s.Path], err = treeState(s.Path); err != nil {
+			return err
+		}
+	}
+	// The steps carry the whole new content of the hook file, which can hold other
+	// settings, and replace files edited by hand: what was written there while the
+	// prompt was open must be in the plan, and nothing may be written during the backup.
+	changed := fmt.Errorf("profile %s: its hooks or the file that holds them changed while the command waited; run the command again (nothing changed)", p.ID())
+	if beforeReapply != nil {
+		beforeReapply("confirmed")
+	}
+	if now, err := plan(); err != nil {
+		return err
+	} else if !reflect.DeepEqual(now.Steps, hp.Steps) {
+		return changed
 	}
 	backup, err := backupPaths(a.paths, h, n, touched, time.Now())
 	if err != nil {
@@ -407,15 +422,12 @@ func runHookSetsReapply(cmd *cobra.Command, ref string, dryRun, yes bool) error 
 		fmt.Fprintf(a.out, "  backed up to %s\n", backup)
 	}
 	if beforeReapply != nil {
-		beforeReapply()
+		beforeReapply("backed up")
 	}
-	// The steps carry the whole new content of the hook file, which can hold other
-	// settings: what the harness wrote there while the prompt was open or
-	// the backup ran would be reverted.
-	if now, err := plan(); err != nil {
-		return err
-	} else if !reflect.DeepEqual(now.Steps, hp.Steps) {
-		return fmt.Errorf("profile %s: its hooks or the file that holds them changed while the command waited; run the command again (nothing changed)", p.ID())
+	for path, was := range states {
+		if now, err := treeState(path); err != nil || now != was {
+			return changed
+		}
 	}
 	if err := a.ensurePrivate(p); err != nil {
 		return err
