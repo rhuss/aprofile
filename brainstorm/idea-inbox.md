@@ -292,3 +292,21 @@ Out-of-scope ideas captured from reviews and conversations, waiting for a brains
 - **Summary**: OpenCode keeps sessions in one SQLite database (data/opencode), so history groups cannot relink or merge its conversations the way they do for Claude Code, Codex and Pi. One-profile-per-model setups therefore fragment OpenCode sessions. A group would share the data dir across profiles (excluding data/opencode/auth.json, a credentials entry) and needs a story for two standalone servers writing one database.
 
 > Filed while restructuring the EnMaaS profiles to one profile per model; the design accepted the split for now.
+
+### repair-preview-as-one-type
+
+- **Source**: deep-review
+- **Date**: 2026-12-22
+- **Reference**: 010-isolation-hardening
+- **Summary**: The dry-run view of a repaired directory travels as two fields, `Repaired` and `Projected`, through three option structs (config patches, launch planner, wrapper renderer). They are only correct together.
+
+> A caller that sets one and not the other gets a preview that differs from the real run, without an error. Bundle both in one `layer` type when another consumer appears.
+
+### test-hook-for-late-link-checks
+
+- **Source**: deep-review
+- **Date**: 2026-12-22
+- **Reference**: 010-isolation-hardening
+- **Summary**: Four late link checks (temp file restore and removal, config patch write, launch entry write) can be removed without a failing test, because earlier checks in the same function cover everything except the short window right before the write.
+
+> Only a test hook between the two checks could reach them. Worth it if one of these functions grows.

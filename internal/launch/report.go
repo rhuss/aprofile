@@ -84,6 +84,13 @@ func (w WrapperOnly) SettingName() string {
 	return w.Setting
 }
 
+// BelowLeakingLink reports whether the setting stays with the wrapper because the
+// settings file lies below a leaking link. The link is reported as a whole, so show
+// and doctor do not list such settings one by one (spec 010 FR-003).
+func (w WrapperOnly) BelowLeakingLink() bool {
+	return strings.HasPrefix(string(w.Reason), string(ReasonLinkedDir))
+}
+
 // ReasonText explains why a setting is wrapper-only (FR-020).
 func ReasonText(r Reason, p *profile.Profile, def *harness.Definition) string {
 	file := "the settings file"
@@ -93,6 +100,9 @@ func ReasonText(r Reason, p *profile.Profile, def *harness.Definition) string {
 		} else if def.FolderLaunch.KeyCommand != nil {
 			file = def.FolderLaunch.KeyCommand.File()
 		}
+	}
+	if dir, ok := strings.CutPrefix(string(r), string(ReasonLinkedDir)); ok {
+		return fmt.Sprintf("directory %s is a link, so %s is not the profile's own; run: aprofile sync --fix-links", dir, file)
 	}
 	switch r {
 	case ReasonReferenceValue:

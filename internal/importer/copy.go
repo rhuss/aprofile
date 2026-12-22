@@ -5,6 +5,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/rhuss/aprofile/internal/layer"
 )
 
 // copier copies a file or a directory tree verbatim. It follows symlinks (a cc-deck
@@ -16,7 +18,18 @@ import (
 // are kept. Warnings name paths only, never file contents.
 type copier struct {
 	private bool
-	warn    func(string)
+	// root is the profile config dir dst lies in: nothing below a link there is
+	// written or removed (spec 010 FR-002). Empty for a target outside config dirs.
+	root string
+	warn func(string)
+}
+
+// check refuses a dst below a link of the config dir it lies in.
+func (c copier) check(dst string) error {
+	if c.root == "" {
+		return nil
+	}
+	return layer.CheckPath(c.root, dst)
 }
 
 func (c copier) warnf(format string, args ...any) {
@@ -36,6 +49,9 @@ func (c copier) copy(src, dst string) error {
 		return err
 	}
 	if fi.IsDir() {
+		if err := c.check(dst); err != nil {
+			return err
+		}
 		if err := os.RemoveAll(dst); err != nil {
 			return err
 		}
@@ -65,6 +81,9 @@ func (c copier) tree(src, dst string, seen map[string]bool) error {
 
 	fi, err := os.Stat(src)
 	if err != nil {
+		return err
+	}
+	if err := c.check(dst); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(dst, c.dirMode(fi.Mode())); err != nil {
@@ -126,6 +145,9 @@ func (c copier) file(src, dst string, mode os.FileMode) error {
 	parentMode := os.FileMode(0o755)
 	if c.private {
 		parentMode = 0o700
+	}
+	if err := c.check(dst); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(dir, parentMode); err != nil {
 		return err

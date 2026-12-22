@@ -227,7 +227,7 @@ func mergeValue(path string, pv, dv any, changed *[]string) any {
 			*changed = append(*changed, path)
 			return dv
 		}
-		out := append([]any(nil), p...)
+		out := append([]any{}, p...) // never nil: an empty list stays a list
 		for _, item := range d {
 			if !containsJSON(out, item) {
 				out = append(out, item)
@@ -270,15 +270,21 @@ func diffReplace(path string, pv, dv any, removed, changed *[]string) {
 			*changed = append(*changed, path)
 			return
 		}
+		listed := false
 		for _, item := range p {
 			if !containsJSON(d, item) {
 				*removed = append(*removed, path+"["+itemLabel(item)+"]")
+				listed = true
 			}
 		}
 		for _, item := range d {
 			if !containsJSON(p, item) {
 				*changed = append(*changed, path+"["+itemLabel(item)+"]")
+				listed = true
 			}
+		}
+		if !listed && canonical(p) != canonical(d) {
+			*changed = append(*changed, path) // the same items in another order or number
 		}
 	default:
 		if canonical(pv) != canonical(dv) {

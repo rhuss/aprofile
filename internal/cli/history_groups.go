@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rhuss/aprofile/internal/config"
 	"github.com/rhuss/aprofile/internal/harness"
 	"github.com/rhuss/aprofile/internal/history"
 	"github.com/rhuss/aprofile/internal/layer"
@@ -73,6 +74,9 @@ func (a *app) joinNewProfile(def *harness.Definition, p *profile.Profile) error 
 		return groupExitErr(err)
 	}
 	configDir := a.paths.ProfileConfigDir(p.Harness, p.Name)
+	if err := a.ensurePrivate(p); err != nil {
+		return err
+	}
 	if _, err := layer.PrepareConfigDirWith(def, p, configDir, layer.PrepareOptions{HistoryStore: st, ExplicitJoin: true}); err != nil {
 		return fmt.Errorf("prepare config dir of %s: %w", p.ID(), err)
 	}
@@ -227,7 +231,16 @@ func (a *app) changeGroup(cmd *cobra.Command, p *profile.Profile, def *harness.D
 			return false, err
 		}
 	}
-	applied, _, err := layer.Apply(steps, layer.ApplyOptions{Yes: true,
+	// p is a member of the target group here, or leaves one whose store exists.
+	if err := a.ensurePrivate(p); err != nil {
+		return false, err
+	}
+	if history.NeedsConfirmation(steps) {
+		if err := config.EnsurePrivateDir(a.paths.SetAsidesDir()); err != nil {
+			return false, err
+		}
+	}
+	applied, _, err := layer.Apply(steps, layer.ApplyOptions{Root: configDir, Yes: true,
 		SetAsideManifest: history.ManifestWriter(setAside, p.ID(), to, now)})
 	if err != nil {
 		// Report item by item what was applied before the failure (FR-014).

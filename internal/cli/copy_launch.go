@@ -65,7 +65,7 @@ func (s *copyLaunchSource) markKeys(rel string, keys []string) {
 // (restored bytes for regular source files that exist and are copied) and
 // marking every file it writes as replaced.
 func (s *copyLaunchSource) copyTree(srcDir, dstDir, rel string) error {
-	return copyTreeWith(srcDir, dstDir, rel, func(r string) ([]byte, error) { return s.read(srcDir, r) }, s.markFile)
+	return copyTreeWith(dstDir, srcDir, dstDir, rel, func(r string) ([]byte, error) { return s.read(srcDir, r) }, s.markFile)
 }
 
 // forgetReplaced drops the record entries of what the copy replaced in the

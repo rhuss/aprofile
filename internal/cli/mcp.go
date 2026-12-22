@@ -128,7 +128,8 @@ func runMCPCopy(cmd *cobra.Command, fromRef, toRef string, names []string, overw
 	if _, err := a.store.Load(fh, fn); err != nil {
 		return err
 	}
-	if _, err := a.store.Load(th, tn); err != nil {
+	target, err := a.store.Load(th, tn)
+	if err != nil {
 		return err
 	}
 	fromDef, ok := a.set.Get(fh)
@@ -143,6 +144,9 @@ func runMCPCopy(cmd *cobra.Command, fromRef, toRef string, names []string, overw
 		return fmt.Errorf("source harness %q has no MCP support", fh)
 	}
 
+	if err := a.checkParents(toDef, target, "mcp copy"); err != nil {
+		return err
+	}
 	servers, err := readMCPServers(a, fromDef, fh, fn)
 	if err != nil {
 		return err

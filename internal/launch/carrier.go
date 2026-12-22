@@ -28,6 +28,9 @@ const (
 	ReasonAuthKind Reason = "auth-kind"
 	// ReasonShareAll: the settings file is linked to the default setup (FR-008).
 	ReasonShareAll Reason = "share-all"
+	// ReasonLinkedDir, followed by the directory: the settings file lies below a
+	// leaking link (spec 010), which sync --fix-links repairs.
+	ReasonLinkedDir Reason = "linked-dir:"
 	// ReasonNoProvider: the provider-auth selector names no provider defined in the
 	// file, or the file is absent (FR-009).
 	ReasonNoProvider Reason = "no-provider"
@@ -168,7 +171,17 @@ func envCarrier(p *profile.Profile, def *harness.Definition, doc Doc) Reason {
 	if def.FolderLaunch == nil || def.FolderLaunch.Env == "" {
 		return ReasonNoSupport
 	}
-	if linked(p, def, doc, def.FolderLaunch.EnvFile()) {
+	return linkedReason(p, def, doc, def.FolderLaunch.EnvFile())
+}
+
+// linkedReason returns why a folder_launch file cannot carry settings because of a
+// link: a leaking directory above it, or the default setup's file (linked); "" when
+// it is the profile's own.
+func linkedReason(p *profile.Profile, def *harness.Definition, doc Doc, file string) Reason {
+	if dir := doc.Files[file].leakingDir(p, def); dir != "" {
+		return ReasonLinkedDir + Reason(dir)
+	}
+	if linked(p, def, doc, file) {
 		return ReasonShareAll
 	}
 	return ""
@@ -255,8 +268,8 @@ func ownLaunchVar(vars []Setting, name string) bool {
 func keyLocationReason(p *profile.Profile, def *harness.Definition, doc Doc) Reason {
 	kc := def.FolderLaunch.KeyCommand
 	file := kc.File()
-	if linked(p, def, doc, file) {
-		return ReasonShareAll
+	if r := linkedReason(p, def, doc, file); r != "" {
+		return r
 	}
 	if kc.Form != harness.KeyFormProviderAuth {
 		return ""

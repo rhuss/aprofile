@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -108,9 +109,9 @@ func entryFor(steps []layer.Step, entry string) []layer.Step {
 	return out
 }
 
-func apply(t *testing.T, steps []layer.Step, yes bool) []layer.Step {
+func apply(t *testing.T, steps []layer.Step, dir string, yes bool) []layer.Step {
 	t.Helper()
-	applied, _, err := layer.Apply(steps, layer.ApplyOptions{Yes: yes, Backup: func(paths []string) (string, error) {
+	applied, _, err := layer.Apply(steps, layer.ApplyOptions{Root: dir, Yes: yes, Backup: func(paths []string) (string, error) {
 		return "backup-dir", nil
 	}})
 	if err != nil {
@@ -170,7 +171,7 @@ func TestPlanFreshPerLevel(t *testing.T) {
 			if s := has(steps, layer.StepLink, "NOTES.md"); s != nil && s.Source != filepath.Join(h.Root, ".toy", "NOTES.md") {
 				t.Errorf("link source = %q", s.Source)
 			}
-			apply(t, steps, false)
+			apply(t, steps, dir, false)
 
 			// Idempotent: a second plan only reports.
 			again, err := layer.Plan(def, c.level, h.Root, dir)
@@ -207,7 +208,7 @@ func TestPlanContentCopyExcludesHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	apply(t, steps, false)
+	apply(t, steps, dir, false)
 	var m map[string]any
 	data, _ := os.ReadFile(filepath.Join(dir, "settings.json"))
 	if err := json.Unmarshal(data, &m); err != nil {
@@ -232,7 +233,7 @@ func TestPlanNoneSeedsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	apply(t, steps, false)
+	apply(t, steps, dir, false)
 	data, _ := os.ReadFile(filepath.Join(dir, "state.json"))
 	if strings.TrimSpace(string(data)) != "{}" {
 		t.Errorf("mixed file at none must start minimal, got %s", data)
@@ -283,7 +284,7 @@ func TestPlanTransitions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		apply(t, steps, false)
+		apply(t, steps, dir, false)
 		return def, h.Root, dir
 	}
 
@@ -349,7 +350,7 @@ func TestPlanTransitions(t *testing.T) {
 		if r := has(steps, layer.StepReplaceWithLink, "plugins"); r == nil || r.Confirm {
 			t.Errorf("an empty own plugin store dir becomes the link: %v", kinds(entryFor(steps, "plugins")))
 		}
-		apply(t, steps, false)
+		apply(t, steps, dir, false)
 		if fi, _ := os.Lstat(filepath.Join(dir, "plugins")); fi.Mode()&os.ModeSymlink == 0 {
 			t.Error("plugins should now be linked")
 		}
@@ -369,7 +370,7 @@ func TestPlanTransitions(t *testing.T) {
 			t.Fatalf("own settings are replaced by a link only with confirmation: %v", kinds(steps))
 		}
 		// Safe mode (sync) skips it; confirmed apply backs up first.
-		_, skipped, err := layer.Apply(steps, layer.ApplyOptions{Safe: true})
+		_, skipped, err := layer.Apply(steps, layer.ApplyOptions{Root: dir, Safe: true})
 		if err != nil || len(skipped) != 1 {
 			t.Fatalf("safe apply should skip exactly the confirm step: skipped=%v err=%v", kinds(skipped), err)
 		}
@@ -377,7 +378,7 @@ func TestPlanTransitions(t *testing.T) {
 			t.Error("safe mode must not replace profile data")
 		}
 		var backedUp []string
-		applied, _, err := layer.Apply(steps, layer.ApplyOptions{Yes: true, Backup: func(p []string) (string, error) {
+		applied, _, err := layer.Apply(steps, layer.ApplyOptions{Root: dir, Yes: true, Backup: func(p []string) (string, error) {
 			backedUp = append(backedUp, p...)
 			return "b", nil
 		}})
@@ -451,7 +452,7 @@ func TestPlanCurrentStates(t *testing.T) {
 	if fl == nil || !strings.Contains(fl.Note, "earlier data stays in the default setup") {
 		t.Fatalf("fix-link step with FR-034 message expected: %+v", fl)
 	}
-	apply(t, fixed, false)
+	apply(t, fixed, dir, false)
 	if fi, err := os.Lstat(filepath.Join(dir, "history.jsonl")); err != nil || fi.Mode()&os.ModeSymlink != 0 {
 		t.Error("history.jsonl should now be a real empty file")
 	}
@@ -483,7 +484,7 @@ func TestPlanHookLocationEntry(t *testing.T) {
 	if has(steps, layer.StepLink, "ext") == nil {
 		t.Fatalf("the hook directory is linked at all: %v", kinds(steps))
 	}
-	apply(t, steps, false)
+	apply(t, steps, dir, false)
 	steps, err = layer.Plan(def, profile.ShareContent, h.Root, dir)
 	if err != nil {
 		t.Fatal(err)
@@ -529,17 +530,17 @@ func TestApplyDryRunAndSafety(t *testing.T) {
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Error("dry run must write nothing")
 	}
-	apply(t, steps, false)
+	apply(t, steps, dir, false)
 	// Moving to none unlinks; the default setup's files stay.
 	steps, _ = layer.Plan(def, profile.ShareNone, h.Root, dir)
-	apply(t, steps, false)
+	apply(t, steps, dir, false)
 	for _, e := range []string{"NOTES.md", "skills/a/SKILL.md", "settings.json", "plugins/installed.json"} {
 		if _, err := os.Stat(filepath.Join(h.Root, ".toy", e)); err != nil {
 			t.Errorf("default setup entry %s must survive: %v", e, err)
 		}
 	}
 	// A confirm step without a backup function is refused.
-	_, _, err = layer.Apply([]layer.Step{{Kind: layer.StepReplaceWithLink, Path: filepath.Join(dir, "x"), Confirm: true}}, layer.ApplyOptions{Yes: true})
+	_, _, err = layer.Apply([]layer.Step{{Kind: layer.StepReplaceWithLink, Path: filepath.Join(dir, "x"), Confirm: true}}, layer.ApplyOptions{Root: dir, Yes: true})
 	if err == nil {
 		t.Error("replacing data without a backup must fail")
 	}
@@ -644,7 +645,7 @@ func TestPlanModesAndSecrets(t *testing.T) {
 	if !warn {
 		t.Errorf("copy-once warns per secret-looking key: %v", kinds(steps))
 	}
-	apply(t, steps, false)
+	apply(t, steps, dir, false)
 	for name, want := range map[string]os.FileMode{"settings.json": 0o600, "state.json": 0o600} {
 		fi, err := os.Stat(filepath.Join(dir, name))
 		if err != nil || fi.Mode().Perm() != want {
@@ -775,7 +776,7 @@ func TestPlanHistoryMember(t *testing.T) {
 		if has(steps, layer.StepMkdir, "logs") == nil {
 			t.Errorf("logs: want private mkdir, got %v", kinds(steps))
 		}
-		apply(t, steps, false)
+		apply(t, steps, dir, false)
 		for _, e := range []string{"history.jsonl", "sessions", "todos"} {
 			target, err := os.Readlink(filepath.Join(dir, e))
 			if err != nil || target != work.EntryPath(e) {
@@ -937,5 +938,255 @@ func TestPlanHistoryMemberOtherLeakUnchanged(t *testing.T) {
 	steps, _ := layer.PlanWith(def, profile.ShareAll, h.Root, dir, histOpts(work, false))
 	if has(steps, layer.StepFixLink, "logs") != nil {
 		t.Error("a leak outside the store must only be reported without --fix-links")
+	}
+}
+
+// Spec 010 DD 2: linked parents.
+
+// planNested plans the nested definition with its default setup (conf/app/skills,
+// skills with own.json) for a profile dir.
+func planNested(t *testing.T, def *harness.Definition, home, dir string, opts layer.PlanOptions) []layer.Step {
+	t.Helper()
+	steps, err := layer.PlanWith(def, profile.ShareContent, home, dir, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return steps
+}
+
+func seedNestedDefault(t *testing.T, home string) string {
+	t.Helper()
+	d := filepath.Join(home, ".nest")
+	testutil.WriteFile(t, filepath.Join(d, "conf", "app", "skills", "a", "SKILL.md"), "# a\n")
+	testutil.WriteFile(t, filepath.Join(d, "skills", "own.json"), "{}")
+	testutil.WriteFile(t, filepath.Join(d, "data", "auth.json"), "{}")
+	return d
+}
+
+// below returns the steps on entries strictly below dir.
+func below(steps []layer.Step, dir string) []layer.Step {
+	var out []layer.Step
+	for _, s := range steps {
+		if strings.HasPrefix(s.Entry, dir+"/") {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func TestPlanLinkedParentReportsOnce(t *testing.T) {
+	def := loadToy(t, nestedDef)
+	home := t.TempDir()
+	d := seedNestedDefault(t, home)
+	for _, rel := range []string{"conf", "conf/app", "data"} {
+		for _, relink := range []bool{false, true} {
+			dir := t.TempDir()
+			target := filepath.Join(d, filepath.FromSlash(rel))
+			symlinkAt(t, target, filepath.Join(dir, filepath.FromSlash(rel)))
+			steps := planNested(t, def, home, dir, layer.PlanOptions{Relink: relink})
+			got := entryFor(steps, rel)
+			want := "leaking-link: " + rel + " is a link -> " + target + ", so everything below it belongs to another place; nothing below it was changed; run: aprofile sync --fix-links"
+			if len(got) != 1 || got[0].Kind != layer.StepReport || got[0].Note != want {
+				t.Errorf("%s: want one leaking-link report, got %+v", rel, got)
+			}
+			if b := below(steps, rel); len(b) != 0 {
+				t.Errorf("%s: steps below the link: %v", rel, kinds(b))
+			}
+			if has(steps, layer.StepLink, "skills") == nil {
+				t.Errorf("%s: the other entries are planned: %v", rel, kinds(steps))
+			}
+		}
+	}
+}
+
+func TestPlanLinkedParentFix(t *testing.T) {
+	def := loadToy(t, nestedDef)
+	home := t.TempDir()
+	d := seedNestedDefault(t, home)
+	dir := t.TempDir()
+	symlinkAt(t, filepath.Join(d, "conf"), filepath.Join(dir, "conf"))
+	symlinkAt(t, filepath.Join(d, "gone"), filepath.Join(dir, "data")) // dangling
+	before := entryStates(t, d)
+	steps := planNested(t, def, home, dir, layer.PlanOptions{FixLinks: true})
+	if len(steps) < 2 || steps[0].Kind != layer.StepFixLink || steps[0].Entry != "conf" || !steps[0].IsDir ||
+		steps[1].Kind != layer.StepFixLink || steps[1].Entry != "data" || steps[0].Source != filepath.Join(d, "conf") {
+		t.Fatalf("the repairs come first: %v", kinds(steps))
+	}
+	if !strings.Contains(steps[0].Note, "the link target is unchanged") || !strings.Contains(steps[0].Note, "logins included") {
+		t.Errorf("note: %s", steps[0].Note)
+	}
+	if has(steps, layer.StepLink, "conf/app/skills") == nil {
+		t.Errorf("the entries below are planned as missing: %v", kinds(steps))
+	}
+	if n := len(entryFor(steps, "data")); n != 1 {
+		t.Errorf("a private entry that is a parent gets one repair: %v", kinds(entryFor(steps, "data")))
+	}
+	apply(t, steps, dir, false)
+	assertSameStates(t, before, entryStates(t, d))
+	if fi, err := os.Lstat(filepath.Join(dir, "data")); err != nil || !fi.IsDir() {
+		t.Errorf("data: %v %v", fi, err)
+	}
+	if again := planNested(t, def, home, dir, layer.PlanOptions{FixLinks: true}); len(again) != 0 {
+		t.Errorf("a second plan is empty: %v", kinds(again))
+	}
+}
+
+// A rule nested below a directory the profile links on purpose is left alone: when
+// the link exists, when the same plan creates it (whatever the rule order), and with
+// a mixed nested rule that would be seeded.
+func TestPlanNestedBelowIntendedLink(t *testing.T) {
+	const rules = `  - { entry: "skills/", layer: content }
+  - { entry: "skills/own.json", layer: owned }
+  - { entry: "skills/state/", layer: state }
+  - { entry: "skills/mix.json", layer: mixed, keys: { a: owned } }
+`
+	reversed := `  - { entry: "skills/mix.json", layer: mixed, keys: { a: owned } }
+  - { entry: "skills/state/", layer: state }
+  - { entry: "skills/own.json", layer: owned }
+  - { entry: "skills/", layer: content }
+`
+	head := nestedDef[:strings.Index(nestedDef, "  - { entry: \"data/auth.json\"")]
+	for name, body := range map[string]string{"parent first": rules, "parent last": reversed} {
+		def := loadToy(t, head+body)
+		home := t.TempDir()
+		d := filepath.Join(home, ".nest")
+		testutil.WriteFile(t, filepath.Join(d, "skills", "a", "SKILL.md"), "# a\n")
+		before := entryStates(t, d)
+		dir := t.TempDir()
+		steps := planNested(t, def, home, dir, layer.PlanOptions{FixLinks: true})
+		if got := kinds(steps); strings.Join(got, ",") != "link skills" {
+			t.Errorf("%s: fresh profile: %v", name, got)
+		}
+		apply(t, steps, dir, false)
+		if again := planNested(t, def, home, dir, layer.PlanOptions{FixLinks: true}); len(again) != 0 {
+			t.Errorf("%s: linked already: %v", name, kinds(again))
+		}
+		assertSameStates(t, before, entryStates(t, d))
+
+		// At none the plan itself removes the link: the nested entries are missing.
+		steps, err := layer.PlanWith(def, profile.ShareNone, home, dir, layer.PlanOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has(steps, layer.StepUnlink, "skills") == nil || has(steps, layer.StepMkdir, "skills/state") == nil || has(steps, layer.StepSeedMixed, "skills/mix.json") == nil {
+			t.Errorf("%s: at none: %v", name, kinds(steps))
+		}
+		apply(t, steps, dir, false)
+		assertSameStates(t, before, entryStates(t, d))
+		if fi, err := os.Lstat(filepath.Join(dir, "skills")); err != nil || !fi.IsDir() {
+			t.Errorf("%s: skills at none: %v %v", name, fi, err)
+		}
+	}
+}
+
+// A settings directory that becomes the profile's own copy brings its files along:
+// a nested entry the copy creates is not created a second time.
+func TestPlanNestedBelowCopiedDir(t *testing.T) {
+	head := nestedDef[:strings.Index(nestedDef, "  - { entry: \"data/auth.json\"")]
+	def := loadToy(t, head+`  - { entry: "cfg/", layer: settings }
+  - { entry: "cfg/mix.json", layer: mixed, keys: { a: owned } }
+`)
+	home := t.TempDir()
+	testutil.WriteFile(t, filepath.Join(home, ".nest", "cfg", "mix.json"), `{"a":1}`)
+	dir := t.TempDir()
+	symlinkAt(t, filepath.Join(home, ".nest", "cfg"), filepath.Join(dir, "cfg"))
+	steps := planNested(t, def, home, dir, layer.PlanOptions{})
+	apply(t, steps, dir, false)
+	if got := readFile(t, filepath.Join(dir, "cfg", "mix.json")); got != `{"a":1}` {
+		t.Errorf("mix.json = %s", got)
+	}
+}
+
+func TestUnclassifiedLeavesOutLinkedContainers(t *testing.T) {
+	def := loadToy(t, nestedDef)
+	dir, target := t.TempDir(), t.TempDir()
+	symlinkAt(t, target, filepath.Join(dir, "conf"))
+	symlinkAt(t, target, filepath.Join(dir, "stray"))
+	got, err := layer.Unclassified(def, dir)
+	if err != nil || len(got) != 1 || got[0] != "stray" {
+		t.Errorf("got %v, %v; want only stray", got, err)
+	}
+}
+
+// entryStates maps every entry below root to its type, link target or content.
+func entryStates(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.Walk(root, func(path string, fi os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		state := fi.Mode().String()
+		if fi.Mode()&os.ModeSymlink != 0 {
+			target, _ := os.Readlink(path)
+			state += target
+		} else if fi.Mode().IsRegular() {
+			state += readFile(t, path)
+		}
+		out[path] = state
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func assertSameStates(t *testing.T, before, after map[string]string) {
+	t.Helper()
+	if !reflect.DeepEqual(before, after) {
+		t.Errorf("the default setup changed:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+// Checkpoint 1: sync skips a step that replaces profile data, so the directory stays
+// real and the entries below it are still prepared, reported and repaired.
+func TestPrepareBelowSkippedReplace(t *testing.T) {
+	head := nestedDef[:strings.Index(nestedDef, "  - { entry: \"data/auth.json\"")]
+	def := loadToy(t, head+`  - { entry: "rules/", layer: settings }
+  - { entry: "rules/state/", layer: state }
+  - { entry: "rules/logs/", layer: state }
+`)
+	home, dir := t.TempDir(), t.TempDir()
+	testutil.WriteFile(t, filepath.Join(home, ".nest", "rules", "a"), "theirs")
+	testutil.WriteFile(t, filepath.Join(dir, "rules", "a"), "mine")
+	symlinkAt(t, t.TempDir(), filepath.Join(dir, "rules", "state"))
+	p := &profile.Profile{Harness: "nest", Name: "w", Share: profile.ShareAll}
+	changes, err := layer.PrepareConfigDirWith(def, p, dir, layer.PrepareOptions{Home: home, FixLinks: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range changes {
+		got = append(got, c.Action+" "+c.Step.Entry)
+	}
+	sort.Strings(got)
+	if strings.Join(got, ",") != "fix-link rules/state,mkdir rules/logs,needs-confirm rules" {
+		t.Errorf("got %v", got)
+	}
+}
+
+// Nested links: the first one is repaired, and everything below it counts as missing,
+// also what the link target reaches through a link of its own.
+func TestPlanNestedLinksFix(t *testing.T) {
+	def := loadToy(t, nestedDef)
+	home := t.TempDir()
+	seedNestedDefault(t, home)
+	dir, first, second := t.TempDir(), t.TempDir(), t.TempDir()
+	testutil.WriteFile(t, filepath.Join(second, "keep"), "keep")
+	symlinkAt(t, second, filepath.Join(first, "app"))
+	symlinkAt(t, first, filepath.Join(dir, "conf"))
+	before := entryStates(t, second)
+	steps := planNested(t, def, home, dir, layer.PlanOptions{FixLinks: true})
+	if fix := entryFor(steps, "conf"); len(fix) != 1 || fix[0].Kind != layer.StepFixLink {
+		t.Fatalf("one repair of the first link: %v", kinds(steps))
+	}
+	if has(steps, layer.StepLink, "conf/app/skills") == nil {
+		t.Errorf("the entries below count as missing: %v", kinds(steps))
+	}
+	apply(t, steps, dir, false)
+	assertSameStates(t, before, entryStates(t, second))
+	if again := planNested(t, def, home, dir, layer.PlanOptions{FixLinks: true}); len(again) != 0 {
+		t.Errorf("a second plan is empty: %v", kinds(again))
 	}
 }

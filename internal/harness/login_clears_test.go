@@ -243,3 +243,23 @@ func TestRunLoginHookMissingExecutable(t *testing.T) {
 		t.Errorf("missing hook executable: want ErrHookNotFound, got %v", err)
 	}
 }
+
+// Spec 010 FR-007: the folder neutralizes the endpoint variable next to the
+// auth-clearing list, once; the wrapper's list stays as it is.
+func TestNeutralizedVars(t *testing.T) {
+	d := harness.Definition{AuthClears: []string{"B_SWITCH", "Z_SWITCH"}, EndpointVar: "M_URL"}
+	if got := strings.Join(d.NeutralizedVars(), " "); got != "B_SWITCH M_URL Z_SWITCH" {
+		t.Errorf("got %s", got)
+	}
+	if got := strings.Join(d.UnsetAuthVars(), " "); got != "B_SWITCH Z_SWITCH" {
+		t.Errorf("UnsetAuthVars = %s", got)
+	}
+	d.EndpointVar = "B_SWITCH"
+	if got := strings.Join(d.NeutralizedVars(), " "); got != "B_SWITCH Z_SWITCH" {
+		t.Errorf("an endpoint already on the list: %s", got)
+	}
+	d.EndpointVar = ""
+	if got := strings.Join(d.NeutralizedVars(), " "); got != "B_SWITCH Z_SWITCH" {
+		t.Errorf("no endpoint variable: %s", got)
+	}
+}

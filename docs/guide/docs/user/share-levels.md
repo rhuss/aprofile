@@ -17,6 +17,7 @@ aprofile:internal/harness/builtin/opencode.yaml:50-98
 aprofile:internal/harness/builtin/pi.yaml:41-71
 aprofile:docs/README.md:17-22,26-29,32-38,58,62-73,99-110,122,193
 aprofile:specs/002-profile-isolation-levels/spec.md:363-364,616-617
+aprofile:specs/010-isolation-hardening/spec.md:243-333
 claude-code:README.md:7
 codex:README.md:1
 opencode:README.md:10
@@ -108,11 +109,13 @@ If a session seems to have disappeared after changing profiles, follow [Check wh
 
 ## Limits to know
 
+A share level works only while the profile's directories are its own. If you replaced one with a link by hand, aprofile writes nothing below it until you repair it; see [Follow a reported fix](troubleshooting.md#follow-a-reported-fix).
+
 `all` links the settings entries to the default setup. If two profiles change settings at the same time, one change can overwrite the other. At `all` and `content`, a harness's plugin store is linked too, so concurrent plugin installs or updates write to the same store. Use `content` to keep settings separate, or `none` to keep both settings and the plugin store separate.
 
 Changing to `all` replaces a settings file that the profile owned with the shared file. aprofile backs up the profile's file under `<data dir>/backups/` and asks before proceeding. A non-interactive command needs `--yes`; without it, the command exits with code 3. A level change is refused while a harness for that profile is running, with exit code 4. Other level changes add or remove links and create profile copies without deleting profile data.
 
-At `content`, settings are copied from the default setup once and remain profile-specific. Preview a refresh for `claude/work` with `./bin/aprofile settings pull claude/work --dry-run`; run it without `--dry-run` to apply the change after a confirmation and a backup. The pull merges by default, so keys only the profile has stay, and `--replace` makes the pulled keys an exact copy. It accepts a list of keys to limit the pull, never touches the hook location or owned keys, and if the pull changes a launch setting that aprofile placed in the profile, it places that setting again afterwards. Only a `content` profile has settings to pull into: `settings pull` refuses a profile at `all` or `none`, and at `none` it suggests moving to `--share content` first. At `none`, the harness starts with its first-run onboarding.
+At `content`, settings are copied from the default setup once and remain profile-specific. Preview a refresh for `claude/work` with `./bin/aprofile settings pull claude/work --dry-run`; run it without `--dry-run` to apply the change after a confirmation and a backup. The pull merges by default, so keys only the profile has stay, and `--replace` makes the pulled keys an exact copy. It accepts a list of keys to limit the pull and never touches the hook location or owned keys. Launch settings and empty entries that aprofile placed in the profile are not compared: they keep their values, and when nothing else differs the pull reports `nothing to change` without asking or making a backup. For an active feature the pull compares the value the feature replaced, so the default setup's value applies once you disable the feature. Only a `content` profile has settings to pull into: `settings pull` refuses a profile at `all` or `none`, and at `none` it suggests moving to `--share content` first. At `none`, the harness starts with its first-run onboarding.
 
 Check: the profile output reflects the selected level and reports whether its wrapper is synced.
 

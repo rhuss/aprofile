@@ -37,8 +37,9 @@ func (c Change) Mutating() bool {
 // PrepareOptions controls one config-dir preparation.
 type PrepareOptions struct {
 	DryRun bool
-	// FixLinks replaces a leaking credentials/state/owned symlink with an empty real
-	// entry, never deleting the link target (FR-034).
+	// FixLinks replaces a leaking credentials/state/owned symlink, or a leaking one
+	// above entries, with an empty real entry, never deleting the link target (FR-034,
+	// spec 010 FR-004).
 	FixLinks bool
 	// Home is the directory ~ expands to in default locations ("" means $HOME).
 	Home string
@@ -75,7 +76,7 @@ func PrepareConfigDirWith(def *harness.Definition, p *profile.Profile, configDir
 		upgrade = p.ShareImplicit
 	}
 	po := PlanOptions{FixLinks: opts.FixLinks, Relink: opts.Relink, Upgrade: upgrade,
-		HistoryStore: opts.HistoryStore, ExplicitJoin: opts.ExplicitJoin, SkipHistory: opts.SkipHistory}
+		HistoryStore: opts.HistoryStore, ExplicitJoin: opts.ExplicitJoin, SkipHistory: opts.SkipHistory, Safe: !opts.Relink}
 	if p != nil {
 		po.ProfileID = p.ID()
 	}
@@ -83,7 +84,7 @@ func PrepareConfigDirWith(def *harness.Definition, p *profile.Profile, configDir
 	if err != nil {
 		return nil, err
 	}
-	applyOpts := ApplyOptions{DryRun: opts.DryRun, Safe: true}
+	applyOpts := ApplyOptions{Root: configDir, DryRun: opts.DryRun, Safe: true}
 	if opts.Relink {
 		// Only relink steps may run unattended here; any other step that replaces
 		// profile data stays with edit --share.
@@ -94,7 +95,7 @@ func PrepareConfigDirWith(def *harness.Definition, p *profile.Profile, configDir
 			}
 		}
 		if len(relink) > 0 && !opts.DryRun && opts.Confirm != nil && opts.Confirm(relink) {
-			applyOpts = ApplyOptions{Yes: true, Backup: opts.Backup}
+			applyOpts = ApplyOptions{Root: configDir, Yes: true, Backup: opts.Backup}
 		}
 	}
 	applied, skipped, err := Apply(steps, applyOpts)
@@ -113,15 +114,20 @@ func PrepareConfigDirWith(def *harness.Definition, p *profile.Profile, configDir
 // configDir that the definition does not classify (FR-001, FR-018). Container
 // directories of nested entries are descended into, glob matches and database
 // companions count as classified. sync, show and doctor report these; they are never
-// linked or copied. A missing config dir yields no entries.
+// linked or copied. A container that is a link is left out: it is a leaking parent
+// (LeakingParents), not an entry to classify. A missing config dir yields no entries.
 func Unclassified(def *harness.Definition, configDir string) ([]string, error) {
 	found, err := walk(def, configDir, "")
 	if err != nil {
 		return nil, err
 	}
+	linked := map[string]bool{}
+	for _, lp := range LeakingParents(def, configDir, HistoryMode{}) {
+		linked[lp.Rel] = true
+	}
 	var out []string
 	for _, we := range found {
-		if we.Result.Unclassified {
+		if we.Result.Unclassified && !linked[we.Rel] {
 			out = append(out, we.Rel)
 		}
 	}

@@ -475,6 +475,9 @@ func featureDriftWarnings(p *profile.Profile, def *harness.Definition, st launch
 	// Feature locations still recorded but no longer desired (a disabled or
 	// cleared feature whose entries have not been removed yet).
 	for _, l := range def.FeatureLocations() {
+		if st.LeakingDirs[l.File] != "" {
+			continue // reported as a linked directory (spec 010 FR-003)
+		}
 		if !desired[l.File+"#"+l.Location] && st.Recorded(l.File, l.Location) {
 			out = append(out, "entries of a disabled feature are still placed (run: aprofile sync)")
 			break

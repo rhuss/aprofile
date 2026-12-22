@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rhuss/aprofile/internal/config"
 	exportpkg "github.com/rhuss/aprofile/internal/export"
 	"github.com/rhuss/aprofile/internal/layer"
 	syncpkg "github.com/rhuss/aprofile/internal/sync"
@@ -26,6 +27,15 @@ type syncJSON struct {
 	ExportTargets   []syncExportRunJSON   `json:"export_targets"`
 	Problems        []string              `json:"problems"`
 	Notes           []string              `json:"notes"`
+	// PrivateDirs lists the private data directories sync closed for group and others
+	// (spec 010), left out when there is none.
+	PrivateDirs []syncPrivateDirJSON `json:"private_dirs,omitempty"`
+}
+
+type syncPrivateDirJSON struct {
+	Path    string `json:"path"`
+	OldMode string `json:"old_mode"`
+	NewMode string `json:"new_mode"`
 }
 
 // syncExportRunJSON is one export target's outcome in `sync --json` (spec 008,
@@ -75,6 +85,9 @@ func syncReport(res *syncpkg.Result, dryRun bool) syncJSON {
 		Problems:      nonNil(res.Problems),
 		Notes:         nonNil(res.Notes),
 	}
+	for _, d := range res.PrivateDirs {
+		out.PrivateDirs = append(out.PrivateDirs, syncPrivateDirJSON{Path: d.Path, OldMode: config.Octal(d.OldMode), NewMode: config.Octal(d.NewMode)})
+	}
 	if out.Profiles == nil {
 		out.Profiles = []syncpkg.ProfilePlan{}
 	}
@@ -113,7 +126,7 @@ func newSyncCmd() *cobra.Command {
 	fl.BoolVar(&opts.DryRun, "dry-run", false, "list the changes without making them")
 	fl.BoolVar(&opts.RequirePath, "require-path", false, "exit non-zero if the bin dir could not be put on PATH")
 	fl.BoolVar(&opts.RemovePath, "remove-path", false, "remove aprofile's PATH block from the shell startup file")
-	fl.BoolVar(&opts.FixLinks, "fix-links", false, "replace a leaking state/credentials link with an empty private entry; earlier data stays in the default setup")
+	fl.BoolVar(&opts.FixLinks, "fix-links", false, "replace a leaking link (a state or credentials entry, or a directory above entries) with an empty private entry; earlier data stays in the link target")
 	fl.BoolVar(&opts.Relink, "relink", false, "relink entries a harness replaced with a real file (backs the file up and asks first)")
 	fl.BoolVar(&yes, "yes", false, "with --relink: confirm without asking (required off a terminal)")
 	fl.BoolVar(&asJSON, "json", false, "emit the changes (with --dry-run: the planned changes) as machine-readable JSON")
