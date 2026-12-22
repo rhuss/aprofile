@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rhuss/aprofile/internal/layer"
 	"github.com/rhuss/aprofile/internal/testutil"
 )
 
@@ -368,4 +369,117 @@ func loginPath(t *testing.T, e *env, binary string) string {
 	dir := t.TempDir()
 	writeExecFile(t, filepath.Join(dir, binary), "#!/bin/sh\necho login ran >&2\n")
 	return dir + ":/usr/bin:/bin"
+}
+
+// Edge case "Share level change with a linked parent": the entries below the link are
+// skipped and reported, the rest applies, the dry run lists the same, and
+// sync --fix-links completes the change.
+func TestLinkedParentShareChange(t *testing.T) {
+	e := newEnv(t)
+	testutil.SeedDefaultsAt(t, e.root, "opencode")
+	writeFile(t, filepath.Join(e.root, ".config", "aprofile", "harnesses.d", "opencode.yaml"),
+		"name: opencode\nclassification:\n  - { entry: \"top.md\", layer: content }\ndefault_locations:\n  \"top.md\": \"~/.config/top.md\"\n")
+	writeFile(t, filepath.Join(e.root, ".config", "top.md"), "# top\n")
+	e.run(nil, "add", "opencode/work", "--share", "none")
+	e.run(nil, "sync")
+	target := linkParent(t, e, "opencode", "work", "config/opencode")
+	before := defaultState(t, e)
+	report := "leaking-link: config/opencode is a link -> " + target
+
+	dry := e.run(nil, "edit", "opencode/work", "--share", "content", "--dry-run")
+	out := e.run(nil, "edit", "opencode/work", "--share", "content")
+	assertTreeUnchanged(t, "edit --share", before, defaultState(t, e))
+	for what, text := range map[string]string{"dry run": dry, "real run": out} {
+		if strings.Count(text, report) != 1 || strings.Contains(text, "config/opencode/") {
+			t.Errorf("%s: want the link reported once and nothing below it:\n%s", what, text)
+		}
+	}
+	if got, want := planLines(dry), planLines(out); !reflect.DeepEqual(got, want) {
+		t.Errorf("dry run lists %v, the real run %v", got, want)
+	}
+	assertLinkTo(t, filepath.Join(e.configDir("opencode", "work"), "top.md"), filepath.Join(e.root, ".config", "top.md"))
+
+	e.run(nil, "sync", "--fix-links")
+	assertTreeUnchanged(t, "sync --fix-links", before, defaultState(t, e))
+	assertLinkTo(t, filepath.Join(e.configDir("opencode", "work"), "config", "opencode", "skills"), filepath.Join(target, "skills"))
+	if out := e.run(nil, "sync"); !strings.Contains(out, "0 changes") {
+		t.Errorf("a sync after the repair changes nothing:\n%s", out)
+	}
+}
+
+// Scenario 9: a placed hook-set file whose directory was then linked away is placed
+// again by the repair, and doctor has no problem with it.
+func TestLinkedParentHookSetPlacedAgain(t *testing.T) {
+	e := newEnv(t)
+	testutil.SeedDefaultsAt(t, e.root, "pi")
+	hooks := filepath.Join(e.root, ".config", "aprofile", "hooks.d")
+	writeFile(t, filepath.Join(hooks, "ext.yaml"), "name: ext\nbodies:\n  pi:\n    files: [mine.ts]\n")
+	writeFile(t, filepath.Join(hooks, "files", "ext", "mine.ts"), "export default {}\n")
+	e.run(nil, "add", "pi/work", "--share", "content", "--hook-sets", "ext")
+	e.run(nil, "sync")
+	linkParent(t, e, "pi", "work", "agent")
+	before := defaultState(t, e)
+	e.run(nil, "sync")
+	plan := e.run(nil, "sync", "--fix-links", "--dry-run")
+	out := e.run(nil, "sync", "--fix-links")
+	for what, text := range map[string]string{"dry run": plan, "real run": out} {
+		if !strings.Contains(text, "hooks pi/work: place-hook agent/extensions/mine.ts") || strings.Contains(text, "diverged") {
+			t.Errorf("%s: the hook file is placed again:\n%s", what, text)
+		}
+	}
+	assertLinkTo(t, filepath.Join(e.configDir("pi", "work"), "agent", "extensions", "mine.ts"), filepath.Join(hooks, "files", "ext", "mine.ts"))
+	assertTreeUnchanged(t, "sync --fix-links", before, defaultState(t, e))
+	if rep, _ := doctorJSON(t, e); findingWith(rep, "pi/work", "problem", "mine.ts") || findingWith(rep, "pi/work", "problem", "agent") {
+		t.Errorf("doctor still reports the hook or the link: %+v", rep.Findings)
+	}
+}
+
+// Scenario 5, contracts/cli.md: doctor reports the link as one problem, show marks
+// it, and neither names the entries below it or suggests classifying.
+func TestLinkedParentDoctorAndShow(t *testing.T) {
+	for _, tc := range linkedCases {
+		e := newEnv(t)
+		testutil.SeedDefaultsAt(t, e.root, tc.harness)
+		e.run(nil, "add", tc.harness+"/work", "--share", "content")
+		e.run(nil, "sync")
+		target := linkParent(t, e, tc.harness, "work", tc.rel)
+		e.run(nil, "sync")
+		rep, _ := doctorJSON(t, e)
+		var about []string
+		for _, f := range rep.Findings {
+			if f.Profile == tc.harness+"/work" && strings.Contains(f.Message, tc.rel) {
+				about = append(about, f.Severity+": "+f.Message+" | "+f.Fix)
+			}
+		}
+		want := "problem: directory \"" + tc.rel + "\" is a symlink -> " + target + " (everything below it leaks across profiles) | run: aprofile sync --fix-links"
+		if len(about) != 1 || about[0] != want {
+			t.Errorf("doctor: %q\nwant %q", about, want)
+		}
+		out := e.run(nil, "show", tc.harness+"/work", "--json")
+		var sj struct {
+			Entries []layer.EntryTreatment `json:"entries"`
+		}
+		if err := json.Unmarshal([]byte(out), &sj); err != nil {
+			t.Fatal(err)
+		}
+		found := 0
+		for _, en := range sj.Entries {
+			switch {
+			case strings.HasPrefix(en.Entry, tc.rel+"/"):
+				t.Errorf("show lists %s below the link", en.Entry)
+			case en.Entry == tc.rel:
+				found++
+				if en.Category != "directory" || en.Status != "leaking-link" {
+					t.Errorf("show: %+v", en)
+				}
+			}
+		}
+		if found != 1 {
+			t.Errorf("show lists %s %d times", tc.rel, found)
+		}
+		text := e.run(nil, "show", tc.harness+"/work")
+		if !strings.Contains(text, "[leaking-link]") || strings.Contains(text, "harness classify "+tc.harness+" "+tc.rel) {
+			t.Errorf("show:\n%s", text)
+		}
+	}
 }

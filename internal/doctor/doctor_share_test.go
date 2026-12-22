@@ -11,6 +11,7 @@ import (
 	"github.com/rhuss/aprofile/internal/layer"
 	"github.com/rhuss/aprofile/internal/profile"
 	"github.com/rhuss/aprofile/internal/secret"
+	syncpkg "github.com/rhuss/aprofile/internal/sync"
 	"github.com/rhuss/aprofile/internal/testutil"
 )
 
@@ -166,5 +167,88 @@ func TestDoctorAuthClearingAtShareAll(t *testing.T) {
 		", or give it its own settings: aprofile edit claude/private --share content"
 	if f.Fix != wantFix {
 		t.Errorf("fix = %q, want %q", f.Fix, wantFix)
+	}
+}
+
+// Spec 010 FR-003, FR-005: a leaking link above settings, hooks and a private entry
+// is one problem; the entries below it, the recorded hooks and the placed launch
+// entries included, are not reported. A rule nested below an intended link is left
+// alone.
+func TestDoctorLinkedParent(t *testing.T) {
+	h := testutil.HermeticHome(t)
+	paths, _ := config.ResolvePaths()
+	testutil.WriteFile(t, filepath.Join(paths.HarnessesDir(), "nest.yaml"), `name: nest
+binary: sh
+wrapper_prefix: nest
+config_env: { NEST_HOME: "." }
+default_config_location: "~/.nest"
+model_var: NEST_MODEL
+default_auth_kind: login
+auth_kinds: [{ name: login, vars: {} }]
+auth_clears: [NEST_SWITCH]
+folder_launch: { env: "conf/settings.json#env" }
+classification:
+  - { entry: "conf/settings.json", layer: settings }
+  - { entry: "conf/auth.json", layer: credentials }
+  - { entry: "conf/notes.md", layer: content }
+  - { entry: "skills/", layer: content }
+  - { entry: "skills/own.json", layer: owned }
+  - { entry: "skills/nested.md", layer: content }
+hooks: { location: "conf/hooks.json#hooks", form: event-groups }
+`)
+	testutil.WriteFile(t, filepath.Join(paths.HooksDir(), "base.yaml"),
+		"name: base\nbodies:\n  nest:\n    Stop: [{ matcher: m, hooks: [{ type: command, command: base-hook }] }]\n")
+	target := filepath.Join(h.Root, ".nest", "conf")
+	testutil.WriteFile(t, filepath.Join(target, "settings.json"), `{"env":{"NEST_MODEL":"theirs"}}`)
+	testutil.WriteFile(t, filepath.Join(target, "notes.md"), "notes")
+	testutil.WriteFile(t, filepath.Join(h.Root, ".nest", "skills", "nested.md"), "nested")
+	if err := os.Symlink("nested.md", filepath.Join(h.Root, ".nest", "skills", "own.json")); err != nil {
+		t.Fatal(err)
+	}
+	set, _ := harness.Load(paths.HarnessesDir())
+	store := profile.NewStore(paths)
+	p := &profile.Profile{Harness: "nest", Name: "work", Share: profile.ShareContent, AuthKind: "login", Model: "m", HookSets: []string{"base"}}
+	if err := store.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := syncpkg.Run(paths, set, store, nil, syncpkg.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	problems := func() []string {
+		t.Helper()
+		findings, err := Run(paths, set, store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, f := range findings {
+			if f.Profile == "nest/work" && f.Severity == SeverityProblem {
+				out = append(out, f.Message+" | "+f.Fix)
+			}
+		}
+		return out
+	}
+	if got := problems(); len(got) != 0 {
+		t.Fatalf("a healthy profile, with a rule nested below an intended link: %v", got)
+	}
+	link := filepath.Join(paths.ProfileConfigDir("nest", "work"), "conf")
+	if err := os.RemoveAll(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := syncpkg.Run(paths, set, store, nil, syncpkg.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	want := `directory "conf" is a symlink -> ` + target + ` (everything below it leaks across profiles) | run: aprofile sync --fix-links`
+	if got := problems(); len(got) != 1 || got[0] != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+	if _, err := syncpkg.Run(paths, set, store, nil, syncpkg.Options{FixLinks: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := problems(); len(got) != 0 {
+		t.Errorf("after the repair: %v", got)
 	}
 }

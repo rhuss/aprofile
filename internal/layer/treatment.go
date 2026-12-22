@@ -37,6 +37,10 @@ const (
 	StatusWrongHistoryLink = "wrong-history-link"
 )
 
+// CategoryDirectory is the category of a linked parent (spec 010): a directory whose
+// link takes every entry below it out of the profile.
+const CategoryDirectory = "directory"
+
 // EntryTreatment is the outcome for one entry of one profile (FR-015): its
 // category, treatment, a plain-language reason and its current status.
 type EntryTreatment struct {
@@ -72,7 +76,9 @@ type PlacedKeys map[string][]string
 // TreatmentsWithPlaced is TreatmentsWith for a profile whose settings files hold the
 // placed launch entries in placed: they are ignored when comparing the profile's own
 // settings with the default setup's, so a content profile does not read "differs
-// from the default setup" because of them.
+// from the default setup" because of them. A leaking link above entries is listed
+// once, as a directory with status leaking-link; the entries below a link are left
+// out, whatever the link is for (spec 010 FR-003, FR-005).
 func TreatmentsWithPlaced(def *harness.Definition, p *profile.Profile, home, configDir string, hs HistoryStore, placed PlacedKeys) ([]EntryTreatment, error) {
 	if home == "" {
 		home, _ = os.UserHomeDir()
@@ -80,12 +86,22 @@ func TreatmentsWithPlaced(def *harness.Definition, p *profile.Profile, home, con
 	level := string(p.ShareLevel())
 	var out []EntryTreatment
 	seen := map[string]bool{}
+	for _, lp := range LeakingParents(def, configDir, HistoryMode{Member: hs != nil || p.HistoryGroup != "", Store: hs}) {
+		seen[lp.Rel] = true
+		out = append(out, EntryTreatment{Entry: lp.Rel, Category: CategoryDirectory, Treatment: TreatmentPrivate,
+			Reason: "a link -> " + lp.Target + ", so everything below it belongs to another place; run: aprofile sync --fix-links",
+			Status: StatusLeakingLink})
+	}
+	belowLink := func(rel string) bool { _, _, ok := FirstLink(configDir, rel); return ok }
 
 	found, err := walk(def, configDir, "")
 	if err != nil {
 		return nil, err
 	}
 	for _, we := range found {
+		if seen[we.Rel] {
+			continue // a leaking parent
+		}
 		seen[we.Rel] = true
 		path := filepath.Join(configDir, filepath.FromSlash(we.Rel))
 		if we.Result.Unclassified {
@@ -116,7 +132,7 @@ func TreatmentsWithPlaced(def *harness.Definition, p *profile.Profile, home, con
 	}
 	for i := range rules {
 		r := &rules[i]
-		if r.IsGlob() || seen[r.Path()] || !r.Layer.Borrowable() || def.Treatment(r.Layer, level) != harness.TreatLink {
+		if r.IsGlob() || seen[r.Path()] || !r.Layer.Borrowable() || def.Treatment(r.Layer, level) != harness.TreatLink || belowLink(r.Path()) {
 			continue
 		}
 		et := treatmentFor(def, level, r, r.Path(), filepath.Join(configDir, filepath.FromSlash(r.Path())), def.DefaultPathUnder(home, r.Path()), placed[r.Path()])
@@ -125,7 +141,7 @@ func TreatmentsWithPlaced(def *harness.Definition, p *profile.Profile, home, con
 	// History entries of a member that do not exist yet.
 	if hs != nil {
 		for _, r := range def.HistoryRules() {
-			if seen[r.Path()] {
+			if seen[r.Path()] || belowLink(r.Path()) {
 				continue
 			}
 			seen[r.Path()] = true
@@ -134,7 +150,7 @@ func TreatmentsWithPlaced(def *harness.Definition, p *profile.Profile, home, con
 		}
 	}
 	// A hook location that is a key of a classified file.
-	if hf := def.HookFileRule(); hf != nil {
+	if hf := def.HookFileRule(); hf != nil && !belowLink(hf.Path()) {
 		et := EntryTreatment{Entry: def.Hooks.Location, Category: string(harness.LayerHookLocation), Status: StatusOK}
 		if def.Treatment(harness.LayerHookLocation, level) == harness.TreatLink && def.Treatment(harness.LayerSettings, level) == harness.TreatLink {
 			et.Treatment = TreatmentLinked

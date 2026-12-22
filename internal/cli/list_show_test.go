@@ -231,3 +231,61 @@ func TestListGroupColumnAndShowSetAside(t *testing.T) {
 		t.Errorf("show --json must carry an empty set_aside list:\n%s", lab)
 	}
 }
+
+// Spec 010 FR-003 and the edge case "share level change with a linked parent": show
+// marks a leaking directory once and names it, not share level all, as the reason
+// the folder carries no launch settings; moving the profile to share level all keeps
+// the launch record of the file below it.
+func TestShowLinkedParent(t *testing.T) {
+	h := testutil.HermeticHome(t)
+	testutil.WriteFile(t, filepath.Join(h.ConfigHome, "aprofile", "harnesses.d", "nest.yaml"), `name: nest
+binary: sh
+wrapper_prefix: nest
+config_env: { NEST_HOME: "." }
+default_config_location: "~/.nest"
+model_var: NEST_MODEL
+default_auth_kind: login
+auth_kinds: [{ name: login, vars: {} }]
+folder_launch: { env: "conf/settings.json#env" }
+classification:
+  - { entry: "conf/settings.json", layer: settings }
+  - { entry: "conf/notes.md", layer: content }
+features:
+  automode-log:
+    place:
+      - { file: conf/settings.json, location: env.NEST_LOG, value: "1" }
+`)
+	target := filepath.Join(h.Root, ".nest", "conf")
+	testutil.WriteFile(t, filepath.Join(target, "settings.json"), `{}`)
+	testutil.WriteFile(t, filepath.Join(target, "notes.md"), "notes")
+	mustCLI(t, "add", "nest/work", "--share", "content", "--model", "m")
+	mustCLI(t, "features", "nest/work", "--enable", "automode-log")
+	mustCLI(t, "sync")
+	link := filepath.Join(h.DataHome, "aprofile", "profiles", "nest", "work", "conf")
+	if err := os.RemoveAll(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	out := mustCLI(t, "show", "nest/work")
+	for _, want := range []string{"a link -> " + target, "[leaking-link]", "wrapper-only: model (directory conf is a link"} {
+		if strings.Count(out, want) != 1 {
+			t.Errorf("want %q once:\n%s", want, out)
+		}
+	}
+	for _, not := range []string{"conf/notes.md", "harness classify", "share level all", "warning", "unplaced"} {
+		if strings.Contains(out, not) {
+			t.Errorf("show names %q:\n%s", not, out)
+		}
+	}
+	record := filepath.Join(h.DataHome, "aprofile", "managed-launch", "nest", "work.json")
+	before := readOrEmpty(t, record)
+	out = mustCLI(t, "edit", "nest/work", "--share", "all")
+	if strings.Contains(out, "launch settings become wrapper-only") || !strings.Contains(before, "NEST_MODEL") || readOrEmpty(t, record) != before {
+		t.Errorf("record before %s\nafter %s\n%s", before, readOrEmpty(t, record), out)
+	}
+	if out := mustCLI(t, "show", "nest/work"); strings.Contains(out, "disabled feature") {
+		t.Errorf("a feature entry below the link is reported:\n%s", out)
+	}
+}

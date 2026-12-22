@@ -470,7 +470,7 @@ func (a *app) changeShare(cmd *cobra.Command, p *profile.Profile, def *harness.D
 	}
 	// Spec 004 FR-008a: what the level change means for the launch settings the
 	// profile folder carries.
-	launchEffects, linkedNow := launchLevelEffects(def, p, from, to, clearedFeatures)
+	launchEffects, linkedNow := launchLevelEffects(def, p, configDir, from, to, clearedFeatures)
 	for _, l := range launchEffects {
 		fmt.Fprintln(a.out, "  "+l)
 	}
@@ -573,8 +573,9 @@ func hasFolderLaunchSetting(settings []launch.Setting) bool {
 // drift). A profile without launch settings gets no launch lines, unless the
 // folder neutralizes the auth-clearing list for it (spec 005 FR-001: every
 // profile with a folder env location and its own settings file carries those
-// entries, launch settings or not).
-func launchLevelEffects(def *harness.Definition, p *profile.Profile, from, to profile.Share, cleared []string) (lines, linkedNow []string) {
+// entries, launch settings or not). A file below a link is left out: nothing about it
+// changes, and its record stays (spec 010).
+func launchLevelEffects(def *harness.Definition, p *profile.Profile, configDir string, from, to profile.Share, cleared []string) (lines, linkedNow []string) {
 	if len(cleared) > 0 {
 		lines = append(lines, fmt.Sprintf("features disabled: %s (a profile at share level all carries no feature entries)", strings.Join(cleared, ", ")))
 	}
@@ -591,6 +592,9 @@ func launchLevelEffects(def *harness.Definition, p *profile.Profile, from, to pr
 			continue
 		}
 		seen[f] = true
+		if _, _, below := layer.FirstLink(configDir, f); below {
+			continue
+		}
 		switch was, now := def.LinkedAt(f, string(from)), def.LinkedAt(f, string(to)); {
 		case !was && now:
 			lines = append(lines, fmt.Sprintf("launch settings become wrapper-only (%s is linked)", f))
