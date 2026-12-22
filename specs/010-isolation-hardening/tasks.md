@@ -89,9 +89,9 @@
 
 ## Phase 7: Polish
 
-- [ ] T029 [P] Update `docs/README.md` and `docs/guide/docs/user/corgi.md`, `docs/guide/docs/user/troubleshooting.md`, `docs/guide/docs/user/share-levels.md` (FR-019): endpoint entry with its effect on tools inside a session, linked-parent report and repair, private directories, pull result, and an upgrade note that names the copied gateway setup; follow `docs/guide/guide-rules.yaml`
-- [ ] T030 [P] Add amendment notes to `specs/002-profile-isolation-levels/spec.md` (FR-018, FR-028, FR-034), `specs/004-corgi-integration/spec.md` (FR-010, FR-020b), `specs/005-neutralize-provider-switches/spec.md` (FR-001, FR-002) and `specs/006-profile-features/spec.md` (edge case for entries that cannot be placed)
-- [ ] T031 Add one test in `tests/integration/linked_parent_test.go` that runs every command of FR-001 and FR-006 against one linked profile and compares the default setup before and after (SC-001), and one in `tests/integration/sync_idempotent_test.go` for SC-006 over all harnesses and share levels
+- [X] T029 [P] Update `docs/README.md` and `docs/guide/docs/user/corgi.md`, `docs/guide/docs/user/troubleshooting.md`, `docs/guide/docs/user/share-levels.md` (FR-019): endpoint entry with its effect on tools inside a session, linked-parent report and repair, private directories, pull result, and an upgrade note that names the copied gateway setup; follow `docs/guide/guide-rules.yaml`
+- [X] T030 [P] Add amendment notes to `specs/002-profile-isolation-levels/spec.md` (FR-018, FR-028, FR-034), `specs/004-corgi-integration/spec.md` (FR-010, FR-020b), `specs/005-neutralize-provider-switches/spec.md` (FR-001, FR-002) and `specs/006-profile-features/spec.md` (edge case for entries that cannot be placed)
+- [X] T031 Add one test in `tests/integration/linked_parent_test.go` that runs every command of FR-001 and FR-006 against one linked profile and compares the default setup before and after (SC-001), and one in `tests/integration/sync_idempotent_test.go` for SC-006 over all harnesses and share levels
 - [ ] T032 Run `make check`, build for Linux with `GOOS=linux go build ./...`, walk through quickstart.md "By hand" in a temporary home, and record the results in `specs/010-isolation-hardening/research.md`
 
 - [ ] T033 **Release gate, not for the pipeline**: Roland runs the real-login check of quickstart.md "Before release" (FR-011) and the result goes into `specs/010-isolation-hardening/research.md` R1. Implementation leaves this task unchecked

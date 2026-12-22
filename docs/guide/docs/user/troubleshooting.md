@@ -25,6 +25,7 @@ aprofile:internal/cli/hooksets.go:304-317,353-358
 aprofile:internal/launch/report.go:161-178
 aprofile:internal/wrapper/fit.go:30-75,197-226
 aprofile:internal/wrapper/shadow.go:31-37
+aprofile:specs/010-isolation-hardening/spec.md:243-333
 -->
 
 When a profile behaves differently than expected, start with what aprofile recorded for it. `show` reports one profile and every configuration entry with its treatment, and `doctor` checks those same records and prints a finding for each problem, with a severity and a fix. Run the commands below as `./bin/aprofile` from the repository checkout root. They use `claude/team`, the `claude/work` profile after the rename in [Manage profiles](manage-profiles.md); use `claude/work` if you have not renamed it.
@@ -125,6 +126,10 @@ Start with the fix printed beside the finding. The cases below explain what the 
    ```
    <!-- expect: exit 0 -->
 
+   A directory above entries can be the link instead, for example `config/opencode` of an OpenCode profile or `agent` of a Pi profile. Everything below it then belongs to another place, often your default setup. `doctor` says `directory "config/opencode" is a symlink`, `show` marks the directory `leaking-link`, and sync reports it once and changes nothing below it. Commands that write into the profile, such as `copy`, `mcp copy`, `login` and `hook-sets reapply`, refuse until you repair it. The same command replaces the link with a real directory and prepares the entries below it. Logins and sessions written through the link stay in its target, so you may have to log in again.
+
+   When the directory has no profile yet (`add --adopt`, `copy --adopt` or `import cc-deck`), remove the link by hand. Its target is not touched.
+
 8. Restore a link a harness replaced with a real file, using `sync --relink`. It lists the affected entries, backs up the real entries, and asks before it writes. Approve only when the plan shows the change you want.
 
    > [!WARNING]
@@ -148,9 +153,11 @@ Start with the fix printed beside the finding. The cases below explain what the 
 
 10. Remove leftover wrappers and the remains of interrupted writes with `aprofile sync`. A leftover wrapper carries the aprofile marker but belongs to no profile; `remove` and `rename` leave it until the next sync removes it. Sync also removes aprofile's temp entries (`.aprofile-tmp-*` and `.aprofile-new-*`) once they, and for a directory everything in it, are older than a minute, and it counts each removal as a change. When an interrupted directory swap left an entry only in its `.<entry>.aprofile-new-*-old` temp, sync renames that temp back instead. A temp entry it cannot remove or restore is reported as a problem, and the run is then not reported as up to date.
 
-11. Correct the definition when doctor reports an invalid harness definition or an invalid hook set. It also reports a rule that uses the deprecated layer `shared` (read as content) and a catch-all glob rule that links every unknown entry to the default setup. Change the deprecated rule to `content`, `settings`, or `plugin-store`, and classify entries one by one with `aprofile harness classify` before you remove a catch-all. A profile that fails to load, or one whose harness has no definition, is a problem too; fix or remove the profile file, or install the harness definition.
+11. Check the owner or the file system when sync cannot close one of its data directories. The directories that hold all profiles, group stores and set-aside history give access to their owner only, and sync removes the access of group and others from existing ones. It reports a problem when the mode cannot be changed, for example because another user owns the directory or the file system keeps no permissions. The rest of the sync still runs. A directory that is itself a link gets a note, and the mode of its target stays as it is.
 
-12. Bring a hand-edited profile back in line with its definition. An auth kind the definition does not declare stops sync from rendering the wrapper; fix it with `aprofile edit <harness>/<name> --auth-kind <kind>`. A model or endpoint the harness cannot carry is reported and dropped; clear it with `aprofile edit <harness>/<name> --model ""` or `--endpoint ""`. A yolo setting the harness does not take is reported as ignored, and `--no-yolo` clears it. A flavor setting the harness does not take is reported the same way, and its fix unsets that setting on the flavor or removes the flavor.
+12. Correct the definition when doctor reports an invalid harness definition or an invalid hook set. It also reports a rule that uses the deprecated layer `shared` (read as content) and a catch-all glob rule that links every unknown entry to the default setup. Change the deprecated rule to `content`, `settings`, or `plugin-store`, and classify entries one by one with `aprofile harness classify` before you remove a catch-all. A profile that fails to load, or one whose harness has no definition, is a problem too; fix or remove the profile file, or install the harness definition.
+
+13. Bring a hand-edited profile back in line with its definition. An auth kind the definition does not declare stops sync from rendering the wrapper; fix it with `aprofile edit <harness>/<name> --auth-kind <kind>`. A model or endpoint the harness cannot carry is reported and dropped; clear it with `aprofile edit <harness>/<name> --model ""` or `--endpoint ""`. A yolo setting the harness does not take is reported as ignored, and `--no-yolo` clears it. A flavor setting the harness does not take is reported the same way, and its fix unsets that setting on the flavor or removes the flavor.
 
 Most informational findings describe how the profile is put together, and most carry the fix that applies to them. They report whether a profile folder is self-contained and name each setting only the wrapper supplies, with the reason. They list a `content` profile whose settings differ from the default setup, with `aprofile settings pull <harness>/<name> --dry-run` to refresh it, and seeded mixed-file keys that differ from the default setup, to reconcile or accept. They name undeclared keys of a mixed file in the default setup once per harness, without values. They name `$HOME` escapes, which every profile shares and no share level can separate, and default-setup entries no profile borrows because they are unclassified, with `aprofile harness classify` as the fix. They report hook sets attached to a profile at share level `all`, which are ignored, with `aprofile edit <harness>/<name> --share content` to use them. They report the kept store of a deleted history group, which you move or remove by hand.
 
@@ -167,7 +174,7 @@ Most informational findings describe how the profile is put together, and most c
    ```
    <!-- expect: contains "folder sync:" -->
 
-2. Run sync when the folder is stale, or when doctor reports `profile folder is stale`. Sync re-places the launch entries aprofile recorded.
+2. Run sync when the folder is stale, or when doctor reports `profile folder is stale`. Sync re-places the launch entries aprofile recorded. When it empties a value you added by hand, it prints a note with the command that sets the value on the profile.
 
    Check: `show` then reports the folder and its wrapper as `synced`.
 

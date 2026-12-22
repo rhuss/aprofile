@@ -196,10 +196,14 @@ exported against a logging stub, and record which endpoint and credential it use
   `env` entry for every name on the harness's auth-clearing list (the auth variables of every auth
   kind and the definition's provider switches), independent of the profile's auth kind and of
   whether the folder carries the key.
+  *Amended by spec 010 (FR-007 to FR-009): the definition's endpoint variable gets such an entry
+  too.*
 - **FR-002**: The folder MUST NOT carry an empty entry for a name the profile supplies through the
   wrapper: the profile's own auth variables when its key or token is wrapper-carried, and the
   profile's extra and exec-hook variables. When the folder carries the key, the existing spec 004
   FR-006a behavior stays unchanged.
+  *Amended by spec 010 (FR-007): the profile's endpoint setting counts as well, whichever carrier
+  it has.*
 - **FR-003**: The neutralizing entries MUST be placed entries in the sense of spec 004: recorded in
   aprofile's data directory, kept and restored by `sync`, removed when the profile no longer wants
   them, reported as stale when they differ, and listed by `sync --dry-run`. Repeated `sync` runs

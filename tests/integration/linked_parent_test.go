@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rhuss/aprofile/internal/layer"
 	"github.com/rhuss/aprofile/internal/testutil"
@@ -481,5 +482,66 @@ func TestLinkedParentDoctorAndShow(t *testing.T) {
 		if !strings.Contains(text, "[leaking-link]") || strings.Contains(text, "harness classify "+tc.harness+" "+tc.rel) {
 			t.Errorf("show:\n%s", text)
 		}
+	}
+}
+
+// SC-001: every command of FR-001 and FR-006, run one after the other against one
+// profile with a linked parent, leaves the default setup byte-identical, whether the
+// command refuses, skips or reports.
+func TestLinkedParentEveryCommand(t *testing.T) {
+	e := newEnv(t)
+	testutil.SeedDefaultsAt(t, e.root, "pi")
+	hooks := filepath.Join(e.root, ".config", "aprofile", "hooks.d")
+	writeFile(t, filepath.Join(hooks, "ext.yaml"), "name: ext\nbodies:\n  pi:\n    files: [mine.ts]\n")
+	writeFile(t, filepath.Join(hooks, "files", "ext", "mine.ts"), "export default {}\n")
+	source := filepath.Join(e.root, ".config", "cc-deck")
+	writeFile(t, filepath.Join(source, "config.yaml"), "profiles:\n  pi:\n    work: { auth: { login: true } }\n")
+	live := filepath.Join(ccDataDir(e.root), "profiles", "work", "pi", "agent")
+	writeFile(t, filepath.Join(live, "auth.json"), `{"from":"cc-deck"}`)
+	writeFile(t, filepath.Join(live, "mcp.json"), `{"mcpServers":{"cc":{"command":"cc"}}}`)
+	e.run(nil, "group", "create", "pi/team")
+	e.run(nil, "add", "pi/src", "--share", "content")
+	e.run(nil, "add", "pi/work", "--share", "content", "--hook-sets", "ext")
+	e.run(nil, "sync")
+	writeFile(t, filepath.Join(e.configDir("pi", "src"), "agent", "mcp.json"), `{"mcpServers":{"s":{"command":"x"}}}`)
+	target := linkParent(t, e, "pi", "work", "agent")
+	// A stale temp entry of an interrupted write, reached only through the link.
+	temp := filepath.Join(target, ".aprofile-tmp-1")
+	writeFile(t, temp, "x")
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(temp, old, old); err != nil {
+		t.Fatal(err)
+	}
+	before := defaultState(t, e)
+	path := []string{"PATH=" + loginPath(t, e, "pi")}
+	for _, args := range [][]string{
+		{"sync"},
+		{"sync", "--relink", "--yes"},
+		{"sync", "--dry-run", "--fix-links", "--relink"},
+		{"copy", "pi/src", "pi/work", "--overwrite", "--yes"},
+		{"mcp", "copy", "pi/src", "pi/work", "--overwrite"},
+		{"edit", "pi/work", "--group", "team", "--yes"},
+		{"edit", "pi/work", "--group", "home", "--yes"},
+		{"edit", "pi/work", "--no-group", "--yes"},
+		{"hook-sets", "reapply", "pi/work", "--yes"},
+		{"login", "pi/work"},
+		{"settings", "pull", "pi/work", "--yes"},
+		{"settings", "pull", "pi/work", "--replace", "--yes"},
+		{"import", "cc-deck", "--source", source, "--overwrite"},
+		{"import", "cc-deck", "--source", source, "--overwrite-credentials"},
+		{"edit", "pi/work", "--hook-sets", ""},
+		{"sync"},
+		{"edit", "pi/work", "--share", "none", "--yes"},
+		{"edit", "pi/work", "--share", "all", "--yes"},
+		{"sync"},
+		{"edit", "pi/work", "--share", "content", "--yes"},
+		{"doctor"},
+		{"show", "pi/work"},
+		{"sync", "--fix-links"},
+		{"sync"},
+		{"remove", "pi/work", "--purge", "--yes"},
+	} {
+		_, _ = e.tryRun(path, args...) // several refuse; what counts is the default setup
+		assertTreeUnchanged(t, strings.Join(args, " "), before, defaultState(t, e))
 	}
 }
