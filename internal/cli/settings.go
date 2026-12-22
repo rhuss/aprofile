@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,8 +41,9 @@ func newSettingsPullCmd() *cobra.Command {
 		Short: "Merge (or with --replace, copy) the default setup's settings into a content profile",
 		Long: "Merges the current settings of the default setup into the profile's own copy: objects merge by key,\n" +
 			"lists gain missing entries, scalars take the default's value, and keys only the profile has are kept.\n" +
-			"--replace makes the pulled keys (or the whole file) an exact copy instead. The hook location and owned\n" +
-			"keys are never touched. Only content profiles have settings of their own to pull into (FR-018).",
+			"--replace makes the pulled keys (or the whole file) an exact copy instead. Entries aprofile placed itself\n" +
+			"are no difference and keep the profile's values. The hook location and owned keys are never touched.\n" +
+			"Only content profiles have settings of their own to pull into (FR-018).",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runSettingsPull(cmd, args[0], args[1:], f)
@@ -72,6 +75,10 @@ type settingsPullJSON struct {
 	Changes       []settingsChangeJSON `json:"changes"`
 	// Launch lists the launch entries placed again after the pull (spec 004 FR-010).
 	Launch []string `json:"launch,omitempty"`
+	// Notes are what the user has to know about the endpoint (spec 010 FR-009): a
+	// hand-written one the placement emptied, or a pulled key command whose endpoint
+	// was not pulled. They name the variable, never a value.
+	Notes []string `json:"notes,omitempty"`
 }
 
 func runSettingsPull(cmd *cobra.Command, ref string, keys []string, f *settingsPullFlags) error {
@@ -111,16 +118,25 @@ func runSettingsPull(cmd *cobra.Command, ref string, keys []string, f *settingsP
 	if err != nil {
 		return fmt.Errorf("profile %s: %w (nothing changed)", p.ID(), err)
 	}
-	planned, err := launch.PlanWith(p, def, launch.ReadDocFor(def, configDir, rec), rec, hookEnv)
+	doc := launch.ReadDocFor(def, configDir, rec)
+	if usable, broken := doc.WithoutUnusableEnv(def); broken {
+		// No launch entry can be placed into such a file, and sync fails on it.
+		if !f.replace || len(keys) > 0 {
+			return fmt.Errorf("profile %s: %s: the value is not an object (key %s); correct it by hand, or replace the whole file: aprofile settings pull %s --replace (nothing changed)",
+				p.ID(), def.FolderLaunch.EnvFile(), def.FolderLaunch.EnvKey(), p.ID())
+		}
+		doc = usable
+	}
+	planned, err := launch.PlanWith(p, def, doc, rec, hookEnv)
 	if err != nil {
 		return fmt.Errorf("profile %s: %w (nothing changed)", p.ID(), err)
 	}
-	pull := settingsPull{def: def, p: p, configDir: configDir, keys: keys, replace: f.replace, rec: rec, wanted: planned.NewRecord}
+	pull := settingsPull{def: def, p: p, configDir: configDir, keys: keys, replace: f.replace, rec: rec, wanted: planned}
 	steps, report, err := pull.plan()
 	if err != nil {
 		return err
 	}
-	out := settingsPullJSON{FormatVersion: schemaVersion, Profile: p.ID(), Mode: "merge", DryRun: f.dryRun, Changes: report}
+	out := settingsPullJSON{FormatVersion: schemaVersion, Profile: p.ID(), Mode: "merge", DryRun: f.dryRun, Changes: report, Notes: pull.notes}
 	if f.replace {
 		out.Mode = "replace"
 	}
@@ -134,6 +150,7 @@ func runSettingsPull(cmd *cobra.Command, ref string, keys []string, f *settingsP
 		if len(rec.Entries) > 0 && len(steps) > 0 {
 			fmt.Fprintln(a.out, "  launch settings aprofile placed are placed again after the pull")
 		}
+		printPullNotes(a, p, pull.notes)
 	}
 	if f.dryRun || len(steps) == 0 {
 		if f.asJSON {
@@ -158,13 +175,16 @@ func runSettingsPull(cmd *cobra.Command, ref string, keys []string, f *settingsP
 	// The pull and the placement (spec 004 FR-010) run under the profile's launch
 	// lock, so a concurrent sync never plans between them. A value the pull leaves at
 	// a feature entry's location becomes what disabling the feature restores (spec 006
-	// SC-002). A record or file that is no longer the planned one stops the pull.
+	// SC-002). A profile, record or entry that is no longer the planned one stops the
+	// pull: the prompt can stay open for long.
 	var applied []layer.Step
 	var pullErr error
 	pulled := false
 	lr, lerr := launch.EditApply(p, def, configDir, recPath, hookEnv, func(rec *launch.Record) error {
-		if !rec.Equal(pull.rec) || !pull.unchanged() {
-			return fmt.Errorf("its settings or its launch record changed while the pull was prepared; run the command again")
+		if cur, err := a.store.Load(h, n); err != nil {
+			return err
+		} else if !cur.SameStored(p) || !rec.Equal(pull.rec) || !pull.unchanged() {
+			return fmt.Errorf("the profile, its settings or its launch record changed while the pull was prepared; run the command again")
 		}
 		applied, _, pullErr = layer.Apply(steps, layer.ApplyOptions{Root: configDir, Yes: true, Backup: func(paths []string) (string, error) {
 			return backupPaths(a.paths, h, n, paths, time.Now())
@@ -211,6 +231,7 @@ func runSettingsPull(cmd *cobra.Command, ref string, keys []string, f *settingsP
 	for _, st := range lr.Steps {
 		out.Launch = append(out.Launch, st.File+": "+st.Text())
 	}
+	out.Notes = append(out.Notes, lr.Notes...)
 	if f.asJSON {
 		if err := writeJSON(a.out, out); err != nil {
 			return err
@@ -219,6 +240,7 @@ func runSettingsPull(cmd *cobra.Command, ref string, keys []string, f *settingsP
 		for _, l := range out.Launch {
 			fmt.Fprintf(a.out, "launch settings: %s\n", l)
 		}
+		printPullNotes(a, p, lr.Notes)
 		fmt.Fprintf(a.out, "updated the settings of %s\n", p.ID())
 	}
 	if lerr != nil {
@@ -237,16 +259,26 @@ type settingsPull struct {
 	configDir string
 	keys      []string
 	replace   bool
-	// rec is the launch record, wanted the one the launch planner would write now
+	// rec is the launch record, wanted what the launch planner would place now
 	// (launch.PullViews).
-	rec, wanted launch.Record
+	rec    launch.Record
+	wanted launch.Result
 	// read holds the content of each JSON file the plan was made from, by path (nil:
-	// the file does not exist).
-	read map[string][]byte
+	// the file does not exist), and trees the state of each entry a step replaces as a
+	// whole.
+	read  map[string][]byte
+	trees map[string]string
+	// notes are the plan's notes (settingsPullJSON.Notes).
+	notes []string
 }
 
-// unchanged reports whether the profile's JSON files still are what plan read.
+// unchanged reports whether the profile's entries still are what plan read.
 func (sp *settingsPull) unchanged() bool {
+	for path, was := range sp.trees {
+		if now, err := treeState(path); err != nil || now != was {
+			return false
+		}
+	}
 	for path, was := range sp.read {
 		now, err := os.ReadFile(path)
 		if (err != nil && !os.IsNotExist(err)) || (err == nil) != (was != nil) || !bytes.Equal(now, was) {
@@ -256,12 +288,46 @@ func (sp *settingsPull) unchanged() bool {
 	return true
 }
 
+// treeState identifies the content of a file, link or directory tree; a missing one
+// has a state of its own.
+func treeState(root string) (string, error) {
+	h := sha256.New()
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if path == root && os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		var data []byte
+		switch {
+		case d.Type().IsRegular():
+			data, err = os.ReadFile(path)
+		case d.Type()&fs.ModeSymlink != 0:
+			var target string
+			target, err = os.Readlink(path)
+			data = []byte(target)
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(h, "%q %v %d\n", rel, d.Type(), len(data))
+		h.Write(data)
+		return nil
+	})
+	return string(h.Sum(nil)), err
+}
+
 // plan builds one merge-settings or replace-settings step per settings
 // entry that would change. JSON files are merged by key; other formats and
 // directories are copied as whole entries under --replace and reported otherwise.
 func (sp *settingsPull) plan() ([]layer.Step, []settingsChangeJSON, error) {
 	def, configDir, replace := sp.def, sp.configDir, sp.replace
-	sp.read = map[string][]byte{}
+	sp.read, sp.trees = map[string][]byte{}, map[string]string{}
 	var steps []layer.Step
 	var report []settingsChangeJSON
 	for _, rule := range def.Classification {
@@ -300,6 +366,11 @@ func (sp *settingsPull) plan() ([]layer.Step, []settingsChangeJSON, error) {
 			if sp.sameTree(src, path, rel) {
 				continue // already identical: no backup, no prompt
 			}
+			state, err := treeState(path)
+			if err != nil {
+				return nil, nil, err
+			}
+			sp.trees[path] = state
 			step := layer.Step{Kind: kind, Path: path, Entry: rel, Source: src, IsDir: sfi.IsDir(), Confirm: true, Mode: sfi.Mode().Perm(),
 				Note: "copied as a whole from the default setup"}
 			if !sfi.IsDir() {
@@ -348,6 +419,10 @@ func (sp *settingsPull) plan() ([]layer.Step, []settingsChangeJSON, error) {
 		}
 		if data, err = views.Restore(data); err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", rel, err)
+		}
+		if kc := sp.keyCommandIn(rel); views.HiddenEndpoint != "" && kc != "" && slices.Contains(changed, kc) {
+			sp.notes = append(sp.notes, fmt.Sprintf("%s: the default setup's %s comes with the pull, but its env %s does not, because the profile has no endpoint of its own; to use that endpoint, set it on the profile: aprofile edit %s --endpoint <url>; until then the key goes to the harness's default endpoint",
+				rel, kc, views.HiddenEndpoint, sp.p.ID()))
 		}
 		if removed == nil {
 			removed = []string{}
@@ -405,6 +480,21 @@ func (sp *settingsPull) sameWithoutPlaced(defaultDoc, profileDoc []byte, rel str
 	}
 	_, removed, changed, err := layer.ReplaceSettings(views.Profile, views.Default, nil, nil)
 	return err == nil && len(removed)+len(changed) == 0
+}
+
+// keyCommandIn returns the key of the harness's shell key command when the settings
+// file rel holds it, otherwise "".
+func (sp *settingsPull) keyCommandIn(rel string) string {
+	if fl := sp.def.FolderLaunch; fl != nil && fl.KeyCommand != nil && fl.KeyCommand.Form == harness.KeyFormShell && fl.KeyCommand.File() == rel {
+		return fl.KeyCommand.Key()
+	}
+	return ""
+}
+
+func printPullNotes(a *app, p *profile.Profile, notes []string) {
+	for _, n := range notes {
+		fmt.Fprintf(a.errOut, "aprofile: note: %s: %s\n", p.ID(), n)
+	}
 }
 
 func printSettingsPlan(a *app, out settingsPullJSON) {

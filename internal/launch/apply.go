@@ -123,7 +123,8 @@ type ApplyOptions struct {
 	// from the same projection (wrapper.RenderOptions.Projected).
 	Projected func(file string) ([]byte, bool)
 	// Repaired, under DryRun, are the directories whose leaking link the caller's own
-	// dry-run steps replace: the files below them count as missing (Doc.Project).
+	// dry-run steps replace: the files below them count as missing (Doc.Project) and
+	// their record entries as forgotten (a real run calls ForgetRepaired).
 	Repaired []string
 	// Current, on a real run, re-reads the profile once the lock is held and
 	// before anything is planned. A caller that loaded p before taking the lock
@@ -159,6 +160,7 @@ func ApplyWith(p *profile.Profile, def *harness.Definition, configDir, recPath s
 		if err != nil {
 			return Result{}, err
 		}
+		rec = rec.withoutRepaired(opts.Repaired)
 		doc := ReadDocFor(def, configDir, rec).Project(opts.Projected, opts.Repaired)
 		res, err := PlanWith(p, def, doc, rec, opts.HookEnv)
 		if err != nil {
@@ -235,7 +237,7 @@ func applyLocked(p *profile.Profile, def *harness.Definition, configDir, recPath
 		if err := checkRoot(configDir); err != nil {
 			return res, err
 		}
-		if _, err := writeAhead(res.NewRecord, rec, res.featPlaced).Save(recPath); err != nil {
+		if _, err := writeAhead(res.NewRecord, rec, res.FeaturePlaced).Save(recPath); err != nil {
 			return res, fmt.Errorf("save launch record: %w", err)
 		}
 	}
@@ -260,7 +262,7 @@ func applyLocked(p *profile.Profile, def *harness.Definition, configDir, recPath
 // recorded for them), the new entries of next that replace a setting (a Codex auth
 // block replacing env_key, a feature entry with an Original), so a failed write
 // never loses the replaced value, and every new entry the plan places for a
-// feature (featPlaced, "file#location", from Result.featPlaced): a feature entry
+// feature (featPlaced, "file#location", from Result.FeaturePlaced): a feature entry
 // that replaces nothing was absent when planned, so recording it early claims no
 // user entry, and it lets a disable or a retry after a write that failed part way
 // remove it instead of a retry taking the generated value for a user's own (spec

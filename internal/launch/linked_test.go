@@ -112,6 +112,9 @@ func TestSettingsBelowLeakingLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	testutil.WriteFile(t, settings, `{"a":1}`)
+	if err := launch.ForgetRepaired(recPath, []string{"conf"}); err != nil { // as sync does before a repair
+		t.Fatal(err)
+	}
 	real, err := launch.ApplyWith(p, def, dir, recPath, launch.ApplyOptions{})
 	if err != nil || len(real.Steps) == 0 || !reflect.DeepEqual(res.Steps, real.Steps) {
 		t.Errorf("dry run %+v, real run %+v, %v", res.Steps, real.Steps, err)

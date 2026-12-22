@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"encoding/json"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -124,4 +125,26 @@ func TestEndpointShareAll(t *testing.T) {
 	before := treeState(t, filepath.Dir(def))
 	e.run(nil, "sync")
 	assertTreeUnchanged(t, "sync at all", before, treeState(t, filepath.Dir(def)))
+}
+
+// An endpoint only the wrapper carries (a reference value) loses against one in the
+// profile's own file: sync says where the credentials go and how to change that.
+func TestEndpointInFileBeatsWrapperOnlyEndpoint(t *testing.T) {
+	e := newEnv(t)
+	e.writeDefaultClaudeSettings(`{"env":{"ANTHROPIC_BASE_URL":"https://old-gateway.test"}}`)
+	e.run(nil, "add", "claude/work", "--auth-kind", "oauth-login", "--share", "content", "--env", "ANTHROPIC_BASE_URL=env:MY_ENDPOINT")
+	for i := range 2 {
+		_, errOut, err := e.tryRunSplit([]string{"MY_ENDPOINT=https://mine.test"}, "sync")
+		if err != nil || strings.Count(errOut, "env ANTHROPIC_BASE_URL wins over the endpoint set on the profile") != 1 || strings.Contains(errOut, ".test") {
+			t.Errorf("sync %d: %v\n%s", i, err, errOut)
+		}
+	}
+	settings := filepath.Join(e.configDir("claude", "work"), "settings.json")
+	m := readSettings(t, settings)
+	delete(envBlock(t, m), "ANTHROPIC_BASE_URL")
+	data, _ := json.Marshal(m)
+	writeFile(t, settings, string(data))
+	if _, errOut, err := e.tryRunSplit([]string{"MY_ENDPOINT=https://mine.test"}, "sync"); err != nil || strings.Contains(errOut, "wins over") {
+		t.Errorf("after the fix: %v\n%s", err, errOut)
+	}
 }

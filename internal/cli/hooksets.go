@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -316,6 +317,9 @@ func newHookSetsReapplyCmd() *cobra.Command {
 	return cmd
 }
 
+// beforeReapply is a test hook called after the confirmation.
+var beforeReapply func()
+
 func runHookSetsReapply(cmd *cobra.Command, ref string, dryRun, yes bool) error {
 	a, err := newApp(cmd)
 	if err != nil {
@@ -344,12 +348,15 @@ func runHookSetsReapply(cmd *cobra.Command, ref string, dryRun, yes bool) error 
 	}
 	lib, _ := a.loadHookLibrary()
 	recPath := a.paths.ManagedHooksPath(h, n)
-	rec, err := hooksets.LoadRecord(recPath)
-	if err != nil {
-		return err
-	}
 	configDir := a.paths.ProfileConfigDir(h, n)
-	hp, err := hooksets.PlanHooks(def, p, lib, rec, configDir, hooksets.PlanOptions{Reapply: true})
+	plan := func() (*hooksets.HookPlan, error) {
+		rec, err := hooksets.LoadRecord(recPath)
+		if err != nil {
+			return nil, err
+		}
+		return hooksets.PlanHooks(def, p, lib, rec, configDir, hooksets.PlanOptions{Reapply: true})
+	}
+	hp, err := plan()
 	if err != nil {
 		return err
 	}
@@ -383,6 +390,17 @@ func runHookSetsReapply(cmd *cobra.Command, ref string, dryRun, yes bool) error 
 	}
 	if err != nil {
 		return err
+	}
+	if beforeReapply != nil {
+		beforeReapply()
+	}
+	// The steps carry the whole new content of the hook file, which can hold other
+	// settings: what the harness wrote there while the prompt was open would be
+	// reverted.
+	if now, err := plan(); err != nil {
+		return err
+	} else if !reflect.DeepEqual(now.Steps, hp.Steps) {
+		return fmt.Errorf("profile %s: its hooks or the file that holds them changed while the command waited; run the command again (nothing changed)", p.ID())
 	}
 	var touched []string
 	seen := map[string]bool{}

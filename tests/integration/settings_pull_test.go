@@ -379,3 +379,158 @@ func TestSettingsPullLinkedParent(t *testing.T) {
 	}
 	assertTreeUnchanged(t, "settings pull", before, defaultState(t, e))
 }
+
+// An extra variable at a location that a feature could use is the profile's own while
+// the feature is off: the pull hides it like any placed entry (FR-012, FR-013, SC-004).
+func TestSettingsPullExtraVariableAtFeatureLocation(t *testing.T) {
+	const at = "OTEL_EXPORTER_OTLP_ENDPOINT"
+	e := newPullEnv(t, `{"theme":"dark"}`, "--auth-kind", "oauth-login", "--env", at+"=http://mine")
+	e.writeDefaultClaudeSettings(`{"theme":"dark","env":{"` + at + `":"http://theirs"}}`)
+	e.nothingToPull("extra variable")
+	e.writeDefaultClaudeSettings(`{"theme":"light","env":{"` + at + `":"http://theirs"}}`)
+	out := e.run(nil, "settings", "pull", "claude/work", "--yes")
+	if strings.Contains(out, at) || !strings.Contains(out, "changed: theme") {
+		t.Errorf("only the theme differs:\n%s", out)
+	}
+	if got := envBlock(t, readSettings(t, e.settings))[at]; got != "http://mine" {
+		t.Errorf("%s = %v, want the profile's own", at, got)
+	}
+	e.nothingToPull("extra variable, after a pull")
+}
+
+// Lists that hold the same items in another order or number differ for show and
+// doctor, so a replace lists and copies them (FR-015); a merge never reorders.
+func TestSettingsPullReplaceListOrder(t *testing.T) {
+	for _, after := range []string{`["b","a"]`, `["a","b","b"]`} {
+		e := newPullEnv(t, `{"permissions":{"allow":["a","b"]}}`, "--auth-kind", "oauth-login")
+		e.writeDefaultClaudeSettings(`{"permissions":{"allow":` + after + `}}`)
+		e.nothingToPull("merge "+after, nil, []string{"--dry-run"})
+		out := e.run(nil, "settings", "pull", "claude/work", "--replace", "--yes")
+		if strings.Count(out, "changed: permissions.allow") != 1 || strings.Contains(out, "removed:") {
+			t.Errorf("%s: want one change:\n%s", after, out)
+		}
+		if out := e.run(nil, "show", "claude/work"); strings.Contains(out, "differ from the default setup") {
+			t.Errorf("%s: show still reports a difference after --replace:\n%s", after, out)
+		}
+		e.nothingToPull("after the replace " + after)
+	}
+}
+
+// A merge keeps an empty list a list, and a null env in the default setup means no
+// env (SC-004, FR-015).
+func TestSettingsPullEmptyListAndNullEnv(t *testing.T) {
+	e := newPullEnv(t, `{"permissions":{"allow":[]}}`, "--auth-kind", "oauth-login")
+	e.writeDefaultClaudeSettings(`{"theme":"dark","permissions":{"allow":[]}}`)
+	e.run(nil, "settings", "pull", "claude/work", "--yes")
+	if perm, _ := readSettings(t, e.settings)["permissions"].(map[string]any); perm == nil || perm["allow"] == nil {
+		t.Errorf("the merge turned an empty list into null: %v", perm)
+	}
+	e.nothingToPull("empty list")
+
+	n := newPullEnv(t, `{"theme":"dark","env":null}`, "--auth-kind", "oauth-login")
+	n.nothingToPull("null env")
+	if out := n.run(nil, "show", "claude/work"); strings.Contains(out, "differ from the default setup") {
+		t.Errorf("null env: show reports a difference:\n%s", out)
+	}
+}
+
+// The placement after a pull can empty a hand-written endpoint before any sync saw
+// it: the user gets the note sync would print (FR-009).
+func TestSettingsPullEndpointNote(t *testing.T) {
+	for _, asJSON := range []bool{false, true} {
+		e := newPullEnv(t, `{"theme":"dark"}`, "--auth-kind", "oauth-login")
+		m := readSettings(t, e.settings)
+		envBlock(t, m)["ANTHROPIC_BASE_URL"] = "http://hand-written"
+		m["apiKeyHelper"] = "echo k"
+		data, _ := json.Marshal(m)
+		writeFile(t, e.settings, string(data))
+		e.writeDefaultClaudeSettings(`{"theme":"light"}`)
+		args := []string{"settings", "pull", "claude/work", "--yes"}
+		if asJSON {
+			args = append(args, "--json")
+		}
+		out, errOut, err := e.tryRunSplit(nil, args...)
+		if err != nil {
+			t.Fatalf("%v\n%s%s", err, out, errOut)
+		}
+		if got := envBlock(t, readSettings(t, e.settings))["ANTHROPIC_BASE_URL"]; got != "" {
+			t.Errorf("endpoint after the pull: %v", got)
+		}
+		text := errOut
+		if asJSON {
+			var r struct {
+				Notes []string `json:"notes"`
+			}
+			if err := json.Unmarshal([]byte(out), &r); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			text = strings.Join(r.Notes, "\n")
+		}
+		for _, want := range []string{"ANTHROPIC_BASE_URL is replaced by an empty entry", "edit claude/work --endpoint <url>", "default endpoint"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("json=%v: note lacks %q:\n%s", asJSON, want, text)
+			}
+		}
+		if strings.Contains(out+errOut, "hand-written") {
+			t.Errorf("json=%v: the value is printed:\n%s%s", asJSON, out, errOut)
+		}
+	}
+}
+
+// An env that is not an object blocks the placement of launch entries; replacing the
+// whole file repairs it, and every other pull names that way out and changes nothing.
+func TestSettingsPullReplaceRepairsBrokenEnv(t *testing.T) {
+	e := newPullEnv(t, `{"theme":"dark"}`, "--auth-kind", "oauth-login", "--model", "m")
+	const broken = `{"theme":"dark","env":"oops"}`
+	writeFile(t, e.settings, broken)
+	for _, mode := range [][]string{nil, {"env", "--replace"}} {
+		out, err := e.tryRun(nil, append([]string{"settings", "pull", "claude/work", "--yes"}, mode...)...)
+		if err == nil || !strings.Contains(out, "aprofile settings pull claude/work --replace") {
+			t.Errorf("%v: want an error with the fix (%v):\n%s", mode, err, out)
+		}
+		if readFile(t, e.settings) != broken {
+			t.Errorf("%v: the refused pull changed the file", mode)
+		}
+	}
+	dry := e.run(nil, "settings", "pull", "claude/work", "--replace", "--dry-run")
+	out := e.run(nil, "settings", "pull", "claude/work", "--replace", "--yes")
+	for _, text := range []string{dry, out} {
+		if !strings.Contains(text, "removed: env") {
+			t.Errorf("the unusable env is a difference:\n%s", text)
+		}
+	}
+	env := envBlock(t, readSettings(t, e.settings))
+	if v, has := env["ANTHROPIC_BASE_URL"]; env["ANTHROPIC_MODEL"] != "m" || !has || v != "" {
+		t.Errorf("env after the repair: %v", env)
+	}
+	e.nothingToPull("after the repair")
+}
+
+// A gateway setup that arrives in the default setup after the first sync: the pull
+// brings its key command, not its endpoint, which the placed empty entry hides. The
+// user is told before confirming (FR-009), and never sees a value.
+func TestSettingsPullGatewayKeyWithoutEndpoint(t *testing.T) {
+	const gateway = `{"theme":"dark","env":{"ANTHROPIC_BASE_URL":"https://gateway.test"},"apiKeyHelper":"cat /corp/gateway-key"}`
+	for _, mode := range [][]string{{"--dry-run"}, {"--yes"}, {"--replace", "--yes"}} {
+		e := newPullEnv(t, `{"theme":"dark"}`, "--auth-kind", "oauth-login")
+		e.writeDefaultClaudeSettings(gateway)
+		out, errOut, err := e.tryRunSplit(nil, append([]string{"settings", "pull", "claude/work"}, mode...)...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s%s", mode, err, out, errOut)
+		}
+		for _, want := range []string{"apiKeyHelper comes with the pull", "ANTHROPIC_BASE_URL does not", "edit claude/work --endpoint <url>", "default endpoint"} {
+			if strings.Count(errOut, want) != 1 {
+				t.Errorf("%v: want one note with %q:\n%s", mode, want, errOut)
+			}
+		}
+		if strings.Contains(out+errOut, "gateway.test") {
+			t.Errorf("%v: the endpoint's value is printed:\n%s%s", mode, out, errOut)
+		}
+	}
+	// With an endpoint of its own the profile keeps it, and there is nothing to say.
+	e := newPullEnv(t, `{"theme":"dark"}`, "--auth-kind", "oauth-login", "--endpoint", "http://mine")
+	e.writeDefaultClaudeSettings(gateway)
+	if _, errOut, err := e.tryRunSplit(nil, "settings", "pull", "claude/work", "--yes"); err != nil || strings.Contains(errOut, "aprofile: note:") {
+		t.Errorf("own endpoint: %v\n%s", err, errOut)
+	}
+}

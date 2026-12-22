@@ -54,10 +54,11 @@ type Result struct {
 	Reencoded []string
 
 	writes map[string][]byte
-	// featPlaced holds the "file#location" keys of the entries the plan places for
-	// the profile's features (not every location a feature could use), which
-	// writeAhead records before the files are written.
-	featPlaced map[string]bool
+	// FeaturePlaced holds the "file#location" keys of the entries the plan places for
+	// the profile's features (not every location a feature could use): writeAhead
+	// records them before the files are written, and a settings pull compares the
+	// value they replaced (PullViews).
+	FeaturePlaced map[string]bool
 }
 
 // Writes returns the new content of every file the plan changes.
@@ -129,14 +130,14 @@ func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 		return res, err
 	}
 	featEnvNames := map[string]bool{}
-	res.featPlaced = map[string]bool{}
+	res.FeaturePlaced = map[string]bool{}
 	for _, e := range featEnv {
 		featEnvNames[e.name] = true
 		want.env = append(want.env, e)
-		res.featPlaced[fl.EnvFile()+"#"+fl.EnvKey()+"."+e.name] = true
+		res.FeaturePlaced[fl.EnvFile()+"#"+fl.EnvKey()+"."+e.name] = true
 	}
 	for _, e := range featRest {
-		res.featPlaced[e.File+"#"+e.Location] = true
+		res.FeaturePlaced[e.File+"#"+e.Location] = true
 	}
 
 	// Every file the definition names or the record lists.
@@ -207,6 +208,9 @@ func PlanWith(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 		case harness.FormatJSON:
 			if keyHere && kc.Form == harness.KeyFormProviderAuth {
 				return res, fmt.Errorf("%s: cannot place launch settings: the provider-auth form needs a TOML file", f)
+			}
+			if envHere {
+				noteShadowedEndpoint(&res, def, fl, f, fd, rec)
 			}
 			if err := planJSON(&res, keepHint(p, def, doc, rec, res.Settings), fl, f, fd, rec, want, envHere, keyHere, featEnvNames, featHere); err != nil {
 				return res, err
@@ -327,6 +331,25 @@ func keepHint(p *profile.Profile, def *harness.Definition, doc Doc, rec Record, 
 			hint += "; until then the configured key goes to the harness's default endpoint"
 		}
 		return hint
+	}
+}
+
+// noteShadowedEndpoint says so when the profile sets the endpoint but only its
+// wrapper carries it (a reference value), and the profile's own file holds another
+// one aprofile did not place: the harness prefers the file's value, so the profile's
+// credentials would go there. An empty entry would hide the wrapper's value as well,
+// so the entry stays and the user removes it.
+func noteShadowedEndpoint(res *Result, def *harness.Definition, fl *harness.FolderLaunch, f string, fd FileDoc, rec Record) {
+	loc := fl.EnvKey() + "." + def.EndpointVar
+	cur, exists := jsonAt(fd.JSON, loc)
+	if def.EndpointVar == "" || !exists || jsonEmptyValue(cur) || rec.Has(f, loc) {
+		return
+	}
+	for _, s := range res.Settings {
+		if s.IsVariable() && s.Variable == def.EndpointVar && s.Carrier != CarrierFolder {
+			res.Notes = append(res.Notes, fmt.Sprintf("%s: the profile's own env %s wins over the endpoint set on the profile, which only the wrapper carries, so the profile's credentials go to the file's endpoint; to use the profile's, remove env.%s from %s", f, def.EndpointVar, def.EndpointVar, f))
+			return
+		}
 	}
 }
 

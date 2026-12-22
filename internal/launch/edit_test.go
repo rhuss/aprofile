@@ -10,6 +10,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
+	"github.com/rhuss/aprofile/internal/harness"
 	"github.com/rhuss/aprofile/internal/launch"
 	"github.com/rhuss/aprofile/internal/profile"
 )
@@ -83,6 +84,16 @@ func TestWithoutPlacements(t *testing.T) {
 	})
 }
 
+// wantedOf is a plan that places the entries of rec, those at feature locations for a
+// feature.
+func wantedOf(def *harness.Definition, rec launch.Record) launch.Result {
+	feat := map[string]bool{}
+	for _, l := range def.FeatureLocations() {
+		feat[l.File+"#"+l.Location] = true
+	}
+	return launch.Result{NewRecord: rec, FeaturePlaced: feat}
+}
+
 // SetOriginals makes the value a pull left at a feature entry's location what a
 // disable restores, also when it equals the feature's own value or the old original,
 // and clears it for a value the pull removed. It forgets the entries the profile no
@@ -108,10 +119,10 @@ func TestSetOriginals(t *testing.T) {
 	}
 	before := rec
 	before.Entries = append([]launch.Entry(nil), rec.Entries...)
-	if err := launch.SetOriginals(&rec, def, dir, wanted, []string{"other.json"}); err != nil || !reflect.DeepEqual(rec, before) {
+	if err := launch.SetOriginals(&rec, def, dir, wantedOf(def, wanted), []string{"other.json"}); err != nil || !reflect.DeepEqual(rec, before) {
 		t.Fatalf("another file: %+v %v", rec, err)
 	}
-	if err := launch.SetOriginals(&rec, def, dir, wanted, []string{"settings.json"}); err != nil {
+	if err := launch.SetOriginals(&rec, def, dir, wantedOf(def, wanted), []string{"settings.json"}); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{
@@ -184,7 +195,7 @@ func TestPullViews(t *testing.T) {
 		if tc.wanted != nil {
 			wanted = *tc.wanted
 		}
-		v, err := launch.PullViews(def, "settings.json", []byte(tc.profile), []byte(tc.def), tc.rec, wanted)
+		v, err := launch.PullViews(def, "settings.json", []byte(tc.profile), []byte(tc.def), tc.rec, wantedOf(def, wanted))
 		if err != nil {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
@@ -213,7 +224,7 @@ func TestPullViews(t *testing.T) {
 		}
 		same("written file", restored, tc.wantRestore)
 	}
-	if _, err := launch.PullViews(def, "settings.json", []byte("{not json"), []byte("{}"), launch.Record{}, launch.Record{}); err == nil {
+	if _, err := launch.PullViews(def, "settings.json", []byte("{not json"), []byte("{}"), launch.Record{}, launch.Result{}); err == nil {
 		t.Error("an invalid profile file is an error")
 	}
 }

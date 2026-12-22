@@ -328,3 +328,71 @@ func TestSettingsPullDirectoryIgnoresPlacedEntries(t *testing.T) {
 		t.Errorf("a second pull has nothing to do:\n%s", out)
 	}
 }
+
+// The prompt can stay open for long: a profile that was edited, or a settings
+// directory that changed meanwhile, stops the pull like a changed file does.
+func TestSettingsPullStopsWhenProfileOrDirectoryChanged(t *testing.T) {
+	h := testutil.HermeticHome(t)
+	testutil.WriteFile(t, filepath.Join(h.ConfigHome, "aprofile", "harnesses.d", "tx.yaml"),
+		"name: tx\nbinary: tx\nwrapper_prefix: tx\nconfig_env:\n  TX_DIR: \".\"\ndefault_config_location: \"~/.tx\"\n"+
+			"classification:\n  - { entry: rules/, layer: settings }\n")
+	paths, err := config.ResolvePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs := filepath.Join(h.Root, ".tx", "rules", "a")
+	mine := filepath.Join(paths.ProfileConfigDir("tx", "work"), "rules")
+	testutil.WriteFile(t, theirs, "old")
+	mustCLI(t, "add", "tx/work", "--share", "content")
+	mustCLI(t, "sync")
+	testutil.WriteFile(t, theirs, "new")
+	for name, change := range map[string]func(){
+		"directory": func() { testutil.WriteFile(t, filepath.Join(mine, "approved"), "by the user") },
+		"profile":   func() { mustCLI(t, "edit", "tx/work", "--share", "none", "--yes") },
+	} {
+		beforePull = func() { beforePull = nil; change() }
+		t.Cleanup(func() { beforePull = nil })
+		out, err := runCLI(t, "settings", "pull", "tx/work", "--replace", "--yes")
+		if err == nil || !strings.Contains(err.Error(), "changed while") || !strings.Contains(err.Error(), "nothing changed") {
+			t.Fatalf("%s: got %v\n%s", name, err, out)
+		}
+		if got := readOrEmpty(t, filepath.Join(mine, "a")); got == "new" {
+			t.Errorf("%s: the pull wrote", name)
+		}
+		mustCLI(t, "edit", "tx/work", "--share", "content", "--yes")
+	}
+	if got := readOrEmpty(t, filepath.Join(mine, "approved")); got != "by the user" {
+		t.Errorf("the added rule is lost: %q", got)
+	}
+}
+
+// hook-sets reapply writes the whole settings file: a permission the harness saved
+// while the prompt was open is not reverted.
+func TestHookSetsReapplyStopsWhenFileChanged(t *testing.T) {
+	h := testutil.HermeticHome(t)
+	testutil.SeedDefaults(t, h, "claude")
+	paths, err := config.ResolvePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.WriteFile(t, filepath.Join(paths.HooksDir(), "base.yaml"),
+		"name: base\nbodies:\n  claude:\n    Stop: [{ matcher: m, hooks: [{ type: command, command: base-hook }] }]\n")
+	mustCLI(t, "add", "claude/work", "--auth-kind", "oauth-login", "--share", "content", "--hook-sets", "base")
+	mustCLI(t, "sync")
+	settings := filepath.Join(paths.ProfileConfigDir("claude", "work"), "settings.json")
+	testutil.WriteFile(t, settings, `{"hooks":{}}`) // the hook was removed by hand
+	const saved = `{"hooks":{},"permissions":{"allow":["granted"]}}`
+	beforeReapply = func() { testutil.WriteFile(t, settings, saved) }
+	t.Cleanup(func() { beforeReapply = nil })
+	if out, err := runCLI(t, "hook-sets", "reapply", "claude/work", "--yes"); err == nil || !strings.Contains(err.Error(), "changed while the command waited") {
+		t.Errorf("got %v\n%s", err, out)
+	}
+	if got := readOrEmpty(t, settings); got != saved {
+		t.Errorf("the file changed: %s", got)
+	}
+	beforeReapply = nil
+	mustCLI(t, "hook-sets", "reapply", "claude/work", "--yes")
+	if got := readOrEmpty(t, settings); !strings.Contains(got, "granted") || !strings.Contains(got, "base-hook") {
+		t.Errorf("after a second run: %s", got)
+	}
+}

@@ -118,7 +118,7 @@ IDE extensions write lock files into the config dir of the session that started 
 | `aprofile mcp list <h>/<n>` / `mcp copy <from> <to> [server...]` | Inspect or copy MCP servers. |
 | `aprofile harness list` / `harness show <name>` | Inspect the effective harness definitions, the origin of each field and rule, and what each share level shares. |
 | `aprofile harness classify <harness> <entry> --as <category>` | Classify one entry in `harnesses.d`, merged with the built-in rules. |
-| `aprofile settings pull <h>/<n> [key...]` | Refresh a `content` profile's settings from the default setup (merge, or `--replace`). Entries aprofile placed itself are no difference, so when nothing else differs the command says there is nothing to change and neither asks nor backs up. |
+| `aprofile settings pull <h>/<n> [key...]` | Refresh a `content` profile's settings from the default setup (merge, or `--replace`). Entries aprofile placed itself are no difference, so when nothing else differs the command says there is nothing to change and neither asks nor backs up. A note tells you when a key command comes along without its endpoint, or when a hand-written endpoint is emptied. |
 | `aprofile hook-sets list\|show\|import\|reapply` | Manage the hook-set library. |
 | `aprofile help sharing` | The share-level guide in the terminal. |
 | `aprofile registry path` | Print the registry location. Each registry entry carries `harness`, `name`, `label`, `color`, `icon`, `auth_kind`, `model` (the profile's configured model, `""` when unset; added at format version 1), `primary`, `config_dir`, `wrapper_path`, `share`, `history_group`, and additively `export_to`, `yolo` and `flavors` (`name`, `label` and the effective `yolo` each; spec 008). |

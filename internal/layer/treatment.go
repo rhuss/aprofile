@@ -312,10 +312,13 @@ func differsFromDefault(def *harness.Definition, rel, path, src string, placed [
 
 // dropPlaced removes the placed launch entries from both documents before they are
 // compared; an env object that only held placed entries in the profile, and that
-// the default setup does not have, goes too.
+// the default setup does not have (a null one counts as none), goes too.
 func dropPlaced(profileDoc, defaultDoc map[string]any, placed []string) {
 	for _, loc := range placed {
 		if obj, name, ok := strings.Cut(loc, "."); ok {
+			if v, has := defaultDoc[obj]; has && v == nil {
+				delete(defaultDoc, obj)
+			}
 			for _, doc := range []map[string]any{profileDoc, defaultDoc} {
 				if m, isMap := doc[obj].(map[string]any); isMap {
 					delete(m, name)

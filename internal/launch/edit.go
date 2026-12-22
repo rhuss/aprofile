@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -47,6 +48,36 @@ func EditApply(p *profile.Profile, def *harness.Definition, configDir, recPath s
 	return applyLocked(p, def, configDir, recPath, rec, hookEnv)
 }
 
+// ForgetRepaired drops the record entries of files below the given directories, whose
+// leaking links are about to be replaced (layer.RepairedDirs): the files are prepared
+// as if they were missing, so what the record says about the old ones, such as the
+// value a feature replaced, does not hold for the new ones (spec 010 FR-004). It runs
+// before the repair, so a run that fails after it leaves no wrong record.
+func ForgetRepaired(recPath string, dirs []string) error {
+	rec, err := Load(recPath)
+	if err != nil {
+		return err
+	}
+	if len(rec.withoutRepaired(dirs).Entries) == len(rec.Entries) {
+		return nil
+	}
+	return UpdateRecord(recPath, func(rec *Record) error {
+		*rec = rec.withoutRepaired(dirs)
+		return nil
+	})
+}
+
+// withoutRepaired returns the record without the entries below the given directories.
+func (r Record) withoutRepaired(dirs []string) Record {
+	out := Record{FormatVersion: r.FormatVersion}
+	for _, e := range r.Entries {
+		if !slices.ContainsFunc(dirs, func(dir string) bool { return layer.Below(e.File, dir) }) {
+			out.Entries = append(out.Entries, e)
+		}
+	}
+	return out
+}
+
 // Views are the two documents a settings pull compares (spec 010 FR-012): one JSON
 // settings file of the profile and of the default setup, without the entries aprofile
 // placed.
@@ -58,17 +89,23 @@ type Views struct {
 	// own launch entries win: its values there never apply.
 	Default []byte
 
+	// HiddenEndpoint is the definition's endpoint variable when Default lacks a
+	// non-empty value the default setup has for it, because the profile holds the empty
+	// entry there; otherwise "".
+	HiddenEndpoint string
+
 	placed map[string]json.RawMessage // the entries Restore puts back, by location
 }
 
-// PullViews returns the views of file. wanted is the record the launch planner would
-// write now (Result.NewRecord): an entry of rec it no longer lists belongs to a
-// setting the profile has dropped, so it is taken out of the profile's view as the
-// next sync would, but neither hides the default setup's value nor is put back. A
+// PullViews returns the views of file. wanted is what the launch planner would place
+// now: an entry of rec its NewRecord no longer lists belongs to a setting the profile
+// has dropped, so it is taken out of the profile's view as the next sync would, but
+// neither hides the default setup's value nor is put back. A
 // feature entry is never hidden: its previous value, or the absence of one, is what
 // the pull compares (FR-014). An env object that only held placed entries is dropped
-// with them, unless the default setup has an empty one on purpose.
-func PullViews(def *harness.Definition, file string, profileDoc, defaultDoc []byte, rec, wanted Record) (Views, error) {
+// with them, unless the default setup has an empty one on purpose; a null env there
+// counts as none. An env of the profile that is not an object holds no entries.
+func PullViews(def *harness.Definition, file string, profileDoc, defaultDoc []byte, rec Record, wanted Result) (Views, error) {
 	prof, err := layer.DecodeJSONObject(profileDoc)
 	if err != nil {
 		return Views{}, fmt.Errorf("profile settings are not a valid JSON object: %w", err)
@@ -78,15 +115,27 @@ func PullViews(def *harness.Definition, file string, profileDoc, defaultDoc []by
 		return Views{}, fmt.Errorf("default setup settings are not a valid JSON object: %w", err)
 	}
 	v := Views{placed: map[string]json.RawMessage{}}
-	featLocs := featureLocationSet(def)
 	var emptied []string // objects of the profile that only held placed entries
 	for _, e := range recordIn(rec.migrated(), file) {
-		if !isFeatureEntry(featLocs, e) && wanted.Has(file, e.Location) {
-			if raw, ok := jsonAt(prof, e.Location); ok {
+		obj, _, nested := strings.Cut(e.Location, ".")
+		if raw, has := dflt[obj]; nested && has && bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			delete(dflt, obj)
+		}
+		if !wanted.isFeatureEntry(e) && wanted.NewRecord.Has(file, e.Location) {
+			raw, ok := jsonAt(prof, e.Location)
+			if ok {
 				v.placed[e.Location] = raw
+			}
+			if theirs, has := jsonAt(dflt, e.Location); has && nested && e.Location == obj+"."+def.EndpointVar && !jsonEmptyValue(theirs) && ok && jsonEmptyValue(raw) {
+				v.HiddenEndpoint = def.EndpointVar
 			}
 			if obj := deleteJSONAt(dflt, e.Location); obj != "" {
 				delete(dflt, obj)
+			}
+		}
+		if raw, has := prof[obj]; nested && has {
+			if _, err := layer.DecodeJSONObject(raw); err != nil {
+				continue // not an object: a difference as a whole
 			}
 		}
 		if e.HasOriginal() {
@@ -135,16 +184,15 @@ func (v Views) Restore(result []byte) ([]byte, error) {
 // runs before the entries are placed again. An entry of a written file that wanted
 // does not list is forgotten: the pull took it out of the file, and what is at its
 // location now is the user's.
-func SetOriginals(rec *Record, def *harness.Definition, configDir string, wanted Record, files []string) error {
-	featLocs := featureLocationSet(def)
+func SetOriginals(rec *Record, def *harness.Definition, configDir string, wanted Result, files []string) error {
 	doc := ReadDocFor(def, configDir, *rec)
 	var kept []Entry
 	for _, e := range rec.Entries {
 		if slices.ContainsFunc(files, func(f string) bool { return e.File == f || layer.Below(e.File, f) }) {
-			if !wanted.Has(e.File, e.Location) {
+			if !wanted.NewRecord.Has(e.File, e.Location) {
 				continue
 			}
-			if isFeatureEntry(featLocs, e) {
+			if wanted.isFeatureEntry(e) {
 				now, _, err := originalAt(doc.Files[e.File], e.File, e.Location)
 				if err != nil {
 					return err
@@ -158,9 +206,35 @@ func SetOriginals(rec *Record, def *harness.Definition, configDir string, wanted
 	return nil
 }
 
-// isFeatureEntry reports whether a recorded entry was placed for a feature.
-func isFeatureEntry(featLocs map[string]bool, e Entry) bool {
-	return featLocs[e.File+"#"+e.Location] || e.HasOriginal()
+// isFeatureEntry reports whether a recorded entry was placed for a feature: one the
+// plan places for a feature of the profile, or one that kept the value it replaced.
+// The location alone does not tell: an extra variable of the profile can use the name
+// a disabled feature would.
+func (r Result) isFeatureEntry(e Entry) bool {
+	return r.FeaturePlaced[e.File+"#"+e.Location] || e.HasOriginal()
+}
+
+// WithoutUnusableEnv returns the document without an env block of the folder's env
+// file that is not an object, and whether there was one: launch entries cannot be
+// placed there, and a pull that replaces the whole file repairs it.
+func (d Doc) WithoutUnusableEnv(def *harness.Definition) (Doc, bool) {
+	fl := def.FolderLaunch
+	if fl == nil || fl.Env == "" {
+		return d, false
+	}
+	fd := d.Files[fl.EnvFile()]
+	raw, has := fd.JSON[fl.EnvKey()]
+	if !has {
+		return d, false
+	}
+	if _, err := layer.DecodeJSONObject(raw); err == nil {
+		return d, false
+	}
+	out := Doc{Files: maps.Clone(d.Files)}
+	fd.JSON = maps.Clone(fd.JSON)
+	delete(fd.JSON, fl.EnvKey())
+	out.Files[fl.EnvFile()] = fd
+	return out, true
 }
 
 // jsonAt returns the value at a location ("<object>.<name>" or a top-level key).
