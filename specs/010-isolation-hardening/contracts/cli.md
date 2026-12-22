@@ -34,7 +34,7 @@ profile <id>: <rel> is a link -> <target>, so <command> would write outside the 
 ```
 
 `import cc-deck`: the same message as that profile's failure; other profiles continue, and the exit status is
-the one a failed profile gives today.
+the one a failed profile gives today. `--dry-run` reports the same failure.
 
 Config dir without a profile (`add --adopt`, `copy --adopt`, `import`): the fix is
 `remove the link <path> by hand (its target is not touched)`.
@@ -53,7 +53,10 @@ A parent that becomes a link between planning and writing: the step fails with
 <file>: the profile's own env <VAR> is replaced by an empty entry, so a launch from the folder no longer uses it; to keep it, set it on the profile: aprofile edit <id> --endpoint <url>
 ```
 
-- Added when a key or token stays configured: `; until then the configured key goes to the harness's default endpoint`.
+- No note when the entry is recorded and the recorded `APROFILE_SET_VARS` in the file still lists the
+  variable: aprofile placed that value, and the profile no longer has the setting. A hand edit of the empty
+  entry gets the note.
+- Added when a key or token stays configured, also as an extra variable: `; until then the configured key goes to the harness's default endpoint`.
 
 ## Settings pull
 

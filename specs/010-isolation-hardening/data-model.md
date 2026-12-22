@@ -22,8 +22,8 @@ above the path.
 | a history entry of a group member, or history is skipped | intended |
 | content, settings, plugin store or hook location | intended: its own rule links or unlinks it |
 
-Nothing is planned below an intended link. When the plan itself removes that link, the entries below it are
-planned as missing in the same run.
+Nothing is planned below an intended link, also when the same plan creates it. When the plan itself removes
+that link, the entries below it are planned as missing in the same run.
 
 **States**: `leaking` -> (`sync --fix-links`) -> `repaired` (real directory, entries planned as missing) ->
 (same run) -> prepared.
@@ -38,7 +38,7 @@ without an original.
 
 | Document | Content |
 |---|---|
-| Profile view | Profile file without placed entries, feature originals restored |
+| Profile view | Profile file without placed entries, feature originals restored; an `env` object this empties is dropped when the default view has none |
 | Default view | Default setup's file without the locations of non-feature placed entries; an `env` object this empties is dropped |
 | Written file | Result of the merge or replace on the views, plus the non-feature placed entries with their current values |
 

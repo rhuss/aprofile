@@ -48,7 +48,9 @@ All checks ran on 2026-12-22 on macOS with temporary homes, dummy credentials an
   restored. The default setup's document loses the non-feature placed locations, because its values there
   can never apply.
 - **Rationale**: feature entries need no special case. Their original, or its absence, is in the view and is
-  compared by the normal merge or replace rules (FR-014).
+  compared by the normal merge or replace rules (FR-014). After the write the original is taken from the
+  written file for every feature entry in it. `RefreshOriginals` compared the file before and after and missed
+  a default that equals the feature's value (found in plan review, reproduced).
 - **Alternatives considered**: `layer.dropPlaced`, as `show` and `doctor` use it. It ignores feature
   originals.
 
