@@ -50,12 +50,15 @@ aprofile placed.
 
 ## Design Decisions
 
-1. **`layer/linked.go`** (new). `HistoryMode` is none, member (with the store) or skipped.
+1. **`layer/linked.go`** (new). `HistoryMode` is none (zero value) or member, with the store when it is known;
+   skipped history counts as member.
    - `FirstLink(configDir, rel string) (link, target string, ok bool)`: the first linked component strictly
      above `rel`.
-   - `LeakingParents(def, level, configDir string, hist HistoryMode) ([]LinkedParent, error)`: data-model.md.
+   - `LeakingParents(def, configDir string, hist HistoryMode) []LinkedParent`: data-model.md. The share level
+     does not matter: a borrowable link is always handled by its own rule. A link of an entry that is not
+     history into the profile's own group store is handled by its rule too (spec 003 FR-022a).
    - `CheckParents(def, p, configDir, hist, command string) error`: the refusal of contracts/cli.md; a nil
-     profile selects the "by hand" fix.
+     profile selects the "by hand" fix. The id in the message comes from the definition and the config dir.
    - `WriteFileGuarded(root, path string, data, mode)`, `MkdirAllGuarded(root, path, mode)` and
      `RemoveAllGuarded(root, path)`: check `FirstLink` right before acting, for code that does not go through
      `Apply`.

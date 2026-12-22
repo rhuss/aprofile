@@ -12,12 +12,12 @@
 
 ## Phase 1: Setup
 
-- [ ] T001 Add an integration test helper in `tests/integration/linked_parent_test.go` that takes a snapshot of a directory tree (path, type, mode, link target, content hash) and compares two snapshots; use it to assert that a default setup is unchanged (SC-001)
+- [X] T001 Add an integration test helper in `tests/integration/linked_parent_test.go` that takes a snapshot of a directory tree (path, type, mode, link target, content hash) and compares two snapshots; use it to assert that a default setup is unchanged (SC-001)
 
 ## Phase 2: Foundational
 
-- [ ] T002 Write failing table tests in `internal/layer/linked_test.go` for `FirstLink` and `LeakingParents` covering every row of data-model.md "Linked parent": unclassified container, private entry that is also a parent (`data/opencode`), history entry with and without a group and with skipped history, content directory with a nested override rule, nested links (first wins), dangling link, glob rule, link in the default setup's own path (not reported); and for the guarded write helpers
-- [ ] T003 Implement `FirstLink`, `LeakingParents`, `CheckParents` and the guarded write helpers (messages of contracts/cli.md "Refusals", with and without a profile) in `internal/layer/linked.go` (DD 1)
+- [X] T002 Write failing table tests in `internal/layer/linked_test.go` for `FirstLink` and `LeakingParents` covering every row of data-model.md "Linked parent": unclassified container, private entry that is also a parent (`data/opencode`), history entry with and without a group and with skipped history, content directory with a nested override rule, nested links (first wins), dangling link, glob rule, link in the default setup's own path (not reported); and for the guarded write helpers
+- [X] T003 Implement `FirstLink`, `LeakingParents`, `CheckParents` and the guarded write helpers (messages of contracts/cli.md "Refusals", with and without a profile) in `internal/layer/linked.go` (DD 1)
 
 **Checkpoint**: the shared check exists; nothing uses it yet.
 
