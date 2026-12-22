@@ -65,10 +65,8 @@ func Apply(steps []Step, opts ApplyOptions) (applied, skipped []Step, err error)
 			applied = append(applied, s)
 			continue
 		}
-		for _, path := range []string{s.Path, s.Dest, s.Fallback} {
-			if err := CheckPath(opts.Root, path); err != nil {
-				return applied, skipped, errors.Join(append(leftovers, err)...)
-			}
+		if err := s.checkPaths(opts.Root); err != nil {
+			return applied, skipped, errors.Join(append(leftovers, err)...)
 		}
 		if s.Confirm {
 			if opts.Backup == nil {
@@ -79,6 +77,10 @@ func Apply(steps []Step, opts ApplyOptions) (applied, skipped []Step, err error)
 				return applied, skipped, fmt.Errorf("back up %s: %w", s.Path, err)
 			}
 			s.Backup = dir
+			// The backup can take a while: check again right before the write.
+			if err := s.checkPaths(opts.Root); err != nil {
+				return applied, skipped, errors.Join(append(leftovers, err)...)
+			}
 		}
 		if err := applyStep(&s, opts); err != nil {
 			if s.Backup != "" {
@@ -96,6 +98,16 @@ func Apply(steps []Step, opts ApplyOptions) (applied, skipped []Step, err error)
 		applied = append(applied, s)
 	}
 	return applied, skipped, errors.Join(leftovers...)
+}
+
+// checkPaths is CheckPath for every path of the step.
+func (s Step) checkPaths(root string) error {
+	for _, path := range []string{s.Path, s.Dest, s.Fallback} {
+		if err := CheckPath(root, path); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // swapCleanupError is replaceDirAtomic's error after the swap: the new copy is

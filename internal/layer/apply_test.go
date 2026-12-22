@@ -342,3 +342,25 @@ func TestApplyNeedsRoot(t *testing.T) {
 		t.Errorf("a dry run needs no root: %v", err)
 	}
 }
+
+// Checkpoint 1: a backup takes time. A parent that becomes a link while it runs is
+// caught before the step deletes anything.
+func TestApplyChecksAgainAfterBackup(t *testing.T) {
+	base := t.TempDir()
+	root, target := filepath.Join(base, "profile"), filepath.Join(base, "target")
+	testutil.WriteFile(t, filepath.Join(target, "skills", "f"), "theirs")
+	testutil.WriteFile(t, filepath.Join(root, "p", "skills", "f"), "mine")
+	before := entryStates(t, target)
+	_, _, err := layer.Apply([]layer.Step{{Kind: layer.StepReplaceWithLink, Path: filepath.Join(root, "p", "skills"), Entry: "p/skills", IsDir: true,
+		Source: filepath.Join(target, "skills"), Confirm: true}}, layer.ApplyOptions{Root: root, Yes: true, Backup: func([]string) (string, error) {
+		if err := os.Rename(filepath.Join(root, "p"), filepath.Join(base, "moved")); err != nil {
+			t.Fatal(err)
+		}
+		symlinkAt(t, target, filepath.Join(root, "p"))
+		return "b", nil
+	}})
+	if err == nil || !strings.Contains(err.Error(), "p became a link") {
+		t.Errorf("got %v", err)
+	}
+	assertSameStates(t, before, entryStates(t, target))
+}

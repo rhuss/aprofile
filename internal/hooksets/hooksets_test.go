@@ -720,7 +720,10 @@ func TestPreviewAfterLinkedParent(t *testing.T) {
 			if err := os.Remove(filepath.Join(h.dir, "conf")); err != nil {
 				t.Fatal(err)
 			}
-			_, applied, err := hooksets.SyncProfile(h.def, p, h.lib, recPath, h.dir, []string{"conf"}, false)
+			if err := hooksets.ForgetRepaired(h.def, recPath, []string{"conf"}); err != nil {
+				t.Fatal(err)
+			}
+			_, applied, err := hooksets.SyncProfile(h.def, p, h.lib, recPath, h.dir, false)
 			if err != nil || len(applied) != 1 || applied[0].String() != hp.Steps[0].String() {
 				t.Errorf("applied %v, want the previewed %v (%v)", applied, hp.Steps, err)
 			}

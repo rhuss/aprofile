@@ -329,6 +329,16 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store, settings *
 				return opts.Backup(h, n, paths)
 			}
 		}
+		if opts.FixLinks && !opts.DryRun {
+			var dirs []string
+			for _, lp := range layer.LeakingParents(def, configDir, prep.HistoryMode()) {
+				dirs = append(dirs, lp.Rel)
+			}
+			if err := hooksets.ForgetRepaired(def, paths.ManagedHooksPath(p.Harness, p.Name), dirs); err != nil {
+				problem(p.ID(), fmt.Sprintf("profile %s: hook sets: %v; nothing was repaired", p.ID(), err))
+				continue
+			}
+		}
 		changes, err := layer.PrepareConfigDirWith(def, p, configDir, prep)
 		for _, c := range changes {
 			pp.ConfigDir.Steps = append(pp.ConfigDir.Steps, StepPlan{Action: c.Action, Path: stepPath(c.Step, c.Path), Note: c.Note, Mutating: c.Mutating()})
@@ -745,16 +755,15 @@ func syncWriteConfig(def *harness.Definition, p *profile.Profile, hctx harness.H
 // Diverged entries are reported and left alone; a referenced set missing from the
 // library, or a set whose body does not fit the harness, is a problem (sync exits
 // non-zero) and its entries stay unchanged. done are the config-dir steps of this
-// run: hooks below a directory they repair are placed again, and a dry run previews
-// that against the repaired directory.
+// run: a dry run previews the hooks below a directory they repair against the
+// repaired directory.
 func syncHooks(paths *config.Paths, def *harness.Definition, p *profile.Profile, lib map[string]*hooksets.Set, configDir string, done []layer.Step, opts Options, res *Result,
 	pp *ProfilePlan, problem, note func(id, msg string)) error {
 	recPath := paths.ManagedHooksPath(p.Harness, p.Name)
-	repaired := layer.RepairedDirs(done)
 	var hp *hooksets.HookPlan
 	var applied []layer.Step
 	var err error
-	if opts.DryRun && len(repaired) > 0 {
+	if opts.DryRun && len(layer.RepairedDirs(done)) > 0 {
 		var rec *hooksets.Record
 		if rec, err = hooksets.LoadRecord(recPath); err == nil {
 			hp, err = hooksets.PreviewAfter(def, p, lib, rec, configDir, done)
@@ -763,7 +772,7 @@ func syncHooks(paths *config.Paths, def *harness.Definition, p *profile.Profile,
 			applied = hp.Steps
 		}
 	} else {
-		hp, applied, err = hooksets.SyncProfile(def, p, lib, recPath, configDir, repaired, opts.DryRun)
+		hp, applied, err = hooksets.SyncProfile(def, p, lib, recPath, configDir, opts.DryRun)
 	}
 	for _, s := range applied {
 		res.Changes = append(res.Changes, "hooks "+p.ID()+": "+s.String())

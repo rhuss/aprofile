@@ -1138,3 +1138,30 @@ func assertSameStates(t *testing.T, before, after map[string]string) {
 		t.Errorf("the default setup changed:\nbefore %v\nafter  %v", before, after)
 	}
 }
+
+// Checkpoint 1: sync skips a step that replaces profile data, so the directory stays
+// real and the entries below it are still prepared, reported and repaired.
+func TestPrepareBelowSkippedReplace(t *testing.T) {
+	head := nestedDef[:strings.Index(nestedDef, "  - { entry: \"data/auth.json\"")]
+	def := loadToy(t, head+`  - { entry: "rules/", layer: settings }
+  - { entry: "rules/state/", layer: state }
+  - { entry: "rules/logs/", layer: state }
+`)
+	home, dir := t.TempDir(), t.TempDir()
+	testutil.WriteFile(t, filepath.Join(home, ".nest", "rules", "a"), "theirs")
+	testutil.WriteFile(t, filepath.Join(dir, "rules", "a"), "mine")
+	symlinkAt(t, t.TempDir(), filepath.Join(dir, "rules", "state"))
+	p := &profile.Profile{Harness: "nest", Name: "w", Share: profile.ShareAll}
+	changes, err := layer.PrepareConfigDirWith(def, p, dir, layer.PrepareOptions{Home: home, FixLinks: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range changes {
+		got = append(got, c.Action+" "+c.Step.Entry)
+	}
+	sort.Strings(got)
+	if strings.Join(got, ",") != "fix-link rules/state,mkdir rules/logs,needs-confirm rules" {
+		t.Errorf("got %v", got)
+	}
+}

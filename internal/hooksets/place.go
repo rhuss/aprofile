@@ -43,10 +43,10 @@ type PlanOptions struct {
 	// Reapply re-places diverged entries (hook-sets reapply, FR-028): a replaced
 	// file or a group edited in place is replaced after a backup (Confirm steps).
 	Reapply bool
-	// Repaired are the directories whose leaking link was replaced with an empty
-	// directory in the same run (layer.RepairedDirs). Recorded entries below them
-	// were not removed by hand: they are forgotten, so the sets that still apply
-	// place theirs again (spec 010 FR-004).
+	// Repaired are the directories whose leaking link the previewed steps replace with
+	// an empty directory (layer.RepairedDirs). Recorded entries below them were not
+	// removed by hand: they are forgotten, so the sets that still apply place theirs
+	// again (spec 010 FR-004). A real run calls ForgetRepaired instead.
 	Repaired []string
 }
 
@@ -63,9 +63,7 @@ func PlanHooks(def *harness.Definition, p *profile.Profile, lib map[string]*Set,
 	if rec == nil {
 		rec = &Record{FormatVersion: RecordFormatVersion}
 	}
-	if slices.ContainsFunc(opts.Repaired, func(dir string) bool { return layer.Below(def.Hooks.File(), dir) }) {
-		rec = &Record{FormatVersion: RecordFormatVersion, Entries: otherForm(rec, def.Hooks.Form)}
-	}
+	rec = withoutRepaired(def, rec, opts.Repaired)
 	_, _, belowLink := layer.FirstLink(configDir, def.Hooks.File())
 	var applying []*Set
 	if p.ShareLevel() == profile.ShareAll {
@@ -128,6 +126,30 @@ func PlanHooks(def *harness.Definition, p *profile.Profile, lib map[string]*Set,
 		err = planFiles(def, applying, missing, rec, configDir, opts, hp)
 	}
 	return hp, err
+}
+
+// withoutRepaired returns rec without the entries below the given directories.
+func withoutRepaired(def *harness.Definition, rec *Record, dirs []string) *Record {
+	if !slices.ContainsFunc(dirs, func(dir string) bool { return layer.Below(def.Hooks.File(), dir) }) {
+		return rec
+	}
+	return &Record{FormatVersion: RecordFormatVersion, Entries: otherForm(rec, def.Hooks.Form)}
+}
+
+// ForgetRepaired drops the recorded entries below the given directories, whose
+// leaking links are about to be repaired. It runs before the repair: the entries are
+// not in the profile either way, and a run that fails after the repair must not leave
+// a record that makes them look removed by hand.
+func ForgetRepaired(def *harness.Definition, recPath string, dirs []string) error {
+	if def.Hooks == nil || len(dirs) == 0 {
+		return nil
+	}
+	rec, err := LoadRecord(recPath)
+	if err != nil {
+		return err
+	}
+	_, err = withoutRepaired(def, rec, dirs).Save(recPath)
+	return err
 }
 
 type desiredGroup struct {
@@ -759,14 +781,13 @@ func touches(path, target string) bool {
 // SyncProfile places the managed hook entries of one profile and saves its record
 // (FR-028): it loads the record, plans, applies the plan in safe mode and writes
 // the record, unless dryRun. sync and edit --share both use it, so the rules for
-// the record (including at share level all) live in PlanHooks only. repaired are the
-// directories the same run repaired (PlanOptions.Repaired).
-func SyncProfile(def *harness.Definition, p *profile.Profile, lib map[string]*Set, recPath, configDir string, repaired []string, dryRun bool) (*HookPlan, []layer.Step, error) {
+// the record (including at share level all) live in PlanHooks only.
+func SyncProfile(def *harness.Definition, p *profile.Profile, lib map[string]*Set, recPath, configDir string, dryRun bool) (*HookPlan, []layer.Step, error) {
 	rec, err := LoadRecord(recPath)
 	if err != nil {
 		return nil, nil, err
 	}
-	hp, err := PlanHooks(def, p, lib, rec, configDir, PlanOptions{Repaired: repaired})
+	hp, err := PlanHooks(def, p, lib, rec, configDir, PlanOptions{})
 	if err != nil {
 		return nil, nil, err
 	}

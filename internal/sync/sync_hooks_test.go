@@ -281,3 +281,57 @@ func TestSyncLinkedParent(t *testing.T) {
 		t.Errorf("the next sync changes nothing: %v", again.Changes)
 	}
 }
+
+// Checkpoint 1: a run that repairs a linked parent and then fails must not leave a
+// record that makes the next sync take the hooks below it for removed by hand.
+func TestSyncRepairThenFailureKeepsHooksWanted(t *testing.T) {
+	paths, set, store := setup(t, map[string]string{"nest": strings.Replace(linkedDef, "exec_hook: { operations: [write-config] }\n", "", 1)})
+	def, ok := set.Get("nest")
+	if !ok {
+		t.Fatal(set.Errors())
+	}
+	testutil.WriteFile(t, filepath.Join(paths.HooksDir(), "base.yaml"),
+		"name: base\nbodies:\n  nest:\n    Stop: [{ matcher: m, hooks: [{ type: command, command: base-hook }] }]\n")
+	if err := store.Save(&profile.Profile{Harness: "nest", Name: "work", Share: profile.ShareContent, AuthKind: "login", HookSets: []string{"base"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(paths, set, store, nil, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	dir := paths.ProfileConfigDir("nest", "work")
+	if err := os.RemoveAll(filepath.Join(dir, "conf")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(dir, "conf")); err != nil {
+		t.Fatal(err)
+	}
+	// A step after the repair fails: own/ is copied, but one file cannot be read.
+	if err := os.RemoveAll(filepath.Join(dir, "own")); err != nil {
+		t.Fatal(err)
+	}
+	defaultOwn := def.DefaultPath("own")
+	testutil.WriteFile(t, filepath.Join(defaultOwn, "f"), "x")
+	if err := os.Chmod(filepath.Join(defaultOwn, "f"), 0); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run(paths, set, store, nil, Options{FixLinks: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Problems) == 0 {
+		t.Skip("the unreadable file was copied (running as root)")
+	}
+	if fi, err := os.Lstat(filepath.Join(dir, "conf")); err != nil || !fi.IsDir() {
+		t.Fatalf("the link was repaired before the failure: %v %v", fi, err)
+	}
+	if err := os.Chmod(filepath.Join(defaultOwn, "f"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err = Run(paths, set, store, nil, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.HookChanges != 1 || count(res.Notes, "diverged") != 0 {
+		t.Errorf("the hooks are placed again: %v %v", res.Changes, res.Notes)
+	}
+}

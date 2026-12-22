@@ -144,6 +144,10 @@ type PlanOptions struct {
 	// SkipHistory leaves every history entry exactly as it is (no step at all): used
 	// for a profile assigned to a history group that does not exist (FR-022c).
 	SkipHistory bool
+	// Safe says that the Confirm steps of the plan will be skipped (ApplyOptions.Safe):
+	// a directory such a step would replace with a link stays real, and the entries
+	// below it are planned.
+	Safe bool
 }
 
 // Plan computes the change plan that brings configDir to the given share level
@@ -255,6 +259,9 @@ func (pl *planner) planLeakingParents() map[string]bool {
 // track records what the steps planned for one rule make of its entry.
 func (pl *planner) track(steps []Step) {
 	for _, s := range steps {
+		if s.Confirm && pl.opts.Safe {
+			continue
+		}
 		switch s.Kind {
 		case StepLink, StepReplaceWithLink, StepLinkHistory, StepRelinkHistory:
 			pl.dirs[s.Entry] = plannedDir{link: true}

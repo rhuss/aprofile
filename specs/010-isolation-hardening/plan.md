@@ -68,11 +68,13 @@ aprofile placed.
    itself. Rules below an unrepaired leaking parent, and the private rule for the link itself, are skipped.
    A rule that is a path prefix of another rule is planned before it; the order is otherwise unchanged. When
    the plan turns such a parent into a link (`link`, `replace-with-link`, `link-history`,
-   `relink-history`) or leaves it linked on purpose, nothing below it is planned. When the plan removes the
+   `relink-history`) or leaves it linked on purpose, nothing below it is planned; a step the caller will
+   skip because it needs a confirmation (`PlanOptions.Safe`) does not count. When the plan removes the
    parent's link, the rules below are planned as missing. `walk` output for a reported parent is dropped.
    `Unclassified` leaves out linked containers.
 3. **Apply guard** (`layer/apply.go`): `ApplyOptions.Root` is the config dir. Before the backup and before
-   each step, every step path below `Root` is checked with `FirstLink`; a hit fails the step. All callers set
+   each step (again after a backup), every step path below `Root` is checked with `FirstLink`; a hit fails
+   the step. All callers set
    it: `PrepareConfigDirWith`, `edit --share`, history changes, `settings pull`, `hook-sets reapply`,
    `SyncProfile`, `PreviewAfter`. `Apply` returns an error for a mutating plan without `Root`, so a new
    caller cannot forget it; tests that call `Apply` directly pass their directory. The writers outside
@@ -82,8 +84,9 @@ aprofile placed.
 4. **Hook sets** (`hooksets/place.go`): below a link above the hook location, leaking or intended, `PlanHooks`
    plans nothing and keeps the record; it checks the config dir itself. `PlanOptions` gets
    `Repaired []string`: recorded entries below a repaired directory are dropped before planning (research
-   R5). `SyncProfile` takes the repaired directories; `PreviewAfter` derives them from the steps it gets
-   (`layer.RepairedDirs`). `PreviewAfter` recreates a link above the hook location in its scratch copy
+   R5). `PreviewAfter` derives them from the steps it gets (`layer.RepairedDirs`); a real `sync` drops the
+   entries from the stored record before the repair (`ForgetRepaired`), so a run that fails half way loses
+   nothing. `PreviewAfter` recreates a link above the hook location in its scratch copy
    instead of copying through it, so the steps repair it there or nothing is planned below it. Callers pass
    only the steps the real run would apply (`sync` leaves out needs-confirm steps). `sync --dry-run` uses it
    only when a parent is repaired.

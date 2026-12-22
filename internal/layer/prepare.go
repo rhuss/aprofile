@@ -75,7 +75,7 @@ func PrepareConfigDirWith(def *harness.Definition, p *profile.Profile, configDir
 		upgrade = p.ShareImplicit
 	}
 	po := PlanOptions{FixLinks: opts.FixLinks, Relink: opts.Relink, Upgrade: upgrade,
-		HistoryStore: opts.HistoryStore, ExplicitJoin: opts.ExplicitJoin, SkipHistory: opts.SkipHistory}
+		HistoryStore: opts.HistoryStore, ExplicitJoin: opts.ExplicitJoin, SkipHistory: opts.SkipHistory, Safe: !opts.Relink}
 	if p != nil {
 		po.ProfileID = p.ID()
 	}
