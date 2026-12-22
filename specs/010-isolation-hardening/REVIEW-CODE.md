@@ -73,6 +73,8 @@ None open.
 
 ### Spec Evolution Candidates
 
+Decided by Roland on 2026-12-22: both stay as they are, with their warnings. Nothing to build.
+
 - **Endpoint with a reference value:** if the profile sets its endpoint as a reference (`--env ANTHROPIC_BASE_URL=env:X`), only the wrapper carries it. A copied or hand-written endpoint in the profile's own file still wins, also for wrapper launches, so the profile's credentials go there. `sync`, `show` and `doctor` now say so. Removing the entry would be the safe behavior, but it deletes a user's value, which the spec does not allow today.
 - **Pulled gateway key:** the pull brings the key command and leaves the endpoint behind, as FR-013 asks. The note warns before the confirmation. Holding the key command back would be safer.
 
