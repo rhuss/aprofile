@@ -24,7 +24,9 @@ of the linked directory.
 ```
 
 `show` lists `<rel>` with status `leaking-link` and omits the entries below it. `show --json` adds one entry
-with category `directory` and status `leaking-link`.
+with category `directory` and status `leaking-link`. Its existing list `folder.wrapper_only` still names each
+launch setting only the wrapper carries (FR-018a); below a linked parent the reason is `linked-dir:<rel>`. The
+text output names the directory once instead.
 
 Refusals of `copy`, `mcp copy`, `edit --group`, `edit --no-group`, `hook-sets reapply` and `login`, exit 1,
 before any write and any prompt, and also under `--dry-run`:
@@ -57,12 +59,22 @@ A parent that becomes a link between planning and writing: the step fails with
   variable: aprofile placed that value, and the profile no longer has the setting. A hand edit of the empty
   entry gets the note.
 - Added when a key or token stays configured, also as an extra variable: `; until then the configured key goes to the harness's default endpoint`.
+- The profile sets the endpoint, but only its wrapper carries it (a reference value), and the profile's own file
+  holds another one: the entry stays, and each `sync` prints the note `<file>: the profile's own env <VAR> wins
+  over the endpoint set on the profile, ...` with the way to remove it.
 
 ## Settings pull
 
 - Only placed entries differ: `nothing to change: the profile's settings already match`, no prompt, no
   backup, exit 0. `--json` returns an empty `changes` list.
-- Otherwise `changes` lists real differences only.
+- Otherwise `changes` lists real differences only. A list with the same items in another order or number is one
+  under `--replace`.
+- Notes on standard error, and in the additional `--json` list `notes` (omitted when empty): the endpoint note
+  above when the placement after the pull empties an endpoint, and a note when the default setup's key command is
+  pulled while its endpoint is not, because the profile has none of its own.
+- The profile, its settings or its launch record changed while the prompt was open: error, nothing changed.
+- `env` in the profile's file is not an object: only a whole-file `--replace` repairs it; every other pull fails
+  and names that command.
 - An unreadable launch record: error, nothing changed.
 
 ## Private directories
