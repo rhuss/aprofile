@@ -5,8 +5,8 @@ status: drafted
 mode: light
 steps_total: 8
 step_results: pending,pending,pending,pending,pending,pending,pending,pending
-drafted_at: 7394e3e
-drafted_fingerprint: 94b98828927d9ba7b5dd65fa3a38332e5367ef821580e84da01b66babc56d69d
+drafted_at: 1017c9e
+drafted_fingerprint: 203970931c59e1db7f4ab01b4876e3cb41b16adf8f750e321890fbe42b2c49b8
 tested_at:
 tested_fingerprint:
 updated: 2026-12-23
@@ -15,8 +15,9 @@ updated: 2026-12-23
 # Try it: Default-Setup Hook Gap Resolution
 
 <!-- runbook-status -->
-> **Status:** drafted · 0 of 8 steps · Mode: light · Drafted at 7394e3e · 2026-12-23
+> **Status:** drafted · 0 of 8 steps · Mode: light · Drafted at 1017c9e · 2026-12-23
 <!-- /runbook-status -->
+
 
 ## What you're testing
 
