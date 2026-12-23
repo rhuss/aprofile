@@ -208,8 +208,9 @@ func IneffectiveDeclines(def *harness.Definition, defaultEntries, profileEntries
 }
 
 // ShellQuote quotes v for a POSIX shell (FR-003, SC-003): single quotes around
-// the whole value, a single quote inside spelled '\'' so a fix line pasted into a
-// fresh shell passes the entry's values exactly as the settings file holds them.
+// the whole value, a single quote inside closed, escaped and reopened, so a fix line
+// pasted into a fresh shell passes the entry's values exactly as the settings file
+// holds them.
 func ShellQuote(v string) string {
 	return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
 }

@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -143,8 +144,8 @@ func TestDoctorHookGapBoundaries(t *testing.T) {
 	paths, set, store := gapsSetup(t)
 	_ = prepared(t, paths, set, store, "claude", "noneprof", profile.ShareNone)
 	_ = prepared(t, paths, set, store, "claude", "allprof", profile.ShareAll)
-	_ = prepared(t, paths, set, store, "opencode", "oc", profile.ShareContent)  // files form
-	_ = prepared(t, paths, set, store, "nohooks", "nn", profile.ShareContent)   // no hook location, content profile
+	_ = prepared(t, paths, set, store, "opencode", "oc", profile.ShareContent) // files form
+	_ = prepared(t, paths, set, store, "nohooks", "nn", profile.ShareContent)  // no hook location, content profile
 
 	findings, err := Run(paths, set, store)
 	if err != nil {
@@ -375,5 +376,90 @@ func TestDoctorDeclineSilencesGap(t *testing.T) {
 	gaps := gapFindingsOf(findings)
 	if len(gaps) != 1 || gaps[0].HookGap.Event != "Stop" || gaps[0].HookGap.Command != "notify.sh" {
 		t.Fatalf("want only the not-declined Stop entry as a gap, got %s", dump(gaps))
+	}
+}
+
+// Spec 009 with spec 010 FR-003: when a directory above the hook location leaks, the
+// hook file behind the link is the default setup's, not the profile's. Reading it
+// would hide every gap and call every decline moot, with an undecline command as the
+// fix. The link is the one finding; the gaps and declines are judged again after the
+// repair. Below a directory the profile links on purpose, the hooks behind the link
+// are the ones it runs, so they cover (FR-002).
+func TestDoctorHookGapsBelowLinkedParent(t *testing.T) {
+	const definition = `name: nest
+binary: sh
+wrapper_prefix: nest
+config_env: { NEST_HOME: "." }
+default_config_location: "~/.nest"
+default_auth_kind: login
+auth_kinds: [{ name: login, vars: {} }]
+classification:
+  - { entry: "conf/auth.json", layer: credentials }
+%shooks: { location: "conf/hooks.json#hooks", form: event-groups }
+`
+	for _, tc := range []struct {
+		name, rule    string
+		linked        string // the hook findings while conf is a link
+		linkedProblem bool
+	}{
+		{"leaking", "", "", true},
+		{"intended", "  - { entry: \"conf/\", layer: content }\n", "moot declined.sh, stale gone.sh", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := testutil.HermeticHome(t)
+			paths, _ := config.ResolvePaths()
+			testutil.WriteFile(t, filepath.Join(paths.HarnessesDir(), "nest.yaml"), fmt.Sprintf(definition, tc.rule))
+			target := filepath.Join(h.Root, ".nest", "conf")
+			testutil.WriteFile(t, filepath.Join(target, "hooks.json"),
+				`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"declined.sh"},{"type":"command","command":"missing.sh"}]}]}}`)
+			set, _ := harness.Load(paths.HarnessesDir())
+			if errs := set.Errors(); len(errs) > 0 {
+				t.Fatal(errs)
+			}
+			store := profile.NewStore(paths)
+			p := &profile.Profile{Harness: "nest", Name: "work", Share: profile.ShareContent, AuthKind: "login",
+				DeclinedHooks: []profile.Decline{{Event: "Stop", Command: "declined.sh"}, {Event: "Stop", Command: "gone.sh"}}}
+			if err := store.Save(p); err != nil {
+				t.Fatal(err)
+			}
+			conf := filepath.Join(paths.ProfileConfigDir("nest", "work"), "conf")
+			state := func() (hooks string, linkProblem bool) {
+				t.Helper()
+				findings, err := Run(paths, set, store)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var kinds []string
+				for _, f := range gapFindingsOf(findings) {
+					kinds = append(kinds, f.HookGap.Kind+" "+f.HookGap.Command)
+				}
+				return strings.Join(kinds, ", "), findingWith(findings, `directory "conf" is a symlink`) != nil
+			}
+			own := func() {
+				t.Helper()
+				if err := os.RemoveAll(conf); err != nil {
+					t.Fatal(err)
+				}
+				testutil.WriteFile(t, filepath.Join(conf, "hooks.json"), "{}")
+			}
+			const healthy = "gap missing.sh, stale gone.sh"
+			own()
+			if got, problem := state(); got != healthy || problem {
+				t.Fatalf("own directory: %q, link problem %v", got, problem)
+			}
+			if err := os.RemoveAll(conf); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, conf); err != nil {
+				t.Fatal(err)
+			}
+			if got, problem := state(); got != tc.linked || problem != tc.linkedProblem {
+				t.Errorf("linked directory: %q, link problem %v; want %q, %v", got, problem, tc.linked, tc.linkedProblem)
+			}
+			own()
+			if got, problem := state(); got != healthy || problem {
+				t.Errorf("after the repair: %q, link problem %v", got, problem)
+			}
+		})
 	}
 }

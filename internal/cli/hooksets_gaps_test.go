@@ -475,3 +475,88 @@ func TestDoctorJSONOmitsMatcherWhenAbsent(t *testing.T) {
 		t.Fatalf("the matcher-less Stop gap finding is missing:\n%s", out)
 	}
 }
+
+// Spec 009 with spec 010: a profile whose hook location lies behind a leaking link.
+// Declines live in the profile file, so recording and taking one back works and
+// touches nothing behind the link; a refused copy leaves the target's declines
+// alone; and the repair places the hook sets that apply, a declined entry included
+// (009 FR-006, 010 FR-004).
+func TestDeclinesWithLinkedParent(t *testing.T) {
+	h := testutil.HermeticHome(t)
+	paths, err := config.ResolvePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.WriteFile(t, filepath.Join(paths.HarnessesDir(), "nest.yaml"), `name: nest
+binary: sh
+wrapper_prefix: nest
+config_env: { NEST_HOME: "." }
+default_config_location: "~/.nest"
+default_auth_kind: login
+auth_kinds: [{ name: login, vars: {} }]
+classification:
+  - { entry: "conf/auth.json", layer: credentials }
+hooks: { location: "conf/hooks.json#hooks", form: event-groups }
+`)
+	const defaults = `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"one.sh"},{"type":"command","command":"two.sh"}]}]}}`
+	target := filepath.Join(h.Root, ".nest", "conf")
+	testutil.WriteFile(t, filepath.Join(target, "hooks.json"), defaults)
+	testutil.WriteFile(t, filepath.Join(paths.HooksDir(), "base.yaml"),
+		"name: base\nbodies:\n  nest:\n    Stop: [{ hooks: [{ type: command, command: one.sh }] }]\n")
+	mustCLI(t, "add", "nest/work", "--share", "content", "--hook-sets", "base")
+	mustCLI(t, "add", "nest/src", "--share", "content")
+	mustCLI(t, "sync")
+	mustCLI(t, "hook-sets", "decline", "nest/src", "--event", "Stop", "--command", "two.sh")
+	conf := filepath.Join(paths.ProfileConfigDir("nest", "work"), "conf")
+	if err := os.RemoveAll(conf); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, conf); err != nil {
+		t.Fatal(err)
+	}
+	unchanged := func(step string) {
+		t.Helper()
+		entries, err := os.ReadDir(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(target, "hooks.json"))
+		if err != nil || len(entries) != 1 || string(data) != defaults {
+			t.Fatalf("%s changed the default setup: %v, %v\n%s", step, entries, err, data)
+		}
+	}
+	declines := func() string {
+		var out []string
+		for _, d := range loadProfile(t, "nest", "work").DeclinedHooks {
+			out = append(out, d.Command)
+		}
+		return strings.Join(out, ",")
+	}
+
+	mustCLI(t, "hook-sets", "decline", "nest/work", "--event", "Stop", "--command", "two.sh")
+	mustCLI(t, "hook-sets", "decline", "nest/work", "--event", "Stop", "--command", "one.sh")
+	mustCLI(t, "hook-sets", "undecline", "nest/work", "--event", "Stop", "--command", "two.sh")
+	if got := declines(); got != "one.sh" {
+		t.Errorf("declines = %q, want one.sh", got)
+	}
+	unchanged("decline and undecline")
+
+	out, err := runCLI(t, "copy", "nest/src", "nest/work", "--overwrite", "--yes")
+	if err == nil || !strings.Contains(out+err.Error(), "aprofile sync --fix-links") {
+		t.Errorf("copy through the link: %v\n%s", err, out)
+	}
+	if got := declines(); got != "one.sh" {
+		t.Errorf("a refused copy changed the declines to %q", got)
+	}
+	unchanged("copy")
+
+	mustCLI(t, "sync", "--fix-links")
+	data, err := os.ReadFile(filepath.Join(conf, "hooks.json"))
+	if err != nil || !strings.Contains(string(data), "one.sh") || strings.Contains(string(data), "two.sh") {
+		t.Errorf("the repair places the applying set, a declined entry included: %v\n%s", err, data)
+	}
+	unchanged("sync --fix-links")
+	if out := mustCLI(t, "sync"); !strings.Contains(out, "0 changes") {
+		t.Errorf("second sync:\n%s", out)
+	}
+}

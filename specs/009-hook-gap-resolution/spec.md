@@ -177,6 +177,9 @@ definition and `copy`.*
   `sync`.
 - **FR-004**: `doctor` MUST NOT produce gap findings for `none` or `all` profiles, nor for a harness
   without a declared hook location, nor for a hook location in the files form.
+  *Extended by spec 010 (FR-003): while a directory above the hook location is a leaking link, the
+  hook file behind it is not the profile's. `doctor` reports the link only, and no gap, stale or moot
+  finding for that profile until `sync --fix-links` has repaired it.*
 
 #### Declines
 
