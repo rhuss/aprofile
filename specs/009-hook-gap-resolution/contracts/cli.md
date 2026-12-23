@@ -41,7 +41,8 @@ concern, shapes are not):
 - Never problem severity. Gap findings never appear for `none`/`all` profiles, harnesses without
   hook locations, or files-form locations; stale and moot findings appear for every profile that
   holds a decline, including one a level change or hook-form change stranded (FR-009, US3
-  scenario 4).
+  scenario 4). The exception is a `content` profile whose hook location lies behind a leaking link:
+  only the link is reported (spec 010 FR-003).
 
 ## JSON schemas (additive)
 

@@ -415,7 +415,7 @@ func hookGapFindings(def *harness.Definition, p *profile.Profile, lib map[string
 	hookFile := def.Hooks.File()
 	if _, _, linked := layer.FirstLink(configDir, hookFile); linked && !layer.BelowIntendedLink(def, configDir, hookFile) {
 		// The hook file belongs to the place a leaking link leads to, often the default
-		// setup itself: it says nothing about this profile. isolationFindings reports the
+		// setup itself: it says nothing about this profile. linkedParentFindings reports the
 		// link, and nothing below it is reported on its own (spec 010 FR-003).
 		return out
 	}

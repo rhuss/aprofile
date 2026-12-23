@@ -178,8 +178,9 @@ definition and `copy`.*
 - **FR-004**: `doctor` MUST NOT produce gap findings for `none` or `all` profiles, nor for a harness
   without a declared hook location, nor for a hook location in the files form.
   *Extended by spec 010 (FR-003): while a directory above the hook location is a leaking link, the
-  hook file behind it is not the profile's. `doctor` reports the link only, and no gap, stale or moot
-  finding for that profile until `sync --fix-links` has repaired it.*
+  hook file behind it is not the profile's. For such a `content` profile `doctor` reports the link
+  only, and no gap, stale or moot finding until `sync --fix-links` has repaired it. A `none` or `all`
+  profile gets its moot findings as before.*
 
 #### Declines
 
@@ -205,6 +206,7 @@ definition and `copy`.*
   default setup no longer holds the entry) or moot (the entry is now covered by the profile's hook
   location or an applying set, or the profile can no longer receive gap findings per FR-004). Each
   finding's fix MUST name the undo command (FR-008) copy-pasteable with the decline's values.
+  *A `content` profile behind a leaking link is the exception; see the note at FR-004.*
 - **FR-010**: The gap, stale and moot findings MUST appear in `doctor`'s `--json` output through the
   existing finding schema (additive fields are allowed), each identifying profile, event, matcher,
   command and which of the three kinds it is.
