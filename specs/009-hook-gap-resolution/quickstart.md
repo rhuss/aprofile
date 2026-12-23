@@ -11,7 +11,7 @@ these scenarios live in the doctor and CLI tests.
 - A built `aprofile` binary on PATH.
 - A scratch home with: the built-in Claude definition (default), a default setup with at least one
   hook in `settings.json` under `hooks`, and two `content` profiles of that harness
-  (`claude/a`, `claude/b`), one carrying an every-profile hook set that holds the default hook and
+  (`claude/work`, `claude/team`), one carrying an every-profile hook set that holds the default hook and
   one without any set.
 
 ## Scenario 1: the gap appears and is declined (User Story 1 and 2)
@@ -25,12 +25,12 @@ naming profile, event, matcher and command, and a fix line that is a complete
 `aprofile hook-sets decline ...` invocation.
 
 ```sh
-HOME=$T aprofile hook-sets decline claude/a --event PreToolUse --command 'rtk proxy "$@"'   # as printed
+HOME=$T aprofile hook-sets decline claude/work --event PreToolUse --command 'rtk proxy "$@"'   # as printed
 HOME=$T aprofile doctor --json
-HOME=$T aprofile show claude/a
+HOME=$T aprofile show claude/work
 ```
 
-Expected: `claude/a`'s gap finding is gone while `claude/b`'s remains; `show` lists the decline next
+Expected: `claude/work`'s gap finding is gone while `claude/team`'s remains; `show` lists the decline next
 to the hook sets; `show --json` carries `declined_hooks`.
 
 ## Scenario 2: pasted fix lines run as-is (SC-003)
@@ -52,8 +52,8 @@ and the next `doctor` run reports no gaps.
 ```sh
 # remove the hook from the default setup's settings.json, then:
 HOME=$T aprofile doctor --json     # -> hook_gap.kind: "stale" with an undecline fix line
-HOME=$T aprofile hook-sets undecline claude/a --event PreToolUse --command 'rtk proxy "$@"'
-# re-add the hook to the default setup, attach a set holding it to claude/a, sync, then:
+HOME=$T aprofile hook-sets undecline claude/work --event PreToolUse --command 'rtk proxy "$@"'
+# re-add the hook to the default setup, attach a set holding it to claude/work, sync, then:
 HOME=$T aprofile doctor --json     # -> hook_gap.kind: "moot" with an undecline fix line
 ```
 
@@ -74,10 +74,10 @@ refuses with a non-zero exit, changes nothing, and says why.
 ## Scenario 5: copy carries and drops declines (FR-007)
 
 ```sh
-HOME=$T aprofile copy claude/a claude/a2
-HOME=$T aprofile copy claude/a codex/b
-HOME=$T aprofile show claude/a2        # carries the decline
-HOME=$T aprofile show codex/b          # the decline is gone
+HOME=$T aprofile copy claude/work claude/twin
+HOME=$T aprofile copy claude/work codex/cross
+HOME=$T aprofile show claude/twin        # carries the decline
+HOME=$T aprofile show codex/cross          # the decline is gone
 ```
 
 Expected: the same-harness copy lists the decline; the cross-harness copy does not, and its report

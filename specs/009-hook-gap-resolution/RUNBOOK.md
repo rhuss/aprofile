@@ -5,236 +5,181 @@ status: drafted
 mode: light
 steps_total: 8
 step_results: pending,pending,pending,pending,pending,pending,pending,pending
-drafted_at: 22fd938
-drafted_fingerprint: 5bbe71234049b795e5c269724ef8be946a848d86959de986af2a6d893f2ab6a5
+drafted_at: 7394e3e
+drafted_fingerprint: 94b98828927d9ba7b5dd65fa3a38332e5367ef821580e84da01b66babc56d69d
 tested_at:
 tested_fingerprint:
-updated: 2026-12-16
+updated: 2026-12-23
 ---
 
 # Try it: Default-Setup Hook Gap Resolution
 
 <!-- runbook-status -->
-> **Status:** drafted · 0 of 8 steps · Mode: light · Drafted at 22fd938 · 2026-12-16
+> **Status:** drafted · 0 of 8 steps · Mode: light · Drafted at 7394e3e · 2026-12-23
 <!-- /runbook-status -->
 
 ## What you're testing
 
-`doctor` names, per `content` profile, each default-setup hook entry the profile is missing
-(FR-001), and you resolve each gap your way: decline it for that profile (`hook-sets decline`),
-or accept it through a hook set as before. You then watch `doctor` keep the record honest: a
-decline whose hook vanished goes stale, `hook-sets undecline` takes it back, and `copy` carries
-declines within a harness. The journey runs entirely inside a throwaway home.
+`doctor` names, per `content` profile, each default-setup hook entry the profile is missing (FR-001). You resolve each gap your way: decline it for that profile (`hook-sets decline`), or accept it through a hook set as before. You then see that `copy` carries declines within a harness, that `doctor` notices a decline whose hook is gone, and that `hook-sets undecline` takes it back.
+
+Run every command from the root of the checkout that has this branch. Nothing touches your real home: step 1 creates a small script, `/tmp/ap009/ap`, that runs the freshly built binary with `HOME=/tmp/ap009/home`.
 
 ## Test environment
 
-None: the steps create a throwaway home under a `mktemp` directory and build the binary into it.
-Nothing is started or stopped, and deleting that directory removes everything.
+No fixtures. Everything lives in `/tmp/ap009`; step 8 removes it.
 
 ## Steps
 
-### Step 1 of 8: Create the throwaway home (US1)
+### Step 1 of 8: Build aprofile and create the throwaway home (US1)
 
-**Why this step:** every later command must read and write the scratch home, never your real one
-(Constitution VII), so the environment comes first.
+**Why this step:** the journey must run the code on this branch, and never against your real profiles.
 
 **Run:**
 
 ```
-T="$(mktemp -d)"
-export HOME="$T" XDG_CONFIG_HOME="$T/.config" XDG_DATA_HOME="$T/.local/share" XDG_STATE_HOME="$T/.local/state" XDG_CACHE_HOME="$T/.cache"
-mkdir -p "$T/bin"
+mkdir -p /tmp/ap009/home/.claude && go build -o /tmp/ap009/aprofile ./cmd/aprofile && printf '#!/bin/sh\nexec env -i HOME=/tmp/ap009/home PATH=/usr/bin:/bin SHELL=/bin/zsh /tmp/ap009/aprofile "$@"\n' > /tmp/ap009/ap && chmod +x /tmp/ap009/ap && /tmp/ap009/ap --version
 ```
 
-**What you should see:** no output, no errors. `echo "$T"` prints a path under your temp dir.
+**What you should see:** one line with the aprofile version and commit (`built unknown` is fine for this build).
 
-**If you see something else:** an error from `mktemp` means the temp dir is unwritable; stop and
-fix that before anything else, or every later command would touch your real home.
+**If you see something else:** a Go error means the command did not run from the root of the checkout.
 
 **Result:**
 
-### Step 2 of 8: Build aprofile into the scratch home (US1)
+### Step 2 of 8: Put a hook into the default setup (US1)
 
-**Why this step:** the journey must exercise the code on this branch, so the binary is built from
-this checkout into the scratch home.
+**Why this step:** a gap exists only when the default setup holds a hook the profiles lack. This adds exactly one.
 
-**Needs:** Step 1 (the exported environment and `$T/bin`).
+**Needs:** step 1
 
 **Run:**
 
 ```
-go build -o "$T/bin/aprofile" .
+echo '{"permissions": {}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo rtk-proxy"}]}]}}' > /tmp/ap009/home/.claude/settings.json && cat /tmp/ap009/home/.claude/settings.json
 ```
 
-**What you should see:** no output and a `$T/bin/aprofile` file (`ls -l "$T/bin/aprofile"` shows
-a fresh binary).
+**What you should see:** the JSON line you just wrote, with the `PreToolUse` hook.
 
-**If you see something else:** compile errors mean the working tree is not the reviewed state;
-check `git status` before continuing.
+**If you see something else:** a missing directory means step 1 did not finish.
 
 **Result:**
 
-### Step 3 of 8: Put a hook in the default setup (US1)
+### Step 3 of 8: Add two content profiles (US1)
 
-**Why this step:** the gap exists only when the default setup holds a hook the profiles lack; this
-seeds exactly one such entry.
+**Why this step:** `content` profiles keep their own hooks, so neither gets the default setup's hook. Two of them show that the report is per profile.
 
-**Needs:** Step 1 (the exported environment).
+**Needs:** step 2
 
 **Run:**
 
 ```
-mkdir -p "$HOME/.claude"
-printf '%s\n' '{"permissions": {}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo rtk-proxy"}]}]}}' > "$HOME/.claude/settings.json"
+/tmp/ap009/ap add claude/work --share content --auth-kind oauth-login; /tmp/ap009/ap add claude/team --share content --auth-kind oauth-login; /tmp/ap009/ap sync 2>&1 | grep hooks; /tmp/ap009/ap sync
 ```
 
-**What you should see:** no output, and `$HOME/.claude/settings.json` holds the `hooks` key with
-the `PreToolUse` entry (check with `cat "$HOME/.claude/settings.json"`).
+**What you should see:** both profiles are created. The first sync notes for each of them that the default setup's hooks were not copied (`PreToolUse (1 group)`). The second sync ends with `already up to date (0 changes)`. Warnings that the claude binary is not on PATH are expected.
 
-**If you see something else:** a permission error means `$HOME` still points at your real home;
-re-run Step 1's exports in this shell before continuing.
+**If you see something else:** `already exists` means an earlier run was not removed; run step 8 and start again.
 
 **Result:**
 
-### Step 4 of 8: Add two content profiles (US1)
+### Step 4 of 8: See both gaps (US1)
 
-**Why this step:** content profiles keep their own hook location (FR-018 of spec 002), so both
-miss the default setup's new hook; two profiles prove the report is per profile.
+**Why this step:** this is the core promise: one `doctor` run names every `content` profile that misses the hook (SC-001).
 
-**Needs:** Steps 1 to 3 (environment, binary, default setup).
+**Needs:** step 3
 
 **Run:**
 
 ```
-"$T/bin/aprofile" add claude/a --share content
-"$T/bin/aprofile" add claude/b --share content
+/tmp/ap009/ap doctor 2>&1 | grep -A1 "default setup's hook"
 ```
 
-**What you should see:** each command reports the created profile; neither output mentions hooks
-(the settings copy excludes the hook location).
+**What you should see:** two `info:` findings, one for `claude/team` and one for `claude/work`. Each says that the hook `PreToolUse Bash "echo rtk-proxy"` is neither in this profile nor placed by an applying hook set. Each has a fix line with a complete `aprofile hook-sets decline ...` command and the way to accept the hook through a hook set.
 
-**If you see something else:** a message about a missing harness or definition means the built
-binary does not carry the built-in Claude definition; rebuild with Step 2.
+**If you see something else:** no output means the hook of step 2 is missing, or the profiles are not at share level `content`.
 
 **Result:**
 
-### Step 5 of 8: See both gaps (US1)
+### Step 5 of 8: Decline the hook for one profile (US2)
 
-**Why this step:** this is the feature's core promise: one `doctor` run names every content
-profile missing the entry (SC-001).
+**Why this step:** a decline silences the finding for exactly that profile, and `show` lists it (FR-006, FR-007).
 
-**Needs:** Steps 1 to 4.
+**Needs:** step 4
 
 **Run:**
 
 ```
-"$T/bin/aprofile" doctor
+/tmp/ap009/ap hook-sets decline claude/work --event PreToolUse --matcher Bash --command 'echo rtk-proxy'; /tmp/ap009/ap doctor 2>&1 | grep "default setup's hook"; /tmp/ap009/ap show claude/work | grep "declined hooks"
 ```
 
-**What you should see:** two information findings, one for `claude/a` and one for `claude/b`, each
-saying the default setup's hook `PreToolUse` (`Bash`) `echo rtk-proxy` is neither in the profile
-nor placed by an applying hook set, and each with a fix line starting
-`decline it for this profile: "$T/bin/aprofile" hook-sets decline ...` followed by the accept
-description. Other findings (for example the bin dir PATH hint) may also appear; the two gap
-findings are the ones this step is about.
+**What you should see:** `declined for claude/work: ...`, then only the finding for `claude/team`, then a `declined hooks:` line for `claude/work`.
 
-**If you see something else:** no gap findings usually mean the default setup's `settings.json` is
-not where Step 3 wrote it (check `$HOME`) or the profiles are not at `content` (check
-`"$T/bin/aprofile" show claude/a`).
+**If you see something else:** a refusal lists the hooks the default setup holds; event, matcher and command must match exactly.
 
 **Result:**
 
-### Step 6 of 8: Decline for one profile and see the report go quiet (US2)
+### Step 6 of 8: Copy the profile with its decline (US2)
 
-**Why this step:** a recorded decline silences exactly that profile's finding and is visible in
-`show` (FR-006, FR-007).
+**Why this step:** a decline belongs to one harness's default setup, so `copy` carries it within Claude and leaves it out for Codex (FR-007).
 
-**Needs:** Step 5 (the reported gap and its fix line).
+**Needs:** step 5
 
 **Run:**
 
 ```
-"$T/bin/aprofile" hook-sets decline claude/a --event PreToolUse --matcher Bash --command 'echo rtk-proxy'
-"$T/bin/aprofile" doctor
-"$T/bin/aprofile" show claude/a
+/tmp/ap009/ap copy claude/work claude/twin 2>&1 | grep declined; /tmp/ap009/ap copy claude/work codex/cross 2>&1 | grep declined; /tmp/ap009/ap show claude/twin | grep declined; /tmp/ap009/ap show codex/cross | grep -c declined
 ```
 
-**What you should see:** the decline command reports the recorded decline; the second `doctor`
-run reports `claude/b`'s gap but nothing for `claude/a`; `show claude/a` lists the decline next to
-the hook sets, and `"$T/bin/aprofile" show claude/a --json` carries a `declined_hooks` entry with
-the event, matcher and command.
+**What you should see:** `declined hooks carried:` for the first copy and `declined hooks left out:` for the second, each naming `PreToolUse|Bash|echo rtk-proxy`. Then the `declined hooks:` line of `claude/twin`, and `0` for `codex/cross`.
 
-**If you see something else:** a refusal naming what was searched means the entry triple does not
-match the default setup exactly (event, matcher and command compare as whole strings); copy the
-decline command from Step 5's fix line instead of typing it.
+**If you see something else:** `already exists` means the step ran before; the results of the first run still count.
 
 **Result:**
 
 ### Step 7 of 8: Watch the decline go stale and take it back (US3)
 
-**Why this step:** `doctor` keeps the record honest: a decline whose hook left the default setup
-is reported with the undo command as its fix (FR-009, FR-008).
+**Why this step:** `doctor` keeps the record honest. When the hook leaves the default setup, it names each decline that no longer has a purpose, with the command to remove it (FR-008, FR-009).
 
-**Needs:** Step 6 (the recorded decline).
+**Needs:** step 6
 
 **Run:**
 
 ```
-printf '%s\n' '{"permissions": {}}' > "$HOME/.claude/settings.json"
-"$T/bin/aprofile" doctor
-"$T/bin/aprofile" hook-sets undecline claude/a --event PreToolUse --matcher Bash --command 'echo rtk-proxy'
-"$T/bin/aprofile" show claude/a
+echo '{"permissions": {}}' > /tmp/ap009/home/.claude/settings.json; /tmp/ap009/ap doctor 2>&1 | grep -A1 "declined default-setup hook"; /tmp/ap009/ap hook-sets undecline claude/work --event PreToolUse --matcher Bash --command 'echo rtk-proxy'; /tmp/ap009/ap doctor 2>&1 | grep "declined default-setup hook"
 ```
 
-**What you should see:** after the first `doctor` run, one information finding for `claude/a`
-saying the declined hook is stale because the default setup no longer holds it, with an
-`undecline` fix line; after the undecline command, `show claude/a` no longer lists a decline.
+**What you should see:** two stale findings, for `claude/twin` and `claude/work`, each with an `aprofile hook-sets undecline ...` fix line. After `took the decline back for claude/work: ...`, only the finding for `claude/twin` is left.
 
-**If you see something else:** a moot finding instead of a stale one means the profile still
-holds the entry somewhere (Step 6 may have added a set); the fix line still removes the decline,
-so run it and continue.
+**If you see something else:** `is moot` instead of `is stale` means the profile holds the hook itself.
 
 **Result:**
 
-### Step 8 of 8: Copy carries and drops declines (US2)
+### Step 8 of 8: Remove the throwaway home (US1)
 
-**Why this step:** `copy` carries declines within the same harness and drops them across
-harnesses, with a report naming what was left out (FR-007).
-
-**Needs:** Step 6 (claude/a holds a decline again; if Step 7 removed it, re-run Step 6's decline
-command first).
+**Why this step:** nothing should be left behind.
 
 **Run:**
 
 ```
-"$T/bin/aprofile" hook-sets decline claude/a --event PreToolUse --matcher Bash --command 'echo rtk-proxy'
-"$T/bin/aprofile" copy claude/a claude/a2
-"$T/bin/aprofile" copy claude/a codex/c
-"$T/bin/aprofile" show claude/a2
+rm -rf /tmp/ap009 && ls /tmp/ap009
 ```
 
-**What you should see:** `show claude/a2` lists the decline it inherited; the cross-harness copy
-report names the decline under `declined_hooks_left_out`; `"$T/bin/aprofile" show codex/c` lists
-no declined hooks.
+**What you should see:** `No such file or directory`.
 
-**If you see something else:** a refusal from `copy` usually means the target profile name is
-taken; pick another name and re-run the failing command.
+**If you see something else:** a file listing means the removal failed.
 
 **Result:**
 
 ## Not covered here
 
-- The `none`/`all`-profile refusals of the decline command (FR-004, FR-005) and the moot finding
-  for a decline stranded by a share-level change (US3 scenario 4): both need profile states this
-  linear journey does not pass through; the automated suite pins them
-  (`internal/doctor/doctor_gaps_test.go`, `internal/cli/hooksets_gaps_test.go`).
 - Accepting a hook through a hook set: that is spec 002's existing workflow, unchanged here.
+- The refusals for `none` and `all` profiles, and a decline that became moot after a share level change. The automated tests cover them.
+- A hook file behind a linked directory (spec 010): `doctor` then reports the link only. No built-in harness keeps its event hooks below a directory, so this needs a definition of your own; the automated tests cover it.
 
 ## Coverage
 
-- **US1** (see the gaps): Steps 1 to 5, fully.
-- **US2** (record a decline): Steps 6 and 8, fully.
-- **US3** (undo and honesty): Step 7 covers stale and the undo command; the moot-by-coverage and
-  moot-by-level cases are listed under Not covered here.
+- **US1** (see the gaps): steps 1 to 4, fully.
+- **US2** (record a decline): steps 5 and 6, fully.
+- **US3** (undo and honesty): step 7 covers stale declines and the undo command; moot declines are under Not covered here.
 
 ## Results
