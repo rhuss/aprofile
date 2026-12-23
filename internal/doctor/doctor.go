@@ -166,6 +166,9 @@ func Run(paths *config.Paths, set *harness.Set, store *profile.Store) ([]Finding
 		// wrapper checks take their carrier decision from the same output (FR-011).
 		hookEnv, hookErr := harness.RunEnvHook(def, launch.HookContextFor(p, configDir))
 		findings = append(findings, fitFindings(def, p)...)
+		hist := layer.HistoryOf(p)
+		hist.Store = hs
+		findings = append(findings, linkedParentFindings(def, configDir, p.ID(), hist)...)
 		findings = append(findings, isolationFindings(def, configDir, p.ID(), p.ShareLevel() != profile.ShareNone, hs)...)
 		findings = append(findings, shareFindings(paths, def, p, lib, configDir, hs, defaults)...)
 		findings = append(findings, historyPermissionFindings(def, p.ID(), configDir, hs)...)
@@ -281,7 +284,7 @@ func shareFindings(paths *config.Paths, def *harness.Definition, p *profile.Prof
 					Message: fmt.Sprintf("%s is the profile's own from before share levels and is kept, not shared", e.Entry),
 					Fix:     "keep it, or share the default setup's with: aprofile sync --relink (backs it up and asks first)"})
 			case layer.StatusLeakingLink:
-				if isGlobMatch(def, e.Entry) {
+				if e.Category != layer.CategoryDirectory && isGlobMatch(def, e.Entry) {
 					out = append(out, Finding{Profile: id, Message: fmt.Sprintf("%s entry %q is a link (leaks across profiles)", e.Category, e.Entry), Fix: "run: aprofile sync --fix-links"})
 				}
 			}
@@ -680,6 +683,18 @@ func detailSuffix(detail string) string {
 	return " (" + detail + ")"
 }
 
+// linkedParentFindings reports each leaking link above entries of the profile once
+// (spec 010 FR-003). The other checks leave the entries below it out.
+func linkedParentFindings(def *harness.Definition, configDir, id string, hist layer.HistoryMode) []Finding {
+	var out []Finding
+	for _, lp := range layer.LeakingParents(def, configDir, hist) {
+		out = append(out, Finding{Profile: id,
+			Message: fmt.Sprintf("directory %q is a symlink -> %s (everything below it leaks across profiles)", lp.Rel, lp.Target),
+			Fix:     "run: aprofile sync --fix-links"})
+	}
+	return out
+}
+
 // isolationFindings reports the US2 isolation problems for one profile config dir:
 // unclassified entries, state/credentials entries that are links (leaks), and, for a
 // profile whose mixed files were seeded (share level all or content), seeded
@@ -687,9 +702,14 @@ func detailSuffix(detail string) string {
 //
 // hs is the profile's history group store (nil when isolated): a member's history
 // entry that links to its store path is correct, not a leak (spec 003, research R7).
+// A linked parent and the entries below it are left out (linkedParentFindings).
 func isolationFindings(def *harness.Definition, configDir, id string, seeded bool, hs layer.HistoryStore) []Finding {
 	var out []Finding
 	defaultSetup := harness.ExpandHome(def.DefaultConfigLocation)
+	linkedDirs := map[string]bool{}
+	for _, lp := range layer.LeakingParents(def, configDir, layer.HistoryMode{Member: hs != nil, Store: hs}) {
+		linkedDirs[lp.Rel] = true
+	}
 
 	// Unclassified entries (FR-018).
 	if unc, err := layer.Unclassified(def, configDir); err == nil {
@@ -709,6 +729,9 @@ func isolationFindings(def *harness.Definition, configDir, id string, seeded boo
 		}
 		rel := strings.TrimSuffix(rule.Entry, "/")
 		entryPath := filepath.Join(configDir, filepath.FromSlash(rel))
+		if _, _, below := layer.FirstLink(configDir, rel); below || linkedDirs[rel] {
+			continue
+		}
 
 		switch rule.Layer {
 		case harness.LayerState, harness.LayerCredentials, harness.LayerOwned, harness.LayerMixed:
@@ -832,6 +855,9 @@ func historyPermissionFindings(def *harness.Definition, id, configDir string, hs
 		if len(rules) == 0 {
 			continue
 		}
+		if _, _, below := layer.FirstLink(configDir, hp.File()); below {
+			continue // another place's settings
+		}
 		path := filepath.Join(configDir, filepath.FromSlash(hp.File()))
 		present, err := jsonStringList(path, hp.Key())
 		if err != nil {
@@ -935,6 +961,9 @@ func launchFindings(paths *config.Paths, def *harness.Definition, p *profile.Pro
 	out := []Finding{{Profile: id, Severity: SeverityInfo, Message: "profile folder: " + f.StatusText(),
 		Fix: "details: aprofile show " + id}}
 	for _, w := range f.WrapperOnly {
+		if w.BelowLeakingLink() {
+			continue // linkedParentFindings reports the link
+		}
 		fix := "start the profile through its wrapper " + def.WrapperName(p.Name) + " to apply it"
 		if w.Setting == launch.KindAuthClearing && w.Reason == launch.ReasonShareAll {
 			// Spec 005 FR-005: the folder of a login profile at share level all cannot

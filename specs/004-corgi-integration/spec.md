@@ -338,6 +338,8 @@ registration steps.
   because the harness writes the same file at runtime.
 - **FR-010**: `settings pull` (spec 002) MUST leave the profile's folder-carried launch entries in
   place once it completes.
+  *Amended by spec 010 (FR-012 to FR-015): these entries are no difference either; a pull that
+  finds no other one changes nothing.*
 - **FR-011**: `sync` MUST stay idempotent: an unchanged profile yields no writes (Constitution
   Principle II).
 
@@ -407,6 +409,9 @@ registration steps.
   variable the profile does not set or, at share level `all`, overrides the value the wrapper sets,
   naming the entry but never its value. `doctor` reports it as a problem with the fix "remove the
   entry or set it on the profile".
+  *Amended by spec 010 (FR-003, FR-007): a copied or hand-written endpoint in the profile's own
+  settings file is replaced by an empty entry, so it is no longer reported here. Entries below a
+  linked parent are not reported.*
 - **FR-021**: `sync --dry-run` MUST list the folder entries it would add, change or remove, naming
   entries but never key values.
 - **FR-022**: The documentation MUST describe registering profiles with Corgi using Corgi's own

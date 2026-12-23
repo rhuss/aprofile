@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -762,6 +763,21 @@ func (d *Definition) UnsetAuthVars() []string {
 	}
 	sortStrings(all)
 	return all
+}
+
+// NeutralizedVars returns the variables a profile folder with its own settings file
+// carries as empty entries unless the profile supplies them: UnsetAuthVars plus the
+// endpoint variable, sorted and de-duplicated. A start from the folder alone then
+// ignores an exported provider switch, key or endpoint (spec 005 FR-001, spec 010
+// FR-007). Wrappers clear the endpoint variable through launch_clear.
+func (d *Definition) NeutralizedVars() []string {
+	vars := d.UnsetAuthVars()
+	if d.EndpointVar == "" || slices.Contains(vars, d.EndpointVar) {
+		return vars
+	}
+	vars = append(vars, d.EndpointVar)
+	sortStrings(vars)
+	return vars
 }
 
 // LoginArgv returns the argv of the declared login command (binary first), or nil

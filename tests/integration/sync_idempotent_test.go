@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rhuss/aprofile/internal/testutil"
 )
 
 // TestScenario2CallerOverrideAndIdempotentSync covers quickstart Scenario 2
@@ -79,4 +81,39 @@ func snapshotMtimes(t *testing.T, root string) map[string]int64 {
 		t.Fatalf("walk %s: %v", root, err)
 	}
 	return out
+}
+
+// Spec 010 SC-006: a second sync reports 0 changes and writes nothing, for every
+// built-in harness at every share level, with and without a default setup.
+func TestSyncIdempotentEverywhere(t *testing.T) {
+	for _, seeded := range []bool{true, false} {
+		e := newEnv(t)
+		for _, h := range []string{"claude", "codex", "opencode", "pi"} {
+			if seeded {
+				testutil.SeedDefaultsAt(t, e.root, h)
+			}
+			for _, share := range []string{"all", "content", "none"} {
+				args := []string{"add", h + "/p-" + share, "--share", share}
+				switch h {
+				case "claude":
+					args = append(args, "--auth-kind", "oauth-login")
+				case "codex":
+					args = append(args, "--auth-kind", "chatgpt-login")
+				}
+				e.run(nil, args...)
+			}
+		}
+		e.run(nil, "sync")
+		dataDir := filepath.Join(e.root, ".local", "share", "aprofile")
+		before, state := snapshotMtimes(t, dataDir), treeState(t, dataDir)
+		if out := e.run(nil, "sync"); !strings.Contains(out, "0 changes") {
+			t.Errorf("seeded %v: a second sync reports changes:\n%s", seeded, out)
+		}
+		assertTreeUnchanged(t, "second sync", state, treeState(t, dataDir))
+		for path, mt := range snapshotMtimes(t, dataDir) {
+			if before[path] != mt {
+				t.Errorf("seeded %v: %s was rewritten", seeded, path)
+			}
+		}
+	}
 }

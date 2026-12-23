@@ -150,12 +150,11 @@ func TestSettingsPullApplies(t *testing.T) {
 	if env, _ := m["env"].(map[string]any); env == nil || env["CLAUDE_CODE_USE_VERTEX"] != "" {
 		t.Errorf("the neutralizing entries are not placed again after the pull: %v", m["env"])
 	}
-	// Nothing left to pull but the env block of the neutralizing entries aprofile
-	// placed (spec 005 FR-001), which the pull names and places again.
+	// Nothing left to pull: the env block holds only entries aprofile placed, which
+	// are no difference (spec 010 FR-012).
 	out := e.run(nil, "settings", "pull", "claude/work", "--replace", "--dry-run")
-	if !strings.Contains(out, "removed: env") || strings.Contains(out, "changed:") ||
-		!strings.Contains(out, "launch settings aprofile placed are placed again after the pull") {
-		t.Errorf("a second pull lists only the placed env block:\n%s", out)
+	if !strings.Contains(out, "nothing to change") || strings.Contains(out, "removed:") || strings.Contains(out, "changed:") {
+		t.Errorf("a second pull has nothing to change:\n%s", out)
 	}
 
 	pi := filepath.Join(e.configDir("pi", "pp"), "agent", "settings.json")

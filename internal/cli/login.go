@@ -61,6 +61,11 @@ func runLogin(cmd *cobra.Command, ref string) error {
 		return fmt.Errorf("profile %s: %s; fix: %s", p.ID(), fi.Message, fi.Fix)
 	}
 
+	// The harness itself writes the login wherever its folder leads.
+	if err := a.checkParents(def, p, "login"); err != nil {
+		return err
+	}
+
 	useHook := def.HookDeclares("login")
 	argv := def.LoginArgv()
 	if !useHook && argv == nil {
@@ -75,6 +80,9 @@ func runLogin(cmd *cobra.Command, ref string) error {
 
 	// Ensure the config dir exists so credentials land in the profile.
 	configDir := a.paths.ProfileConfigDir(h, n)
+	if err := a.ensurePrivate(p); err != nil {
+		return err
+	}
 	if _, err := layer.PrepareConfigDirWith(def, p, configDir, a.prepareOptions(def, p)); err != nil {
 		return err
 	}

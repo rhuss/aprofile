@@ -43,7 +43,7 @@ func TestClaudeJSONKeyClassification(t *testing.T) {
 	want := map[harness.Layer][]string{
 		harness.LayerCredentials: {"oauthAccount", "account", "primaryApiKey", "customApiKeyResponses"},
 		harness.LayerOwned:       {"mcpServers"},
-		harness.LayerSettings:    {"autoUpdates", "showSpinnerTree", "theme", "verbose", "editorMode"},
+		harness.LayerSettings:    {"autoUpdates", "showSpinnerTree", "theme", "verbose", "editorMode", "diffSidebarOpen"},
 		harness.LayerState: {
 			"projects", "numStartups", "userID", "machineID", "anonymousId", "firstStartTime",
 			"tipsHistory", "tipsHistoryByCommand", "tipLifetimeShownCounts", "migrationVersion",
@@ -52,6 +52,10 @@ func TestClaudeJSONKeyClassification(t *testing.T) {
 			"githubRepoPaths", "skillUsage", "toolUsage", "pluginUsage", "seenNotifications",
 			"sonnet1m45MigrationComplete", "opusProMigrationComplete", "changelogLastFetched",
 			"apiCreditLinkStatusCache", "orgModelDefaultCache", "passesEligibilityCache", "env",
+			// Seen on 2026-12-20, undeclared until then.
+			"cachedFeatureFlags", "cachedFeatureFlagsAt", "firstStartVersion", "lowerAutoWindowAskedOf",
+			"lowerAutoWindowToldTo", "passesLastSeenByOrg", "privacyCheckupCache", "sonnet46PickMoveDone",
+			"trainingConsentSettledAt",
 		},
 	}
 	for l, keys := range want {

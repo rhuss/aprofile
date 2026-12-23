@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -468,6 +469,10 @@ func runHookSetsUndecline(cmd *cobra.Command, ref, event, matcher, command strin
 	return nil
 }
 
+// beforeReapply is a test hook called after the confirmation ("confirmed") and after
+// the backup ("backed up").
+var beforeReapply func(stage string)
+
 func runHookSetsReapply(cmd *cobra.Command, ref string, dryRun, yes bool) error {
 	a, err := newApp(cmd)
 	if err != nil {
@@ -491,14 +496,20 @@ func runHookSetsReapply(cmd *cobra.Command, ref string, dryRun, yes bool) error 
 	if def.Hooks == nil {
 		return fmt.Errorf("harness %q does not support hook sets", def.Name)
 	}
-	lib, _ := a.loadHookLibrary()
-	recPath := a.paths.ManagedHooksPath(h, n)
-	rec, err := hooksets.LoadRecord(recPath)
-	if err != nil {
+	if err := a.checkParents(def, p, "hook-sets reapply"); err != nil {
 		return err
 	}
+	lib, _ := a.loadHookLibrary()
+	recPath := a.paths.ManagedHooksPath(h, n)
 	configDir := a.paths.ProfileConfigDir(h, n)
-	hp, err := hooksets.PlanHooks(def, p, lib, rec, configDir, hooksets.PlanOptions{Reapply: true})
+	plan := func() (*hooksets.HookPlan, error) {
+		rec, err := hooksets.LoadRecord(recPath)
+		if err != nil {
+			return nil, err
+		}
+		return hooksets.PlanHooks(def, p, lib, rec, configDir, hooksets.PlanOptions{Reapply: true})
+	}
+	hp, err := plan()
 	if err != nil {
 		return err
 	}
@@ -534,12 +545,26 @@ func runHookSetsReapply(cmd *cobra.Command, ref string, dryRun, yes bool) error 
 		return err
 	}
 	var touched []string
-	seen := map[string]bool{}
+	states := map[string]string{} // by path, before the backup
 	for _, s := range hp.Steps {
-		if !seen[s.Path] {
-			seen[s.Path] = true
+		if _, seen := states[s.Path]; !seen {
 			touched = append(touched, s.Path)
 		}
+		if states[s.Path], err = treeState(s.Path); err != nil {
+			return err
+		}
+	}
+	// The steps carry the whole new content of the hook file, which can hold other
+	// settings, and replace files edited by hand: what was written there while the
+	// prompt was open must be in the plan, and nothing may be written during the backup.
+	changed := fmt.Errorf("profile %s: its hooks or the file that holds them changed while the command waited; run the command again (nothing changed)", p.ID())
+	if beforeReapply != nil {
+		beforeReapply("confirmed")
+	}
+	if now, err := plan(); err != nil {
+		return err
+	} else if !reflect.DeepEqual(now.Steps, hp.Steps) {
+		return changed
 	}
 	backup, err := backupPaths(a.paths, h, n, touched, time.Now())
 	if err != nil {
@@ -548,7 +573,18 @@ func runHookSetsReapply(cmd *cobra.Command, ref string, dryRun, yes bool) error 
 	if backup != "" {
 		fmt.Fprintf(a.out, "  backed up to %s\n", backup)
 	}
-	if _, _, err := layer.Apply(hp.Steps, layer.ApplyOptions{Yes: true, Backup: func([]string) (string, error) {
+	if beforeReapply != nil {
+		beforeReapply("backed up")
+	}
+	for path, was := range states {
+		if now, err := treeState(path); err != nil || now != was {
+			return changed
+		}
+	}
+	if err := a.ensurePrivate(p); err != nil {
+		return err
+	}
+	if _, _, err := layer.Apply(hp.Steps, layer.ApplyOptions{Root: configDir, Yes: true, Backup: func([]string) (string, error) {
 		return backup, nil // taken above, before any step ran
 	}}); err != nil {
 		return err

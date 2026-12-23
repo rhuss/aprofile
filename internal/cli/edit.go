@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -217,6 +218,17 @@ func applyEditFields(a *app, cmd *cobra.Command, p *profile.Profile, def *harnes
 	shareGiven := changed("share")
 	// --no-group=false is no change (it never leaves the group).
 	groupGiven := changed("group") || (changed("no-group") && f.noGroup)
+	if groupGiven {
+		// Before confirmGroupFirst and changeShare, so a combined --share changes
+		// nothing either (spec 010 FR-006).
+		command := "edit --group"
+		if !changed("group") {
+			command = "edit --no-group"
+		}
+		if err := a.checkParents(def, p, command); err != nil {
+			return err
+		}
+	}
 	if f.dryRun && !shareGiven && !groupGiven {
 		return fmt.Errorf("--dry-run previews a share level or history group change; pass --share (current: %s), --group or --no-group", oldLevel)
 	}
@@ -459,7 +471,7 @@ func (a *app) changeShare(cmd *cobra.Command, p *profile.Profile, def *harness.D
 	}
 	// Spec 004 FR-008a: what the level change means for the launch settings the
 	// profile folder carries.
-	launchEffects, linkedNow := launchLevelEffects(def, p, from, to, clearedFeatures)
+	launchEffects, linkedNow := launchLevelEffects(def, p, configDir, from, to, clearedFeatures)
 	for _, l := range launchEffects {
 		fmt.Fprintln(a.out, "  "+l)
 	}
@@ -496,10 +508,17 @@ func (a *app) changeShare(cmd *cobra.Command, p *profile.Profile, def *harness.D
 			return false, err
 		}
 	}
-	applied, _, err := layer.Apply(steps, layer.ApplyOptions{Yes: true, Backup: func(paths []string) (string, error) {
+	if err := a.ensurePrivate(p); err != nil {
+		return false, err
+	}
+	applied, _, err := layer.Apply(steps, layer.ApplyOptions{Root: configDir, Yes: true, Backup: func(paths []string) (string, error) {
 		return backupPaths(a.paths, p.Harness, p.Name, paths, time.Now())
 	}})
-	if err != nil {
+	var leftover *layer.CleanupError
+	if errors.As(err, &leftover) {
+		// The change took effect: finish it, or the next sync works from the old level.
+		fmt.Fprintf(a.errOut, "aprofile: warning: profile %s: %v\n", p.ID(), leftover)
+	} else if err != nil {
 		return false, err
 	}
 	for _, s := range applied {
@@ -560,17 +579,18 @@ func hasFolderLaunchSetting(settings []launch.Setting) bool {
 // the features the change clears (cleared, spec 006 FR-014: moving to share level
 // all clears the feature state, so no state is left stranded as unrepairable
 // drift). A profile without launch settings gets no launch lines, unless the
-// folder neutralizes the auth-clearing list for it (spec 005 FR-001: every
+// folder neutralizes variables for it (spec 005 FR-001, spec 010 FR-007: every
 // profile with a folder env location and its own settings file carries those
-// entries, launch settings or not).
-func launchLevelEffects(def *harness.Definition, p *profile.Profile, from, to profile.Share, cleared []string) (lines, linkedNow []string) {
+// entries, launch settings or not). A file below a link is left out: nothing about it
+// changes, and its record stays (spec 010).
+func launchLevelEffects(def *harness.Definition, p *profile.Profile, configDir string, from, to profile.Share, cleared []string) (lines, linkedNow []string) {
 	if len(cleared) > 0 {
 		lines = append(lines, fmt.Sprintf("features disabled: %s (a profile at share level all carries no feature entries)", strings.Join(cleared, ", ")))
 	}
 	if def.FolderLaunch == nil {
 		return lines, nil
 	}
-	neutralizes := def.FolderLaunch.Env != "" && len(def.UnsetAuthVars()) > 0
+	neutralizes := def.FolderLaunch.Env != "" && len(def.NeutralizedVars()) > 0
 	if !neutralizes && !hasFolderLaunchSetting(launch.Decide(p, def, launch.Doc{Files: map[string]launch.FileDoc{}})) {
 		return lines, nil
 	}
@@ -580,6 +600,9 @@ func launchLevelEffects(def *harness.Definition, p *profile.Profile, from, to pr
 			continue
 		}
 		seen[f] = true
+		if _, _, below := layer.FirstLink(configDir, f); below {
+			continue
+		}
 		switch was, now := def.LinkedAt(f, string(from)), def.LinkedAt(f, string(to)); {
 		case !was && now:
 			lines = append(lines, fmt.Sprintf("launch settings become wrapper-only (%s is linked)", f))

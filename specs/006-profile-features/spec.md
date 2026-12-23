@@ -253,6 +253,9 @@ for hard errors; hand-edit the settings file to create a collision and check `sy
   The feature state was already cleared by the `edit --share all` warning (User Story 5); a
   level change made by other means (for example a future command) leaves the entries unplaceable
   and `sync` reports a problem rather than writing into the linked default setup.
+  *Amended by spec 010 (FR-001, FR-003): when the settings file lies below a linked parent, `sync`
+  reports that link instead and the feature entries are not a problem of their own; the repair places
+  them again.*
 - What happens when the same profile is synced twice? Placement is idempotent (Principle II).
 - What happens when a harness upgrade renames or drops an undocumented variable
   (`AUTOMODE_DECISION_LOG`)? aprofile places what the catalog says; whether the harness honors

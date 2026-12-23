@@ -561,8 +561,16 @@ func toExtraEnvJSON(e profile.ExtraEnvVar) extraEnvJSON {
 // wrapper-only settings with their reasons, folder sync and unplaced entries.
 func printFolder(a *app, p *profile.Profile, def *harness.Definition, st launch.StatusReport, f launch.FolderReport) {
 	fmt.Fprintf(a.out, "  folder:         %s\n", f.StatusText())
+	linkNamed := false
 	for _, w := range f.WrapperOnly {
-		fmt.Fprintf(a.out, "                  wrapper-only: %s (%s)\n", w.SettingName(), launch.ReasonText(w.Reason, p, def))
+		name := w.SettingName()
+		if w.BelowLeakingLink() {
+			if linkNamed {
+				continue
+			}
+			name, linkNamed = "launch settings", true
+		}
+		fmt.Fprintf(a.out, "                  wrapper-only: %s (%s)\n", name, launch.ReasonText(w.Reason, p, def))
 	}
 	sync := f.Sync
 	if sync == launch.SyncStale {

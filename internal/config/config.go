@@ -247,7 +247,7 @@ func (p *Paths) ProfileStorePath(harness, name string) string {
 // ProfileConfigDir is the per-profile directory the harness is pointed at
 // (FR-005): <data dir>/profiles/<harness>/<name>.
 func (p *Paths) ProfileConfigDir(harness, name string) string {
-	return filepath.Join(p.DataDir, "profiles", harness, name)
+	return filepath.Join(p.ProfilesDir(), harness, name)
 }
 
 // BackupDir is the backup location used by import (FR-045):
@@ -343,12 +343,12 @@ func (p *Paths) GroupRecordPath(harness, group string) string {
 // GroupStoreDir is where a non-home history group keeps its history entries:
 // <data dir>/groups/<harness>/<group>, entries at their config-dir relative paths.
 func (p *Paths) GroupStoreDir(harness, group string) string {
-	return filepath.Join(p.DataDir, "groups", harness, group)
+	return filepath.Join(p.GroupsDir(), harness, group)
 }
 
 // GroupStoresDir is the parent of every group store of one harness.
 func (p *Paths) GroupStoresDir(harness string) string {
-	return filepath.Join(p.DataDir, "groups", harness)
+	return filepath.Join(p.GroupsDir(), harness)
 }
 
 // SetAsideDir holds the history a profile had before it joined a group and that was
@@ -356,5 +356,5 @@ func (p *Paths) GroupStoresDir(harness string) string {
 // directory per join. It lies outside the profile config dir so the harness never
 // reads it; rename moves it and remove --purge deletes it.
 func (p *Paths) SetAsideDir(harness, name string) string {
-	return filepath.Join(p.DataDir, "set-aside", harness, name)
+	return filepath.Join(p.SetAsidesDir(), harness, name)
 }

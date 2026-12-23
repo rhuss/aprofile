@@ -481,6 +481,10 @@ deleted.
   setup's, still excluding the hook location and owned keys. It MUST support `--dry-run`, back up
   the profile's file before writing, and ask for confirmation (or require `--yes` when not on a
   terminal). It MUST refuse `all` and `none` profiles with a message explaining why.
+  *Amended by spec 010 (FR-006, FR-012 to FR-015): the pull compares JSON settings without the
+  entries aprofile placed, for a feature entry with the value it replaced; with no other
+  difference it reports nothing to change and does not prompt, back up or write. An entry below a
+  linked parent is skipped.*
   *Extended by spec 004 (FR-010): the profile's folder-carried launch entries are placed again
   once the pull completes.*
 - **FR-019**: The registry entry of each profile and the wrapper contract MUST include the share
@@ -525,6 +529,9 @@ deleted.
   update or re-add a managed entry the user changed or removed (FR-020 reports it).
   `aprofile hook-sets reapply <profile>` MUST re-place the current entries of the profile's sets
   after a dry run and a confirmation.
+  *Amended by spec 010 (FR-001, FR-004, FR-006): below a linked parent nothing is placed or
+  removed, the record stays and `reapply` refuses. Recorded entries below a directory that
+  `sync --fix-links` repairs do not count as removed by the user and are placed again.*
 - **FR-029**: Hook scripts that sets reference MUST be referenced in place, never copied into
   profiles. Where the harness's hook form is a file (a plugin or extension), the profile entry MUST
   be a link to the file in the library.
@@ -551,6 +558,9 @@ deleted.
 - **FR-034**: After the upgrade, `sync` MUST report every state or credentials entry that is a
   link into the default setup; `sync --fix-links` replaces the link with an empty private entry,
   never touches the link target, and tells the user that earlier data stays in the default setup.
+  *Amended by spec 010 (FR-001 to FR-006): a link above an entry (a linked parent) is a leaking
+  link too. aprofile writes nothing below it, `sync` reports it once, and `--fix-links` replaces it
+  with a real directory and prepares the entries below it in the same run.*
 - **FR-035**: The constitution MUST be amended before implementation (Principle III: share levels,
   content (including skills, which leave the owned layer), settings, plugin store and hook
   location, the enabled plugin set being per profile except at `all`;

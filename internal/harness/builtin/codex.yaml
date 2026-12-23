@@ -91,6 +91,7 @@ classification:
   # (specs/002-profile-isolation-levels/research.md R1). No catch-all (FR-001).
   - { entry: "auth.json", layer: credentials }
   - { entry: "auth.lock", layer: credentials }
+  - { entry: "auth.json.lock", layer: credentials } # seen 2026-12-20
   # config.toml holds mcp_servers plus model/provider settings. It is TOML, which
   # the mixed-file merge does not support, so the whole file is owned per profile at
   # every level, all included (FR-009a).
@@ -123,6 +124,16 @@ classification:
   - { entry: "installation_id", layer: state }
   - { entry: ".personality_migration", layer: state }
   - { entry: ".sandbox_migration", layer: state }
+  # Usage counters for @-mentions and slash commands, with their locks (seen
+  # 2026-12-20).
+  - { entry: "mention_usage.json", layer: state }
+  - { entry: "mention_usage.lock", layer: state }
+  - { entry: "slash_command_usage.json", layer: state }
+  - { entry: "slash_command_usage.lock", layer: state }
+  # Corgi's hook integration writes a lock and a settings backup into every config
+  # dir it manages (seen 2026-12-20). Per-profile, never shared.
+  - { entry: ".corgi-hooks.lock", layer: state }
+  - { entry: "settings.json.corgi-backup", layer: state }
   # Content.
   - { entry: "AGENTS.md", layer: content }
   - { entry: "prompts/", layer: content }

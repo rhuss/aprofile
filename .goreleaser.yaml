@@ -9,6 +9,9 @@ builds:
       - -trimpath
     ldflags:
       - -s -w
+      - -X github.com/rhuss/aprofile/internal/buildinfo.Version={{ .Version }}
+      - -X github.com/rhuss/aprofile/internal/buildinfo.Commit={{ .ShortCommit }}
+      - -X github.com/rhuss/aprofile/internal/buildinfo.Date={{ .Date }}
     goos:
       - darwin
       - linux
@@ -47,6 +50,7 @@ brews:
       bin.install "aprofile"
     test: |
       assert_match "Manage side-by-side profiles", shell_output("#{bin}/aprofile --help")
+      assert_match version.to_s, shell_output("#{bin}/aprofile --version")
 
 release:
   prerelease: auto

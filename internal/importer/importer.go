@@ -201,6 +201,12 @@ func Import(paths *config.Paths, set *harness.Set, store *profile.Store, sourceD
 		} else {
 			act.Status = "import"
 		}
+		if err := checkParents(paths, store, def, pl.profile, exists); err != nil {
+			act.Status = StatusFailed
+			act.Reason = err.Error()
+			res.Actions = append(res.Actions, act)
+			continue
+		}
 		act.ExternalCredentialFiles = externalCredentialFiles(pl.creds, []string{sourceDir, dataDir}, exists, opts)
 
 		if opts.DryRun {
@@ -231,6 +237,19 @@ func Import(paths *config.Paths, set *harness.Set, store *profile.Store, sourceD
 		res.Actions = append(res.Actions, act)
 	}
 	return res, nil
+}
+
+// checkParents refuses a profile whose config dir has a leaking link above one of its
+// entries (spec 010 FR-006), before anything of it is written.
+func checkParents(paths *config.Paths, store *profile.Store, def *harness.Definition, p *profile.Profile, exists bool) error {
+	var stored *profile.Profile // nil: a leftover config dir without a profile
+	if exists {
+		stored = p
+		if old, err := store.Load(p.Harness, p.Name); err == nil {
+			stored = old
+		}
+	}
+	return layer.CheckParents(def, stored, paths.ProfileConfigDir(p.Harness, p.Name), layer.HistoryOf(stored), "import cc-deck")
 }
 
 // importOne writes one profile. applyConfig checks every mixed file of the source
@@ -269,6 +288,9 @@ func importOne(paths *config.Paths, store *profile.Store, def *harness.Definitio
 		}()
 	}
 
+	if err := config.EnsurePrivateDir(paths.ProfilesDir()); err != nil {
+		return err
+	}
 	bk := &backup{paths: paths, harness: p.Harness, name: p.Name, now: opts.now, act: act}
 	live := ccLiveDir(dataDir, p.Harness, p.Name)
 	if err := applyConfig(def, live, destDir, exists, p.ShareLevel(), opts, bk, act); err != nil {
@@ -608,15 +630,17 @@ func (b *backup) save(path, rel string) error {
 	if err != nil {
 		return err
 	}
-	return privateCopier(b.act).copy(path, filepath.Join(dir, filepath.FromSlash(rel)))
+	return privateCopier("", b.act).copy(path, filepath.Join(dir, filepath.FromSlash(rel)))
 }
 
-func privateCopier(act *Action) copier {
-	return copier{private: true, warn: func(s string) { act.Warnings = append(act.Warnings, s) }}
+// privateCopier and plainCopier copy into the config dir root ("" for a target
+// outside config dirs).
+func privateCopier(root string, act *Action) copier {
+	return copier{private: true, root: root, warn: func(s string) { act.Warnings = append(act.Warnings, s) }}
 }
 
-func plainCopier(act *Action) copier {
-	return copier{warn: func(s string) { act.Warnings = append(act.Warnings, s) }}
+func plainCopier(root string, act *Action) copier {
+	return copier{root: root, warn: func(s string) { act.Warnings = append(act.Warnings, s) }}
 }
 
 // applyCredentialFiles copies cc-deck's file-sourced credentials verbatim (0600,
@@ -635,7 +659,7 @@ func applyCredentialFiles(creds []credFile, exists bool, opts Options, bk *backu
 			}
 			act.CredentialsReplaced = true
 		}
-		if err := privateCopier(act).copy(cf.src, cf.dest); err != nil {
+		if err := privateCopier("", act).copy(cf.src, cf.dest); err != nil {
 			return err
 		}
 		act.Warnings = append(act.Warnings, fmt.Sprintf("copied credential file %s verbatim to %s (mode 0600); its content is not shown", cf.src, cf.dest))
@@ -733,10 +757,16 @@ func applyConfig(def *harness.Definition, srcDir, destDir string, exists bool, l
 			act.Warnings = append(act.Warnings, fmt.Sprintf("skipped entry %q: resolves outside the profile dir", rule.Entry))
 			continue
 		}
+		if layer.BelowIntendedLink(def, destDir, rel) {
+			continue // the default setup's, not the profile's (spec 010 FR-005)
+		}
 		if rule.Layer == harness.LayerMixed {
 			mw, err := planMixed(def, rule, e.src, e.dst, rel, exists, level, opts, act)
 			if err != nil {
 				return err
+			}
+			if mw != nil {
+				mw.root = destDir
 			}
 			e.mixed = mw
 		}
@@ -752,7 +782,7 @@ func applyConfig(def *harness.Definition, srcDir, destDir string, exists bool, l
 			// Owned is replaced on every proceeding import (new, --overwrite,
 			// --overwrite-credentials).
 			if layer.PathExists(e.src) {
-				if err := plainCopier(act).copy(e.src, e.dst); err != nil {
+				if err := plainCopier(destDir, act).copy(e.src, e.dst); err != nil {
 					return err
 				}
 			}
@@ -760,7 +790,7 @@ func applyConfig(def *harness.Definition, srcDir, destDir string, exists bool, l
 			switch {
 			case !exists:
 				if layer.PathExists(e.src) {
-					if err := privateCopier(act).copy(e.src, e.dst); err != nil {
+					if err := privateCopier(destDir, act).copy(e.src, e.dst); err != nil {
 						return err
 					}
 				}
@@ -771,7 +801,7 @@ func applyConfig(def *harness.Definition, srcDir, destDir string, exists bool, l
 					}
 				}
 				if layer.PathExists(e.src) {
-					if err := privateCopier(act).copy(e.src, e.dst); err != nil {
+					if err := privateCopier(destDir, act).copy(e.src, e.dst); err != nil {
 						return err
 					}
 					act.CredentialsReplaced = true
@@ -796,6 +826,7 @@ func applyConfig(def *harness.Definition, srcDir, destDir string, exists bool, l
 
 // mixedWrite is a mixed file's merged content, computed before anything is written.
 type mixedWrite struct {
+	root        string // the profile config dir
 	dst, rel    string
 	data        []byte
 	backup      bool // back up the existing target first (--overwrite-credentials)
@@ -808,11 +839,8 @@ func (mw *mixedWrite) write(bk *backup, act *Action) error {
 			return err
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(mw.dst), 0o755); err != nil {
-		return err
-	}
 	// The file holds credential keys: private to the user, like a seeded one.
-	if err := config.WriteFileAtomic(mw.dst, mw.data, 0o600); err != nil {
+	if err := layer.WriteFileGuarded(mw.root, mw.dst, mw.data, 0o600); err != nil {
 		return err
 	}
 	if mw.credentials {

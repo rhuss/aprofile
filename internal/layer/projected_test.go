@@ -44,7 +44,7 @@ func TestProjectedContentMatchesApply(t *testing.T) {
 	for _, s := range steps {
 		changes = append(changes, layer.Change{Action: string(s.Kind), Path: s.Path, Step: s})
 	}
-	if _, _, err := layer.Apply(steps, layer.ApplyOptions{}); err != nil {
+	if _, _, err := layer.Apply(steps, layer.ApplyOptions{Root: dst}); err != nil {
 		t.Fatal(err)
 	}
 

@@ -7,8 +7,8 @@ import (
 	"reflect"
 	"sort"
 
-	"github.com/rhuss/aprofile/internal/config"
 	"github.com/rhuss/aprofile/internal/harness"
+	"github.com/rhuss/aprofile/internal/layer"
 	"github.com/rhuss/aprofile/internal/profile"
 )
 
@@ -30,6 +30,9 @@ type StatusReport struct {
 	Unplaced []Entry
 	// Linked names the folder_launch files that are links (into the default setup).
 	Linked map[string]bool
+	// LeakingDirs maps the folder_launch files below a leaking link to the linked
+	// directory (spec 010). Their entries are never reported one by one.
+	LeakingDirs map[string]string
 	// AuthClearing is the reason the folder cannot neutralize the auth-clearing list
 	// for an interactive-login profile ("" when it can or need not): spec 005 FR-005.
 	// It is a reporting fact, never a launch setting.
@@ -42,22 +45,19 @@ type StatusReport struct {
 	recorded Record
 }
 
-// authClearingGap returns ReasonShareAll when the folder of an interactive-login
-// profile (an auth kind that sets no variables) cannot carry the neutralizing
-// entries because its env file is linked to the default setup (spec 005 FR-005,
-// FR-006); otherwise "".
+// authClearingGap returns the reason (ReasonShareAll or ReasonLinkedDir) when the
+// folder of an interactive-login profile (an auth kind that sets no variables)
+// cannot carry the neutralizing entries because its env file is linked to the
+// default setup or lies below a leaking link (spec 005 FR-005, FR-006); otherwise "".
 func authClearingGap(p *profile.Profile, def *harness.Definition, doc Doc) Reason {
-	if def.FolderLaunch == nil || def.FolderLaunch.Env == "" || len(def.UnsetAuthVars()) == 0 {
+	if def.FolderLaunch == nil || def.FolderLaunch.Env == "" || len(def.NeutralizedVars()) == 0 {
 		return ""
 	}
 	kind, ok := def.AuthKind(p.AuthKind)
 	if !ok || len(kind.VarNames()) != 0 {
 		return ""
 	}
-	if envCarrier(p, def, doc) != ReasonShareAll {
-		return ""
-	}
-	return ReasonShareAll
+	return envCarrier(p, def, doc)
 }
 
 // HookContextFor is the exec-hook input of a profile whose config dir is
@@ -122,6 +122,10 @@ type ApplyOptions struct {
 	// exists, a linked file or a real run. sync renders the dry run's wrapper
 	// from the same projection (wrapper.RenderOptions.Projected).
 	Projected func(file string) ([]byte, bool)
+	// Repaired, under DryRun, are the directories whose leaking link the caller's own
+	// dry-run steps replace: the files below them count as missing (Doc.Project) and
+	// their record entries as forgotten (a real run calls ForgetRepaired).
+	Repaired []string
 	// Current, on a real run, re-reads the profile once the lock is held and
 	// before anything is planned. A caller that loaded p before taking the lock
 	// (sync lists every profile first) passes it, so a profile another command
@@ -156,7 +160,8 @@ func ApplyWith(p *profile.Profile, def *harness.Definition, configDir, recPath s
 		if err != nil {
 			return Result{}, err
 		}
-		doc := ReadDocFor(def, configDir, rec).Project(opts.Projected)
+		rec = rec.withoutRepaired(opts.Repaired)
+		doc := ReadDocFor(def, configDir, rec).Project(opts.Projected, opts.Repaired)
 		res, err := PlanWith(p, def, doc, rec, opts.HookEnv)
 		if err != nil {
 			return res, err
@@ -232,7 +237,7 @@ func applyLocked(p *profile.Profile, def *harness.Definition, configDir, recPath
 		if err := checkRoot(configDir); err != nil {
 			return res, err
 		}
-		if _, err := writeAhead(res.NewRecord, rec, res.featPlaced).Save(recPath); err != nil {
+		if _, err := writeAhead(res.NewRecord, rec, res.FeaturePlaced).Save(recPath); err != nil {
 			return res, fmt.Errorf("save launch record: %w", err)
 		}
 	}
@@ -242,10 +247,7 @@ func applyLocked(p *profile.Profile, def *harness.Definition, configDir, recPath
 			mode = 0o644
 		}
 		path := filepath.Join(configDir, filepath.FromSlash(f))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return res, err
-		}
-		if err := config.WriteFileAtomic(path, res.writes[f], mode); err != nil {
+		if err := layer.WriteFileGuarded(configDir, path, res.writes[f], mode); err != nil {
 			return res, fmt.Errorf("%s: write: %w", f, err)
 		}
 	}
@@ -260,7 +262,7 @@ func applyLocked(p *profile.Profile, def *harness.Definition, configDir, recPath
 // recorded for them), the new entries of next that replace a setting (a Codex auth
 // block replacing env_key, a feature entry with an Original), so a failed write
 // never loses the replaced value, and every new entry the plan places for a
-// feature (featPlaced, "file#location", from Result.featPlaced): a feature entry
+// feature (featPlaced, "file#location", from Result.FeaturePlaced): a feature entry
 // that replaces nothing was absent when planned, so recording it early claims no
 // user entry, and it lets a disable or a retry after a write that failed part way
 // remove it instead of a retry taking the generated value for a user's own (spec
@@ -285,6 +287,9 @@ func writeAhead(next, prev Record, featPlaced map[string]bool) Record {
 	return out.sorted()
 }
 
+// Equal reports whether two records list the same entries.
+func (r Record) Equal(other Record) bool { return recordEqual(r, other) }
+
 // recordEqual compares two records by their entries.
 func recordEqual(a, b Record) bool {
 	ea, eb := a.sorted().Entries, b.sorted().Entries
@@ -308,7 +313,7 @@ func StatusWith(p *profile.Profile, def *harness.Definition, configDir, recPath 
 	if def.FolderLaunch == nil {
 		hookEnv, hookErr = nil, nil
 	}
-	rep := StatusReport{Sync: SyncUnknown, Linked: map[string]bool{}}
+	rep := StatusReport{Sync: SyncUnknown, Linked: map[string]bool{}, LeakingDirs: map[string]string{}}
 	rec, err := Load(recPath)
 	if err != nil {
 		doc := ReadDoc(def, configDir)
@@ -322,6 +327,9 @@ func StatusWith(p *profile.Profile, def *harness.Definition, configDir, recPath 
 	for f, fd := range doc.Files {
 		if fd.Linked {
 			rep.Linked[f] = true
+		}
+		if dir := fd.leakingDir(p, def); dir != "" {
+			rep.LeakingDirs[f] = dir
 		}
 	}
 	if hookErr != nil {

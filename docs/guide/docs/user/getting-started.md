@@ -54,10 +54,10 @@ The repository also ships release packaging. GoReleaser builds aprofile for macO
    make build
    ```
 
-   Check: the build creates `./bin/aprofile`.
+   Check: the build creates `./bin/aprofile`, which prints its version, commit and build time.
 
    ```sh
-   test -x ./bin/aprofile
+   ./bin/aprofile --version
    ```
    <!-- expect: exit 0 -->
 

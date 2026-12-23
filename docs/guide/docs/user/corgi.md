@@ -7,6 +7,7 @@ aprofile:specs/001-aprofile-standalone-profile-cli/spec.md:402-409
 aprofile:specs/004-corgi-integration/spec.md:16-20,73-80,84-85,110-112,155-157,160-184,188-207,225-226,243-244,262-283,308-333,349-373,377-382,385-399,412-415,478-483
 aprofile:specs/004-corgi-integration/tasks.md:122
 aprofile:specs/005-neutralize-provider-switches/spec.md:15-33,48-73,107-134,159-186,192-233,235-246,254-262,280-299
+aprofile:specs/010-isolation-hardening/spec.md:243-333
 aprofile:specs/007-profile-flavors/spec.md:338-346,389-397,403-419,441-453,461-464,499-507
 aprofile:internal/harness/builtin/claude.yaml:10-13,25-45,47-62,68-107
 aprofile:internal/harness/builtin/codex.yaml:10-12,15-46,48-55,57-66,73-79,94-97
@@ -62,9 +63,11 @@ The registry (`./bin/aprofile registry path`) lists every profile with its `conf
 
 ## What the folder blocks from the launching environment
 
-A launching tool can carry stale exports, such as `CLAUDE_CODE_USE_VERTEX=1` or `ANTHROPIC_API_KEY` from an old shell. The wrapper clears these before it starts the harness. For a folder launch, `aprofile sync` writes an empty `env` entry into the profile's own `settings.json` for each provider switch and auth variable on Claude Code's clearing list. An empty entry neutralizes the exported value, so it has no effect. This applies to every Claude profile at share level `content` or `none`, whatever its auth kind, so a Claude subscription login stays on its login.
+A launching tool can carry stale exports, such as `CLAUDE_CODE_USE_VERTEX=1`, `ANTHROPIC_API_KEY` or `ANTHROPIC_BASE_URL` from an old shell. The wrapper clears these before it starts the harness. For a folder launch, `aprofile sync` writes an empty `env` entry into the profile's own `settings.json` for each provider switch and auth variable on Claude Code's clearing list and for the endpoint variable `ANTHROPIC_BASE_URL`. An empty entry neutralizes the exported value, so it has no effect. This applies to every Claude profile at share level `content` or `none`, whatever its auth kind, so a Claude subscription login stays on its login and its token does not go to an exported gateway.
 
-Names the profile sets itself are left alone: its extra variables (a provider switch set with `--env` keeps its value), exec-hook variables and the token or key the wrapper supplies (`CLAUDE_CODE_OAUTH_TOKEN` of an `oauth-token` profile).
+Names the profile sets itself are left alone: its endpoint (`--endpoint`), its extra variables (a provider switch set with `--env` keeps its value), exec-hook variables and the token or key the wrapper supplies (`CLAUDE_CODE_OAUTH_TOKEN` of an `oauth-token` profile).
+
+A value you wrote into the profile's `settings.json` by hand is emptied as well, unless the profile sets that variable. `sync` prints a note that names the variable and the command that keeps it, for the endpoint `./bin/aprofile edit claude/<name> --endpoint <url>`. Look for this note on the first sync after an upgrade if your default setup uses a gateway: a `content` profile started with a copy of those settings, and its gateway key goes to the default endpoint until you set the endpoint on the profile.
 
 A login profile at share level `all` cannot get these entries, because its `settings.json` is the linked default setup, which aprofile never writes. Started from the folder alone, it inherits whatever provider switches and keys the launching tool exports. `show` lists `wrapper-only: auth-clearing` for it and `doctor` reports the gap as information. Start such a profile through its wrapper, or give it its own settings with `./bin/aprofile edit claude/<name> --share content` and run `./bin/aprofile sync`.
 
@@ -97,4 +100,5 @@ Yolo and flavors apply only when a profile starts through its wrapper. `show` li
 
 - Corgi's model column for a Claude folder reads the `model` key Claude Code writes on `/model` and can show a stale pick; the session itself starts on the profile's model.
 - A Codex folder started without the wrapper follows the last saved `/model` pick, because aprofile passes the Codex model only as a launch argument.
+- Tools started inside a session see `ANTHROPIC_BASE_URL` set to an empty string when the profile has no endpoint. The Anthropic Python SDK (checked with 2.24.0) then fails unless the caller passes a base URL; the TypeScript SDK uses its default. Set the endpoint on the profile if you run such tools: `./bin/aprofile edit claude/<name> --endpoint https://api.anthropic.com`.
 - One-run changes go through the harness's own flags: `claude-work --model <m>`, `codex-work-glm -m <m>`. Exported `ANTHROPIC_MODEL` or `ANTHROPIC_BASE_URL` no longer override a profile.

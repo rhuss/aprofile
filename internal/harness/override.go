@@ -13,7 +13,8 @@ import (
 // This file implements the harnesses.d override-merge (FR-009). A user file whose
 // `name` equals a built-in's overrides only the fields it sets; every other field
 // comes from the built-in. The merge follows FR-009: maps merge by key, scalars and
-// lists replace, and an explicit null removes an inherited entry. A file with a new
+// lists replace, and an explicit null removes an inherited entry. Two lists merge
+// by entry instead: classification (by entry) and auth_kinds (by name). A file with a new
 // name adds a harness. aprofile harness show marks each effective field's origin
 // (FR-010) via Definition.Source. There is no harness-name branching here
 // (Principle I).
@@ -169,9 +170,10 @@ func setMergedSource(def *Definition, filePath string, overridden, ruleEntries [
 
 // mergeMapping merges the override mapping node into base in place and returns the
 // top-level keys the override set (FR-009): a mapping value merges by key, an
-// explicit null removes the inherited key, and any other value replaces. The one
-// exception is `classification`, which merges by entry (FR-001a); the entries the
-// override touched are returned as ruleEntries.
+// explicit null removes the inherited key, and any other value replaces. Two lists
+// are exceptions: `classification` merges by entry (FR-001a), and the entries the
+// override touched are returned as ruleEntries; `auth_kinds` merges by name, so an
+// override can change one auth kind without copying the built-in list.
 func mergeMapping(base, override *yaml.Node) (overridden, ruleEntries []string) {
 	for i := 0; i+1 < len(override.Content); i += 2 {
 		k := override.Content[i]
@@ -185,6 +187,8 @@ func mergeMapping(base, override *yaml.Node) (overridden, ruleEntries []string) 
 		switch {
 		case k.Value == "classification" && bv != nil && bv.Kind == yaml.SequenceNode && v.Kind == yaml.SequenceNode:
 			ruleEntries = mergeRulesByEntry(bv, v)
+		case k.Value == "auth_kinds" && bv != nil && bv.Kind == yaml.SequenceNode && v.Kind == yaml.SequenceNode:
+			mergeAuthKindsByName(bv, v)
 		case bv != nil && bv.Kind == yaml.MappingNode && v.Kind == yaml.MappingNode:
 			mergeMapping(bv, v)
 		default:
@@ -238,6 +242,40 @@ func mergeRulesByEntry(base, override *yaml.Node) []string {
 		}
 	}
 	return touched
+}
+
+// mergeAuthKindsByName merges override auth kinds into base by their `name`: an
+// entry naming a built-in kind merges into it field by field (mergeMapping rules, so
+// `{name: api-key, folder_key: false}` keeps the kind's vars), and any other entry
+// is appended. An entry without a name is appended unchanged for validation to
+// report. Entries apply in order, so a name given twice merges twice.
+func mergeAuthKindsByName(base, override *yaml.Node) {
+	nameOf := func(n *yaml.Node) string {
+		if n.Kind != yaml.MappingNode {
+			return ""
+		}
+		if v := findMapValue(n, "name"); v != nil && v.Kind == yaml.ScalarNode {
+			return v.Value
+		}
+		return ""
+	}
+	for _, kind := range override.Content {
+		name := nameOf(kind)
+		var match *yaml.Node
+		if name != "" {
+			for _, b := range base.Content {
+				if nameOf(b) == name {
+					match = b
+					break
+				}
+			}
+		}
+		if match != nil {
+			mergeMapping(match, kind)
+		} else {
+			base.Content = append(base.Content, kind)
+		}
+	}
 }
 
 // topMapping decodes YAML bytes into the top-level mapping node.

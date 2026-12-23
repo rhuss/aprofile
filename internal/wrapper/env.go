@@ -171,7 +171,7 @@ const (
 // would create) and the exec hook's output in opts, and derives the wrapper's
 // environment model.
 func newModel(p *profile.Profile, def *harness.Definition, configDir string, opts RenderOptions) model {
-	doc := launch.ReadDoc(def, configDir).Project(opts.Projected)
+	doc := launch.ReadDoc(def, configDir).Project(opts.Projected, opts.Repaired)
 	m := model{settings: launch.DecideWith(p, def, doc, opts.HookEnv)}
 	addSource := func(r *secret.Reference) {
 		if r != nil && r.Kind == secret.KindEnv && !slices.Contains(m.sources, r.Value) {

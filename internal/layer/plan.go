@@ -116,8 +116,9 @@ func (s Step) String() string {
 
 // PlanOptions adjusts a plan.
 type PlanOptions struct {
-	// FixLinks replaces a leaking credentials/state/owned link with an empty
-	// private entry (FR-034). Without it the link is reported.
+	// FixLinks replaces a leaking credentials/state/owned link, or a leaking link
+	// above entries, with an empty private entry (FR-034, spec 010 FR-004). Without it
+	// the link is reported.
 	FixLinks bool
 	// Relink turns a real entry where a link is expected into a confirmed
 	// replace-with-link step (sync --relink, FR-021). Without it, content and plugin
@@ -144,6 +145,10 @@ type PlanOptions struct {
 	// SkipHistory leaves every history entry exactly as it is (no step at all): used
 	// for a profile assigned to a history group that does not exist (FR-022c).
 	SkipHistory bool
+	// Safe says that the Confirm steps of the plan will be skipped (ApplyOptions.Safe):
+	// a directory such a step would replace with a link stays real, and the entries
+	// below it are planned.
+	Safe bool
 }
 
 // Plan computes the change plan that brings configDir to the given share level
@@ -167,25 +172,26 @@ func PlanWith(def *harness.Definition, level profile.Share, home, configDir stri
 	if !DirExists(configDir) {
 		pl.add(Step{Kind: StepMkdir, Path: configDir, IsDir: true, Note: "profile config dir"})
 	}
+	leaking := pl.planLeakingParents()
+	var rules []*harness.EntryRule
 	for i := range def.Classification {
-		rule := &def.Classification[i]
-		if rule.IsGlob() {
-			continue
-		}
-		if err := pl.planRule(rule); err != nil {
-			return nil, err
+		if rule := &def.Classification[i]; !rule.IsGlob() {
+			rules = append(rules, rule)
 		}
 	}
 	if hr := def.HookLocationRule(); hr != nil {
-		if err := pl.planRule(hr); err != nil {
-			return nil, err
-		}
+		rules = append(rules, hr)
 	}
 	// A user definition may restore a glob rule with a borrowable layer (a
 	// catch-all). Built-ins cannot (loader). Default-setup entries it matches are
 	// planned like named entries; doctor reports the rule (spec Edge Cases).
-	if err := pl.planBorrowableGlobs(); err != nil {
-		return nil, err
+	rules = append(rules, pl.borrowableGlobRules()...)
+	for _, rule := range parentsFirst(rules) {
+		planned := len(pl.steps)
+		if err := pl.planRule(rule); err != nil {
+			return nil, err
+		}
+		pl.track(pl.steps[planned:])
 	}
 	// Existing entries: glob-classified private entries that are links leak
 	// (slice one's catch-all linked Codex databases); unclassified entries are
@@ -196,6 +202,8 @@ func PlanWith(def *harness.Definition, level profile.Share, home, configDir stri
 	}
 	for _, we := range found {
 		switch {
+		case leaking[we.Rel]:
+			// Reported or repaired above, as a directory (spec 010 FR-003).
 		case we.Result.Unclassified:
 			note := "unclassified: left in place, never linked or copied; classify it with: aprofile harness classify " + def.Name + " " + we.Rel + " --as <category>"
 			if we.Link {
@@ -216,6 +224,128 @@ type planner struct {
 	configDir string
 	opts      PlanOptions
 	steps     []Step
+	// dirs is what the plan makes of the directories (and entries) it changes, by
+	// profile-relative path; an entry not listed stays as it is on disk.
+	dirs map[string]plannedDir
+}
+
+// plannedDir is the state of an entry after the steps planned so far: a link
+// (nothing is planned below it), a copy of the tree src, or, as the zero value, an
+// own entry without content.
+type plannedDir struct {
+	link bool
+	src  string
+}
+
+// planLeakingParents plans the linked parents that are not intended (spec 010
+// FR-003, FR-004): one report each, or with FixLinks one repair, after which the
+// entries below count as missing. It returns their paths.
+func (pl *planner) planLeakingParents() map[string]bool {
+	pl.dirs = map[string]plannedDir{}
+	leaking := map[string]bool{}
+	for _, lp := range LeakingParents(pl.def, pl.configDir, pl.opts.historyMode()) {
+		leaking[lp.Rel] = true
+		s := Step{Kind: StepReport, Path: filepath.Join(pl.configDir, filepath.FromSlash(lp.Rel)), Entry: lp.Rel,
+			Note: fmt.Sprintf("leaking-link: %s is a link -> %s, so everything below it belongs to another place; nothing below it was changed; run: aprofile sync --fix-links", lp.Rel, lp.Target)}
+		if pl.opts.FixLinks {
+			s.Kind, s.IsDir, s.Source = StepFixLink, true, lp.Target
+			s.Note = "replaced the link with a real directory; the link target is unchanged and earlier data, logins included, stays in " + lp.Target
+		}
+		pl.dirs[lp.Rel] = plannedDir{link: !pl.opts.FixLinks}
+		pl.add(s)
+	}
+	return leaking
+}
+
+// track records what the steps planned for one rule make of its entry.
+func (pl *planner) track(steps []Step) {
+	for _, s := range steps {
+		if s.Confirm && pl.opts.Safe {
+			continue
+		}
+		switch s.Kind {
+		case StepLink, StepReplaceWithLink, StepLinkHistory, StepRelinkHistory:
+			pl.dirs[s.Entry] = plannedDir{link: true}
+		case StepUnlink, StepFixLink, StepMkdir:
+			pl.dirs[s.Entry] = plannedDir{}
+		case StepCopyOnce:
+			if s.copiesDir() {
+				pl.dirs[s.Entry] = plannedDir{src: s.Source}
+			}
+		}
+	}
+}
+
+// parentDirs lists the directories strictly above rel, outermost first.
+func parentDirs(rel string) []string {
+	var out []string
+	for i := range rel {
+		if rel[i] == '/' {
+			out = append(out, rel[:i])
+		}
+	}
+	return out
+}
+
+// belowLink reports whether rel lies below a directory that is a link once the
+// steps planned so far are applied: a leaking one, or one the profile has on
+// purpose. Nothing is planned there (spec 010 FR-001, FR-005).
+func (pl *planner) belowLink(rel string) bool {
+	onDisk := true
+	for _, dir := range parentDirs(rel) {
+		if d, planned := pl.dirs[dir]; planned {
+			if d.link {
+				return true
+			}
+			onDisk = false
+		} else if onDisk && inspect(filepath.Join(pl.configDir, filepath.FromSlash(dir))).link {
+			return true
+		}
+	}
+	return false
+}
+
+// inspect describes what exists at the profile-relative path rel once the steps
+// planned so far are applied: a repaired link is a directory, and below a link the
+// plan removes everything is missing.
+func (pl *planner) inspect(rel string) current {
+	if _, planned := pl.dirs[rel]; planned {
+		return current{exists: true, dir: true}
+	}
+	dirs := parentDirs(rel)
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if d, planned := pl.dirs[dirs[i]]; planned {
+			if d.src == "" {
+				return current{}
+			}
+			return inspect(filepath.Join(d.src, filepath.FromSlash(strings.TrimPrefix(rel, dirs[i]+"/"))))
+		}
+	}
+	return inspect(filepath.Join(pl.configDir, filepath.FromSlash(rel)))
+}
+
+// parentsFirst orders rules so that a rule comes after every rule whose entry is a
+// directory above its own; the order is otherwise kept.
+func parentsFirst(rules []*harness.EntryRule) []*harness.EntryRule {
+	out := make([]*harness.EntryRule, 0, len(rules))
+	done := make([]bool, len(rules))
+	var visit func(i int)
+	visit = func(i int) {
+		if done[i] {
+			return
+		}
+		done[i] = true
+		for j := range rules {
+			if Below(rules[i].Path(), rules[j].Path()) {
+				visit(j)
+			}
+		}
+		out = append(out, rules[i])
+	}
+	for i := range rules {
+		visit(i)
+	}
+	return out
 }
 
 func (pl *planner) add(s Step) {
@@ -256,7 +386,10 @@ func (pl *planner) planRule(rule *harness.EntryRule) error {
 	rel := rule.Path()
 	path := filepath.Join(pl.configDir, filepath.FromSlash(rel))
 	src := pl.def.DefaultPathUnder(pl.home, rel)
-	cur := inspect(path)
+	if pl.dirs[rel].link || pl.belowLink(rel) {
+		return nil
+	}
+	cur := pl.inspect(rel)
 	if pl.opts.SkipHistory && rule.History {
 		return nil
 	}
@@ -266,11 +399,8 @@ func (pl *planner) planRule(rule *harness.EntryRule) error {
 			return nil
 		}
 		// A member's link into its group store for an entry the definition does not
-		// declare as history (any more, FR-022a), whatever its category now. The home
-		// store is the default setup, where only a state entry can have been history:
-		// a borrowable entry's link there is the share level's own, and any other
-		// private link there is a leak that only --fix-links replaces (spec 002).
-		if cur.link && samePath(cur.target, hs.EntryPath(rel)) && (!hs.IsHome() || rule.Layer == harness.LayerState) {
+		// declare as history (any more, FR-022a), whatever its category now.
+		if cur.link && linksIntoStore(hs, rule, rel, cur.target) {
 			if pl.opts.SkipHistory {
 				// A membership change in the same command owns this link (it
 				// detaches it), so it is listed once.
@@ -723,9 +853,9 @@ func checkJSON(data []byte, file string) error {
 	return nil
 }
 
-// planBorrowableGlobs plans the default-setup entries that a borrowable glob rule
-// (only possible in a user definition) classifies.
-func (pl *planner) planBorrowableGlobs() error {
+// borrowableGlobRules returns one named rule per default-setup entry that a
+// borrowable glob rule (only possible in a user definition) classifies.
+func (pl *planner) borrowableGlobRules() []*harness.EntryRule {
 	hasGlob := false
 	for _, r := range pl.def.Classification {
 		if r.IsGlob() && r.Layer.Borrowable() {
@@ -735,6 +865,7 @@ func (pl *planner) planBorrowableGlobs() error {
 	if !hasGlob {
 		return nil
 	}
+	var out []*harness.EntryRule
 	for _, root := range pl.def.DefaultRoots() {
 		dir := root.Dir
 		if pl.home != "" {
@@ -753,14 +884,12 @@ func (pl *planner) planBorrowableGlobs() error {
 			if res.Rule == nil || !res.Rule.IsGlob() || !res.Layer.Borrowable() {
 				continue
 			}
-			rule := harness.EntryRule{Entry: rel, Layer: res.Layer, Origin: res.Rule.Origin}
+			rule := &harness.EntryRule{Entry: rel, Layer: res.Layer, Origin: res.Rule.Origin}
 			if e.IsDir() {
 				rule.Entry += "/"
 			}
-			if err := pl.planRule(&rule); err != nil {
-				return err
-			}
+			out = append(out, rule)
 		}
 	}
-	return nil
+	return out
 }

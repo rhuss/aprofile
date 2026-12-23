@@ -167,7 +167,7 @@ func TestPlanJoinAgainCompletesOnlyMissing(t *testing.T) {
 	if err := os.MkdirAll(j.dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := layer.Apply(steps, layer.ApplyOptions{}); err != nil {
+	if _, _, err := layer.Apply(steps, layer.ApplyOptions{Root: j.dir}); err != nil {
 		t.Fatal(err)
 	}
 	again, _ := history.PlanJoin(j.claude, j.work, j.dir, j.setAside)
@@ -191,7 +191,7 @@ func TestPlanLeaveAndMove(t *testing.T) {
 	if err := os.MkdirAll(j.dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := layer.Apply(steps, layer.ApplyOptions{}); err != nil {
+	if _, _, err := layer.Apply(steps, layer.ApplyOptions{Root: j.dir}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -296,7 +296,7 @@ func TestPlanJoinBlockedStorePath(t *testing.T) {
 	if s := findStep(steps, layer.StepSetAside, "projects/x/a.jsonl"); s == nil || s.Reason != layer.ReasonExistsInStore {
 		t.Fatalf("want set-aside of projects/x/a.jsonl, got %v", stepLines(steps))
 	}
-	if _, _, err := layer.Apply(steps, layer.ApplyOptions{}); err != nil {
+	if _, _, err := layer.Apply(steps, layer.ApplyOptions{Root: j.dir}); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
 	// The store file is unchanged, the profile's file is set aside and gone.
@@ -346,7 +346,7 @@ func TestPlanJoinSetsAsideSymlinks(t *testing.T) {
 	if findStep(steps, layer.StepMoveToStore, "projects/p/real.jsonl") == nil {
 		t.Errorf("a regular file must still move: %v", stepLines(steps))
 	}
-	if _, _, err := layer.Apply(steps, layer.ApplyOptions{}); err != nil {
+	if _, _, err := layer.Apply(steps, layer.ApplyOptions{Root: j.dir}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(filepath.Join(j.work.Root(), "projects", "p", "creds.jsonl")); !os.IsNotExist(err) {
@@ -377,7 +377,7 @@ func TestPlanJoinCompletesInterruptedMove(t *testing.T) {
 	if findStep(steps, layer.StepMoveToStore, "projects/p/s.jsonl") == nil {
 		t.Fatalf("want move-to-store completing the move, got %v", stepLines(steps))
 	}
-	if _, _, err := layer.Apply(steps, layer.ApplyOptions{}); err != nil {
+	if _, _, err := layer.Apply(steps, layer.ApplyOptions{Root: j.dir}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(filepath.Join(j.setAside, "projects", "p", "s.jsonl")); !os.IsNotExist(err) {

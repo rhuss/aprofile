@@ -3,7 +3,9 @@
 Extends `specs/001-aprofile-standalone-profile-cli/contracts/harness-definition.md` and the
 spec 002/003 additions. All fields are optional; a definition without them keeps every launch
 setting in the wrapper. User files in `harnesses.d` override them with the existing merge rules
-(mappings merge by key, lists replace, explicit `null` removes).
+(mappings merge by key, lists replace, explicit `null` removes). Since 2026-12-22,
+`auth_kinds` merges by `name` instead: an entry naming a built-in kind merges into it field by
+field (`{name: api-key, folder_key: false}`), a new name is appended.
 
 ```yaml
 # Claude Code (built-in)
