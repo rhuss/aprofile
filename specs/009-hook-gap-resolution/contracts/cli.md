@@ -42,7 +42,8 @@ concern, shapes are not):
   hook locations, or files-form locations; stale and moot findings appear for every profile that
   holds a decline, including one a level change or hook-form change stranded (FR-009, US3
   scenario 4). The exception is a `content` profile whose hook location lies behind a leaking link:
-  only the link is reported (spec 010 FR-003).
+  only the link is reported (spec 010 FR-003). Entries seen only through a linked hook file that
+  `sync` will replace make no decline moot.
 
 ## JSON schemas (additive)
 

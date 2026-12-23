@@ -136,7 +136,11 @@ it and verify the record is empty.
   distinct entries, declined and reported separately.
 - What happens when the profile's hook location is linked to the default setup (hand-linked at
   `content`, or an `all` profile)? Every default entry is present, so no gaps; the detection reads
-  whatever the profile's hook location holds, link or file.
+  whatever the profile's hook location holds, link or file. Declines are judged differently at
+  `content`: the next `sync` replaces a link the share level does not want with the profile's own
+  file, so an entry seen only through that link does not make a decline moot. *(Changed on
+  2026-12-23: such a decline was reported as moot, and following the undo command brought the gap
+  back after the next `sync`.)*
 - What happens when a hook location is declared in the files form (a directory of plugin or
   extension files)? No gap detection; the entry triple (event, matcher, command) does not exist
   there, and set-managed links are covered by spec 002's FR-020 divergence findings.
@@ -206,7 +210,9 @@ definition and `copy`.*
   default setup no longer holds the entry) or moot (the entry is now covered by the profile's hook
   location or an applying set, or the profile can no longer receive gap findings per FR-004). Each
   finding's fix MUST name the undo command (FR-008) copy-pasteable with the decline's values.
-  *A `content` profile behind a leaking link is the exception; see the note at FR-004.*
+  *A `content` profile behind a leaking link is the exception; see the note at FR-004.* An entry the
+  profile holds only through a linked hook file that `sync` will replace does not count as covered
+  here.
 - **FR-010**: The gap, stale and moot findings MUST appear in `doctor`'s `--json` output through the
   existing finding schema (additive fields are allowed), each identifying profile, event, matcher,
   command and which of the three kinds it is.

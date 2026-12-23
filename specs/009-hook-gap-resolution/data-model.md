@@ -51,7 +51,7 @@ Derived per profile, not stored:
 |------|-----------|
 | gap | A default-setup entry not covered by the profile's hook location or an applying set, and not declined. |
 | stale | A decline whose triple the default setup no longer holds. |
-| moot | A decline whose entry is covered, or whose profile can no longer receive gap findings (share level no longer `content`, hook location gone or files-form). |
+| moot | A decline whose entry is covered (not merely seen through a linked hook file that `sync` will replace), or whose profile can no longer receive gap findings (share level no longer `content`, hook location gone or files-form). |
 
 Scope: gap findings appear only for `content` profiles of harnesses with an event-groups hook
 location; stale and moot findings appear for every profile that holds a decline, whatever its

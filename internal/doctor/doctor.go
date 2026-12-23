@@ -443,6 +443,11 @@ func hookGapFindings(def *harness.Definition, p *profile.Profile, lib map[string
 			HookGap: &HookGap{Kind: "gap", Event: g.Event, Matcher: g.Matcher, Command: g.Command},
 		})
 	}
+	if fi, err := os.Lstat(filepath.Join(configDir, filepath.FromSlash(hookFile))); err == nil && fi.Mode()&os.ModeSymlink != 0 && !def.LinksHookFile(string(p.ShareLevel())) {
+		// The next sync replaces this link with the profile's own file, and the hooks
+		// behind it are gone from the profile: they make no decline moot.
+		profileEntries = nil
+	}
 	for _, ine := range hooksets.IneffectiveDeclines(def, defaultEntries, profileEntries, applying, p.DeclinedHooks, true) {
 		reason := "the entry is covered by the profile's hook location or an applying hook set"
 		if ine.Kind == "stale" {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/rhuss/aprofile/internal/harness"
 	"github.com/rhuss/aprofile/internal/hooksets"
 	"github.com/rhuss/aprofile/internal/profile"
+	syncpkg "github.com/rhuss/aprofile/internal/sync"
 	"github.com/rhuss/aprofile/internal/testutil"
 )
 
@@ -459,6 +461,93 @@ classification:
 			own()
 			if got, problem := state(); got != healthy || problem {
 				t.Errorf("after the repair: %q, link problem %v", got, problem)
+			}
+		})
+	}
+}
+
+// A content profile's hook file that is a link by hand holds the default setup's hooks
+// only until the next sync replaces the link with the profile's own file. A decline of
+// such a hook is still needed, so it is not moot. A decline that a hook set covers, or
+// whose entry left the default setup, is judged as ever. Where the definition links the
+// hook file on purpose, sync keeps the link and the hooks behind it cover.
+func TestDoctorDeclinesWithLinkedHookFile(t *testing.T) {
+	const hooks = `{"Stop":[{"hooks":[{"type":"command","command":"declined.sh"},{"type":"command","command":"missing.sh"},{"type":"command","command":"set.sh"}]}]}`
+	const custom = `name: nest
+binary: sh
+wrapper_prefix: nest
+config_env: { NEST_HOME: "." }
+default_config_location: "~/.nest"
+default_auth_kind: login
+auth_kinds: [{ name: login, vars: {} }]
+classification:
+  - { entry: "hooks.json", layer: content }
+hooks: { location: "hooks.json#hooks", form: event-groups }
+`
+	for _, tc := range []struct {
+		harness, auth, file string // file is relative to the default setup and the profile
+		linked, synced      string // the hook findings with the link, and after a sync
+	}{
+		{"claude", "oauth-login", "settings.json", "moot set.sh, stale gone.sh", "gap missing.sh, moot set.sh, stale gone.sh"},
+		{"codex", "chatgpt-login", "hooks.json", "moot set.sh, stale gone.sh", "gap missing.sh, moot set.sh, stale gone.sh"},
+		{"nest", "login", "hooks.json", "moot declined.sh, moot set.sh, stale gone.sh", "moot declined.sh, moot set.sh, stale gone.sh"},
+	} {
+		t.Run(tc.harness, func(t *testing.T) {
+			h := testutil.HermeticHome(t)
+			paths, _ := config.ResolvePaths()
+			testutil.WriteFile(t, filepath.Join(paths.HarnessesDir(), "nest.yaml"), custom)
+			testutil.WriteFile(t, filepath.Join(paths.HooksDir(), "base.yaml"), "name: base\nbodies:\n  "+tc.harness+
+				":\n    Stop: [{ hooks: [{ type: command, command: set.sh }] }]\n")
+			target := filepath.Join(h.Root, "."+tc.harness, tc.file)
+			testutil.WriteFile(t, target, `{"hooks":`+hooks+`}`)
+			set, _ := harness.Load(paths.HarnessesDir())
+			if errs := set.Errors(); len(errs) > 0 {
+				t.Fatal(errs)
+			}
+			store := profile.NewStore(paths)
+			p := &profile.Profile{Harness: tc.harness, Name: "work", Share: profile.ShareContent, AuthKind: tc.auth, HookSets: []string{"base"}}
+			for _, c := range []string{"declined.sh", "gone.sh", "set.sh"} {
+				p.DeclinedHooks = append(p.DeclinedHooks, profile.Decline{Event: "Stop", Command: c})
+			}
+			if err := store.Save(p); err != nil {
+				t.Fatal(err)
+			}
+			syncAll := func() {
+				t.Helper()
+				if _, err := syncpkg.Run(paths, set, store, nil, syncpkg.Options{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			judged := func() string {
+				t.Helper()
+				findings, err := Run(paths, set, store)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var out []string
+				for _, f := range gapFindingsOf(findings) {
+					out = append(out, f.HookGap.Kind+" "+f.HookGap.Command)
+				}
+				sort.Strings(out)
+				return strings.Join(out, ", ")
+			}
+			syncAll()
+			if got := judged(); got != tc.synced {
+				t.Fatalf("own hook file: %q, want %q", got, tc.synced)
+			}
+			file := filepath.Join(paths.ProfileConfigDir(tc.harness, "work"), tc.file)
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, file); err != nil {
+				t.Fatal(err)
+			}
+			if got := judged(); got != tc.linked {
+				t.Errorf("linked hook file: %q, want %q", got, tc.linked)
+			}
+			syncAll()
+			if got := judged(); got != tc.synced {
+				t.Errorf("after the sync: %q, want %q", got, tc.synced)
 			}
 		})
 	}
