@@ -716,6 +716,16 @@ func (d *Definition) HookFileRule() *EntryRule {
 	return r
 }
 
+// LinksHookFile reports whether the share level links the hook location, or the file
+// that holds it, to the default setup. Where it does not, sync replaces a link there
+// with the profile's own file.
+func (d *Definition) LinksHookFile(level string) bool {
+	if hr := d.HookLocationRule(); hr != nil {
+		return d.Treatment(hr.Layer, level) == TreatLink
+	}
+	return d.Hooks != nil && d.LinkedAt(d.Hooks.File(), level)
+}
+
 // AuthKind looks up a declared auth kind by name.
 func (d *Definition) AuthKind(name string) (AuthKind, bool) {
 	for _, k := range d.AuthKinds {
