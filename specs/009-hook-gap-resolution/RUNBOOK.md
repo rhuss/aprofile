@@ -1,22 +1,30 @@
 ---
 runbook_version: 1
 feature: 009-hook-gap-resolution
-status: drafted
+status: passed
 mode: light
 steps_total: 8
-step_results: pending,pending,pending,pending,pending,pending,pending,pending
+step_results: passed,passed,passed,passed,passed,passed,passed,passed
 drafted_at: 1017c9e
 drafted_fingerprint: 203970931c59e1db7f4ab01b4876e3cb41b16adf8f750e321890fbe42b2c49b8
-tested_at:
-tested_fingerprint:
-updated: 2026-12-23
+tested_at: c410f95
+tested_fingerprint: 203970931c59e1db7f4ab01b4876e3cb41b16adf8f750e321890fbe42b2c49b8
+updated: 2026-12-24
 ---
 
 # Try it: Default-Setup Hook Gap Resolution
 
 <!-- runbook-status -->
-> **Status:** drafted · 0 of 8 steps · Mode: light · Drafted at 1017c9e · 2026-12-23
+> **Status:** passed · 8 of 8 steps (8 passed) · Mode: light · Tested at c410f95 · 2026-12-24
 <!-- /runbook-status -->
+
+
+
+
+
+
+
+
 
 
 ## What you're testing
@@ -45,7 +53,7 @@ mkdir -p /tmp/ap009/home/.claude && go build -o /tmp/ap009/aprofile ./cmd/aprofi
 
 **If you see something else:** a Go error means the command did not run from the root of the checkout.
 
-**Result:**
+**Result:** Passed (agent-run, 2026-12-24). aprofile 0.3.2-0.20261223070656-c410f9573761 (commit c410f95).
 
 ### Step 2 of 8: Put a hook into the default setup (US1)
 
@@ -63,7 +71,7 @@ echo '{"permissions": {}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": 
 
 **If you see something else:** a missing directory means step 1 did not finish.
 
-**Result:**
+**Result:** Passed (agent-run, 2026-12-24). The file holds the one hook.
 
 ### Step 3 of 8: Add two content profiles (US1)
 
@@ -81,7 +89,7 @@ echo '{"permissions": {}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": 
 
 **If you see something else:** `already exists` means an earlier run was not removed; run step 8 and start again.
 
-**Result:**
+**Result:** Passed (agent-run, 2026-12-24). Both profiles created; the first sync names `PreToolUse (1 group)` for each, the second says `already up to date (0 changes)`.
 
 ### Step 4 of 8: See both gaps (US1)
 
@@ -99,7 +107,7 @@ echo '{"permissions": {}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": 
 
 **If you see something else:** no output means the hook of step 2 is missing, or the profiles are not at share level `content`.
 
-**Result:**
+**Result:** Passed (agent-run, 2026-12-24). Two findings, `claude/team` and `claude/work`, each with a complete decline command and the way to accept the hook.
 
 ### Step 5 of 8: Decline the hook for one profile (US2)
 
@@ -117,7 +125,7 @@ echo '{"permissions": {}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": 
 
 **If you see something else:** a refusal lists the hooks the default setup holds; event, matcher and command must match exactly.
 
-**Result:**
+**Result:** Passed (agent-run, 2026-12-24). Declined; only the finding for `claude/team` is left; `show` lists the declined hook.
 
 ### Step 6 of 8: Copy the profile with its decline (US2)
 
@@ -135,7 +143,7 @@ echo '{"permissions": {}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": 
 
 **If you see something else:** `already exists` means the step ran before; the results of the first run still count.
 
-**Result:**
+**Result:** Passed (agent-run, 2026-12-24). Carried to `claude/twin`, left out for `codex/cross` with the reason; `show` lists it for the twin, 0 lines for codex.
 
 ### Step 7 of 8: Watch the decline go stale and take it back (US3)
 
@@ -153,7 +161,7 @@ echo '{"permissions": {}}' > /tmp/ap009/home/.claude/settings.json; /tmp/ap009/a
 
 **If you see something else:** `is moot` instead of `is stale` means the profile holds the hook itself.
 
-**Result:**
+**Result:** Passed (agent-run, 2026-12-24). Stale findings for `claude/twin` and `claude/work` with the undecline command; after the undecline only `claude/twin` is left.
 
 ### Step 8 of 8: Remove the throwaway home (US1)
 
@@ -169,7 +177,7 @@ rm -rf /tmp/ap009 && ls /tmp/ap009
 
 **If you see something else:** a file listing means the removal failed.
 
-**Result:**
+**Result:** Passed (agent-run, 2026-12-24). The folder is gone.
 
 ## Not covered here
 
