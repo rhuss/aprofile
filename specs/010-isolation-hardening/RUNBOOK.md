@@ -1,22 +1,31 @@
 ---
 runbook_version: 1
 feature: 010-isolation-hardening
-status: drafted
+status: passed
 mode: light
 steps_total: 9
-step_results: pending,pending,pending,pending,pending,pending,pending,pending,pending
+step_results: passed,passed,passed,passed,passed,passed,passed,passed,passed
 drafted_at: 013815c
 drafted_fingerprint: c75ae1389ef64a368a2309a1025e29fee0bcc3913a8840000ce63aa0e3655b82
-tested_at:
-tested_fingerprint:
-updated: 2026-12-22
+tested_at: a218b32
+tested_fingerprint: da8447a777f4407edf949fc8873e292e8ab69b3825719740bfb83f1bb78b7eb5
+updated: 2026-12-24
 ---
 
 # Try it: Isolation hardening
 
 <!-- runbook-status -->
-> **Status:** drafted · 0 of 9 steps · Mode: light · Drafted at 013815c · 2026-12-22
+> **Status:** passed · 9 of 9 steps (9 passed) · Mode: light · Tested at a218b32 · 2026-12-24
 <!-- /runbook-status -->
+
+
+
+
+
+
+
+
+
 
 ## What you're testing
 
@@ -44,7 +53,7 @@ mkdir -p /tmp/ap010/home/.config/opencode/skills/mine /tmp/ap010/home/.claude &&
 
 **If you see something else:** a Go error means the command did not run from the root of the checkout.
 
-**Result:**
+**Result:** Passed (agent-run, 2026-12-24). aprofile at commit a218b32.
 
 ### Step 2 of 9: Create an OpenCode and a Claude profile (US1)
 
@@ -62,7 +71,7 @@ mkdir -p /tmp/ap010/home/.config/opencode/skills/mine /tmp/ap010/home/.claude &&
 
 **If you see something else:** a second sync with changes means sync is not idempotent, which is a bug.
 
-**Result:**
+**Result:** Passed (agent-run, 2026-12-24). Both profiles created; the second sync says `already up to date (0 changes)`.
 
 ### Step 3 of 9: Link a profile directory to the default setup (US1)
 
@@ -80,7 +89,7 @@ rm -r /tmp/ap010/home/.local/share/aprofile/profiles/opencode/work/config/openco
 
 **If you see something else:** extra files such as `tui.jsonc` mean something wrote into the default setup already.
 
-**Result:**
+**Result:** Passed (agent-run, 2026-12-24). Two files with their checksums.
 
 ### Step 4 of 9: Sync, relink and log in through the link (US1)
 
@@ -98,7 +107,7 @@ rm -r /tmp/ap010/home/.local/share/aprofile/profiles/opencode/work/config/openco
 
 **If you see something else:** any diff output means aprofile wrote into the default setup. That would be a serious bug.
 
-**Result:**
+**Result:** Passed (agent-run, 2026-12-24). Both syncs print one `leaking-link` note with the fix, `login` refuses with `nothing changed`, and the default setup is UNCHANGED.
 
 ### Step 5 of 9: Repair the link (US1)
 
@@ -116,7 +125,7 @@ rm -r /tmp/ap010/home/.local/share/aprofile/profiles/opencode/work/config/openco
 
 **If you see something else:** changes in the second sync mean the repair did not finish in one run.
 
-**Result:**
+**Result:** Passed (agent-run, 2026-12-24). One `fix-link` step; the second sync has 0 changes; the folder is real with its own `opencode.json` and a `skills` link; UNCHANGED.
 
 ### Step 6 of 9: Look at the endpoint entry of the login profile (US2)
 
@@ -134,7 +143,7 @@ grep ANTHROPIC_BASE_URL /tmp/ap010/home/.local/share/aprofile/profiles/claude/wo
 
 **If you see something else:** no output means the entry was not placed.
 
-**Result:**
+**Result:** Passed (agent-run, 2026-12-24). `"ANTHROPIC_BASE_URL": ""`.
 
 ### Step 7 of 9: Pull the settings twice (US3)
 
@@ -152,7 +161,7 @@ echo '{"theme":"light"}' > /tmp/ap010/home/.claude/settings.json && /tmp/ap010/a
 
 **If you see something else:** `removed: env` in either pull is the old behavior.
 
-**Result:**
+**Result:** Passed (agent-run, 2026-12-24). The first pull lists `changed: theme` and a backup, the second says `nothing to change`.
 
 ### Step 8 of 9: Close an open data directory (US4)
 
@@ -170,7 +179,7 @@ chmod 755 /tmp/ap010/home/.local/share/aprofile/profiles && /tmp/ap010/ap sync; 
 
 **If you see something else:** a repeated `private-dir` line means the change did not stick.
 
-**Result:**
+**Result:** Passed (agent-run, 2026-12-24). `private-dir` with `(0755 -> 0700)`, then `drwx------`, then 0 changes.
 
 ### Step 9 of 9: Remove the throwaway home (US1)
 
@@ -186,7 +195,7 @@ rm -rf /tmp/ap010 && ls /tmp/ap010
 
 **If you see something else:** a file listing means the removal failed.
 
-**Result:**
+**Result:** Passed (agent-run, 2026-12-24). The folder is gone.
 
 ## Not covered here
 
