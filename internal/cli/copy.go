@@ -51,6 +51,11 @@ type copyReportJSON struct {
 	SettingsCarried []string `json:"settings_carried,omitempty"`
 	HookSetsCarried []string `json:"hook_sets_carried,omitempty"`
 	HookSetsLeftOut []string `json:"hook_sets_left_out,omitempty"`
+	// Spec 009 (FR-007): declined default-setup hooks carried within the same
+	// harness, and left out by a cross-harness copy (a decline addresses its own
+	// harness's hook location). Entries are encoded "event|matcher|command".
+	DeclinedHooksCarried []string `json:"declined_hooks_carried,omitempty"`
+	DeclinedHooksLeftOut []string `json:"declined_hooks_left_out,omitempty"`
 	// Backup is the directory the replaced data of an existing target was copied to
 	// before an --overwrite copy (empty for a new target).
 	Backup string `json:"backup,omitempty"`
@@ -288,6 +293,7 @@ func runCopy(cmd *cobra.Command, srcRef, dstRef string, f *copyFlags) (err error
 	if sh == dh {
 		report.Mode = "same-harness"
 		applySameHarnessSettings(target, src, f)
+		report.DeclinedHooksCarried = declineReportEntries(src.DeclinedHooks)
 	} else {
 		report.Mode = "cross-harness"
 		applyCrossHarnessSettings(target, src, dstDef, f, auth, targetExists)
@@ -296,6 +302,10 @@ func runCopy(cmd *cobra.Command, srcRef, dstRef string, f *copyFlags) (err error
 			report.YoloCarried = true
 			report.YoloDescription = dstDef.Yolo.Description
 		}
+		// Spec 009 FR-007: a decline references its own harness's default setup,
+		// so a cross-harness copy leaves the source's declines out (an
+		// overwritten target keeps its own).
+		report.DeclinedHooksLeftOut = declineReportEntries(src.DeclinedHooks)
 	}
 	target.Features, report.FeaturesLeftOut = carryFeaturesForLevel(src, target, dstDef, level)
 	report.FeaturesCarried = featureNames(target.Features)
@@ -471,6 +481,9 @@ func applySameHarnessSettings(target, src *profile.Profile, f *copyFlags) {
 	// Spec 008 key entity rule: the export marker is a target fact, not a harness
 	// fact, so it carries on every copy.
 	target.ExportTo = append([]string(nil), src.ExportTo...)
+	// Spec 009 FR-007: a decline addresses its own harness's default setup, so a
+	// same-harness copy carries the declines.
+	target.DeclinedHooks = append([]profile.Decline(nil), src.DeclinedHooks...)
 	// Primary is not carried; an overwritten target keeps its own primary flag.
 }
 
@@ -968,6 +981,9 @@ func printCopyReport(a *app, r copyReportJSON) {
 	if len(r.HookSetsCarried) > 0 {
 		fmt.Fprintf(a.out, "  hook sets carried: %s\n", strings.Join(r.HookSetsCarried, ", "))
 	}
+	if len(r.DeclinedHooksCarried) > 0 {
+		fmt.Fprintf(a.out, "  declined hooks carried: %s\n", strings.Join(r.DeclinedHooksCarried, ", "))
+	}
 	if len(r.FeaturesCarried) > 0 {
 		fmt.Fprintf(a.out, "  features carried: %s\n", strings.Join(r.FeaturesCarried, ", "))
 	}
@@ -976,6 +992,10 @@ func printCopyReport(a *app, r copyReportJSON) {
 	}
 	for _, h := range r.HookSetsLeftOut {
 		fmt.Fprintf(a.out, "  hook set left out: %s\n", h)
+	}
+	if len(r.DeclinedHooksLeftOut) > 0 {
+		fmt.Fprintf(a.out, "  declined hooks left out: %s (a decline addresses its own harness's default setup)\n",
+			strings.Join(r.DeclinedHooksLeftOut, ", "))
 	}
 	for _, w := range r.SecretWarnings {
 		switch w.Source {
@@ -1039,6 +1059,16 @@ func copyReplaces(srcDef, dstDef *harness.Definition, level profile.Share, srcDi
 }
 
 // --- small helpers ---
+
+// declineReportEntries encodes declines for the copy report as
+// "event|matcher|command" (contracts/cli.md), nil when there are none.
+func declineReportEntries(declines []profile.Decline) []string {
+	var out []string
+	for _, d := range declines {
+		out = append(out, d.Event+"|"+d.Matcher+"|"+d.Command)
+	}
+	return out
+}
 
 func pick(override, fallback string) string {
 	if override != "" {

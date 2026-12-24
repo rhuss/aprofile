@@ -62,6 +62,18 @@ type profileJSON struct {
 	// Spec 008: the export targets the profile is marked for (FR-004), empty
 	// when none.
 	ExportTo []string `json:"export_to"`
+	// Spec 009: the default-setup hook entries the profile declines (FR-007),
+	// empty when none. Matcher is carried only for an entry that has one.
+	DeclinedHooks []declineJSON `json:"declined_hooks,omitempty"`
+}
+
+// declineJSON is one declined default-setup hook entry in the profile JSON
+// (spec 009, FR-007): the whole entry triple, never a secret (a hook command is
+// the user's own configuration).
+type declineJSON struct {
+	Event   string `json:"event"`
+	Matcher string `json:"matcher,omitempty"`
+	Command string `json:"command"`
 }
 
 type listJSON struct {
@@ -392,6 +404,14 @@ func runShow(cmd *cobra.Command, ref string, asJSON bool) error {
 		sets = append(sets, hs.Name+" ("+reasonText(hs.Reason)+")")
 	}
 	fmt.Fprintf(a.out, "  hook sets:      %s\n", joinOr(sets, "none"))
+	// Spec 009 FR-007: the declines sit next to the hook sets.
+	if len(p.DeclinedHooks) > 0 {
+		var declines []string
+		for _, d := range p.DeclinedHooks {
+			declines = append(declines, hooksets.EntryText(hooksets.HookEntry{Event: d.Event, Matcher: d.Matcher, Command: d.Command}))
+		}
+		fmt.Fprintf(a.out, "  declined hooks: %s\n", strings.Join(declines, ", "))
+	}
 	if p.ShareLevel() == profile.ShareContent {
 		if sj.SettingsDiffer {
 			fmt.Fprintf(a.out, "  settings:       differ from the default setup (refresh with: aprofile settings pull %s --dry-run)\n", p.ID())
@@ -500,6 +520,10 @@ func (a *app) profileToJSON(p *profile.Profile, def *harness.Definition, ls laun
 		Flavors: flavorsToJSON(p),
 
 		ExportTo: append([]string{}, p.ExportTo...),
+	}
+	// Spec 009 FR-007: the declined default-setup hooks travel with the JSON.
+	for _, d := range p.DeclinedHooks {
+		pj.DeclinedHooks = append(pj.DeclinedHooks, declineJSON{Event: d.Event, Matcher: d.Matcher, Command: d.Command})
 	}
 	if def != nil {
 		// list does not call the auth-status hook (one hook call per profile would slow

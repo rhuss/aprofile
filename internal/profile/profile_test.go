@@ -2,6 +2,7 @@ package profile_test
 
 import (
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -363,6 +364,103 @@ func TestHistoryGroupRoundTripAndValidation(t *testing.T) {
 		p := &profile.Profile{Harness: "claude", Name: "x1", HistoryGroup: bad}
 		if err := p.Validate(); err == nil || !strings.Contains(err.Error(), "history group") {
 			t.Errorf("Validate(history_group %q) = %v, want a history group error", bad, err)
+		}
+	}
+}
+
+// Spec 009 T001: the declined_hooks profile field round-trips sorted by event,
+// matcher and command, deduplicated per triple, the matcher serialized only when
+// non-empty, next to hook_sets and exclude_hook_sets.
+func TestDeclinedHooksRoundTrip(t *testing.T) {
+	store := newStore(t)
+	in := &profile.Profile{Harness: "claude", Name: "work", AuthKind: "oauth-login"}
+	in.DeclinedHooks = []profile.Decline{
+		{Event: "Stop", Command: "notify.sh"},
+		{Event: "PreToolUse", Matcher: "Bash", Command: `rtk proxy "$@"`},
+		{Event: "PreToolUse", Matcher: "Bash", Command: `rtk proxy "$@"`}, // duplicate triple
+		{Event: "PreToolUse", Command: "plain.sh"},                        // no matcher
+	}
+	if err := store.Save(in); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	data, err := os.ReadFile(store.Path("claude", "work"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(data)
+	if !strings.Contains(s, "declined_hooks:") {
+		t.Errorf("declined_hooks not stored:\n%s", s)
+	}
+	// The matcher key is serialized only for the entry that has one.
+	if strings.Count(s, "matcher:") != 1 {
+		t.Errorf("exactly one matcher key should be stored:\n%s", s)
+	}
+	// Sorted by event, then matcher (empty first), then command.
+	plainIdx := strings.Index(s, "command: plain.sh")
+	bashIdx := strings.Index(s, "matcher: Bash")
+	stopIdx := strings.Index(s, "event: Stop")
+	if plainIdx < 0 || bashIdx < 0 || stopIdx < 0 || !(plainIdx < bashIdx && bashIdx < stopIdx) {
+		t.Errorf("declines not stored sorted by event, matcher, command:\n%s", s)
+	}
+	out, err := store.Load("claude", "work")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := []profile.Decline{
+		{Event: "PreToolUse", Command: "plain.sh"},
+		{Event: "PreToolUse", Matcher: "Bash", Command: `rtk proxy "$@"`},
+		{Event: "Stop", Command: "notify.sh"},
+	}
+	if !reflect.DeepEqual(out.DeclinedHooks, want) {
+		t.Errorf("declined hooks = %+v, want %+v (deduplicated, sorted)", out.DeclinedHooks, want)
+	}
+	// A profile without declines stores no key (SC-002-style minimal file).
+	_ = store.Save(&profile.Profile{Harness: "claude", Name: "solo", AuthKind: "oauth-login"})
+	data, _ = os.ReadFile(store.Path("claude", "solo"))
+	if strings.Contains(string(data), "declined_hooks") {
+		t.Errorf("decline-free profile stores declined_hooks:\n%s", data)
+	}
+	// A hand-edited duplicate triple collapses on load.
+	testutil.WriteFile(t, store.Path("claude", "dupe"),
+		"harness: claude\nname: dupe\nauth_kind: oauth-login\ndeclined_hooks:\n"+
+			"  - { event: PreToolUse, command: a.sh }\n"+
+			"  - { event: PreToolUse, command: a.sh }\n")
+	dupe, err := store.Load("claude", "dupe")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(dupe.DeclinedHooks) != 1 {
+		t.Errorf("duplicate triples should collapse on load: %+v", dupe.DeclinedHooks)
+	}
+}
+
+// Spec 009 T001: a decline needs an event and a command; an empty matcher is the
+// no-matcher case and is valid.
+func TestDeclinedHooksValidation(t *testing.T) {
+	store := newStore(t)
+	for _, tc := range []struct {
+		name    string
+		decline profile.Decline
+		wantErr string
+	}{
+		{"valid without matcher", profile.Decline{Event: "PreToolUse", Command: "x.sh"}, ""},
+		{"valid with matcher", profile.Decline{Event: "PreToolUse", Matcher: "Bash", Command: "x.sh"}, ""},
+		{"missing event", profile.Decline{Command: "x.sh"}, "event"},
+		{"missing command", profile.Decline{Event: "PreToolUse"}, "command"},
+	} {
+		p := &profile.Profile{Harness: "claude", Name: "work", AuthKind: "oauth-login", DeclinedHooks: []profile.Decline{tc.decline}}
+		err := p.Validate()
+		if tc.wantErr == "" {
+			if err != nil {
+				t.Errorf("%s: Validate = %v, want nil", tc.name, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Errorf("%s: Validate = %v, want an error naming %q", tc.name, err, tc.wantErr)
+		}
+		if store.Save(p) == nil {
+			t.Errorf("%s: Save should refuse the invalid decline", tc.name)
 		}
 	}
 }

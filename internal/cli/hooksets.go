@@ -112,7 +112,8 @@ func newHookSetsCmd() *cobra.Command {
 		Use:   "hook-sets",
 		Short: "Manage the hook-set library and the hooks it places into profiles",
 	}
-	cmd.AddCommand(newHookSetsListCmd(), newHookSetsShowCmd(), newHookSetsImportCmd(), newHookSetsReapplyCmd())
+	cmd.AddCommand(newHookSetsListCmd(), newHookSetsShowCmd(), newHookSetsImportCmd(), newHookSetsReapplyCmd(),
+		newHookSetsDeclineCmd(), newHookSetsUndeclineCmd())
 	return cmd
 }
 
@@ -315,6 +316,157 @@ func newHookSetsReapplyCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "list the changes without making them")
 	cmd.Flags().BoolVar(&yes, "yes", false, "confirm without asking (required off a terminal)")
 	return cmd
+}
+
+// Spec 009: hook-sets decline and undecline record and remove a profile's
+// declines of default-setup hook entries (FR-005, FR-008). A decline silences
+// doctor's gap finding for exactly that profile and entry; it never blocks sync
+// or set placement (FR-006).
+
+func newHookSetsDeclineCmd() *cobra.Command {
+	var event, matcher, command string
+	cmd := &cobra.Command{
+		Use:   "decline <harness>/<name> --event <event> [--matcher <matcher>] --command <command>",
+		Short: "Record that a default-setup hook entry is intentionally absent from a profile",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runHookSetsDecline(cmd, args[0], event, matcher, command)
+		},
+	}
+	fl := cmd.Flags()
+	fl.StringVar(&event, "event", "", "event of the default-setup hook entry")
+	fl.StringVar(&matcher, "matcher", "", "matcher of the entry (omit when it has none; an empty value equals no matcher)")
+	fl.StringVar(&command, "command", "", "the hook command exactly as the default setup holds it")
+	_ = cmd.MarkFlagRequired("event")
+	_ = cmd.MarkFlagRequired("command")
+	return cmd
+}
+
+func runHookSetsDecline(cmd *cobra.Command, ref, event, matcher, command string) error {
+	a, err := newApp(cmd)
+	if err != nil {
+		return err
+	}
+	h, n, err := parseProfileRef(ref)
+	if err != nil {
+		return err
+	}
+	p, err := a.store.Load(h, n)
+	if err != nil {
+		return err
+	}
+	def, ok := a.set.Get(h)
+	if !ok {
+		return fmt.Errorf("unknown harness %q", h)
+	}
+	// FR-005: refuse for a profile that cannot receive gap findings; such a
+	// decline could never silence one.
+	if p.ShareLevel() != profile.ShareContent {
+		return exitErrorf(ExitInvalidForLevel,
+			"profile %s uses share level %s; doctor reports default-setup hook gaps only for content profiles, so a decline could never silence one; nothing changed",
+			p.ID(), p.ShareLevel())
+	}
+	if def.Hooks == nil {
+		return fmt.Errorf("harness %q does not declare a hook location; a decline could never silence a gap finding; nothing changed", def.Name)
+	}
+	if def.Hooks.Form != harness.HookFormEventGroups {
+		return fmt.Errorf("harness %q keeps its hooks as files, so its default setup has no hook entries to decline; nothing changed", def.Name)
+	}
+	// FR-005: the default setup must hold the named entry.
+	entries, err := hooksets.ReadDefaultEntries(def)
+	if err != nil {
+		return err
+	}
+	entry := hooksets.HookEntry{Event: event, Matcher: matcher, Command: command}
+	found := false
+	for _, e := range entries {
+		if e == entry {
+			found = true
+			break
+		}
+	}
+	if !found {
+		var held []string
+		for _, e := range entries {
+			held = append(held, hooksets.EntryText(e))
+		}
+		return fmt.Errorf("the default setup of %s holds no hook entry %s; nothing changed (it holds: %s)",
+			def.Name, hooksets.EntryText(entry), joinOr(held, "nothing"))
+	}
+	decline := profile.Decline{Event: event, Matcher: matcher, Command: command}
+	for _, d := range p.DeclinedHooks {
+		if d == decline {
+			fmt.Fprintf(a.out, "the decline already stands for %s: %s\n", p.ID(), hooksets.EntryText(entry))
+			return nil
+		}
+	}
+	p.DeclinedHooks = append(p.DeclinedHooks, decline)
+	if err := a.store.Save(p); err != nil {
+		return err
+	}
+	fmt.Fprintf(a.out, "declined for %s: %s\n", p.ID(), hooksets.EntryText(entry))
+	fmt.Fprintf(a.out, "  doctor no longer reports it as missing for this profile; sync still places it when a set carries it\n")
+	return nil
+}
+
+func newHookSetsUndeclineCmd() *cobra.Command {
+	var event, matcher, command string
+	cmd := &cobra.Command{
+		Use:   "undecline <harness>/<name> --event <event> [--matcher <matcher>] --command <command>",
+		Short: "Take back a recorded decline of a default-setup hook entry",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runHookSetsUndecline(cmd, args[0], event, matcher, command)
+		},
+	}
+	fl := cmd.Flags()
+	fl.StringVar(&event, "event", "", "event of the declined entry")
+	fl.StringVar(&matcher, "matcher", "", "matcher of the declined entry (omit when it has none; an empty value equals no matcher)")
+	fl.StringVar(&command, "command", "", "the declined hook command")
+	_ = cmd.MarkFlagRequired("event")
+	_ = cmd.MarkFlagRequired("command")
+	return cmd
+}
+
+func runHookSetsUndecline(cmd *cobra.Command, ref, event, matcher, command string) error {
+	a, err := newApp(cmd)
+	if err != nil {
+		return err
+	}
+	h, n, err := parseProfileRef(ref)
+	if err != nil {
+		return err
+	}
+	p, err := a.store.Load(h, n)
+	if err != nil {
+		return err
+	}
+	// FR-008 / contracts: undecline is never blocked by the profile's share
+	// level or hook form; it is the cleanup path for stranded declines.
+	decline := profile.Decline{Event: event, Matcher: matcher, Command: command}
+	idx := -1
+	for i, d := range p.DeclinedHooks {
+		if d == decline {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		var held []string
+		for _, d := range p.DeclinedHooks {
+			held = append(held, hooksets.EntryText(hooksets.HookEntry{Event: d.Event, Matcher: d.Matcher, Command: d.Command}))
+		}
+		return fmt.Errorf("profile %s has no declined hook %s; nothing changed (declined: %s)",
+			p.ID(), hooksets.EntryText(hooksets.HookEntry{Event: event, Matcher: matcher, Command: command}), joinOr(held, "nothing"))
+	}
+	p.DeclinedHooks = append(p.DeclinedHooks[:idx], p.DeclinedHooks[idx+1:]...)
+	if err := a.store.Save(p); err != nil {
+		return err
+	}
+	fmt.Fprintf(a.out, "took the decline back for %s: %s\n", p.ID(),
+		hooksets.EntryText(hooksets.HookEntry{Event: event, Matcher: matcher, Command: command}))
+	fmt.Fprintf(a.out, "  doctor reports the entry as missing again when the profile still lacks it\n")
+	return nil
 }
 
 // beforeReapply is a test hook called after the confirmation ("confirmed") and after
